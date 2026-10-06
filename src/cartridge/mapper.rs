@@ -1,10 +1,11 @@
-use arbitrary_int::{u13, u15};
 use enum_dispatch::enum_dispatch;
 use thiserror::Error;
 
+mod mbc1;
 mod none;
 
-use none::*;
+use mbc1::Mbc1;
+use none::NoneMapper;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapperType {
@@ -24,22 +25,23 @@ pub enum MapperType {
 
 #[enum_dispatch(AnyMapper)]
 pub trait Mapper {
-  /// Read from ROM at the given offset
-  fn read_rom(&self, rom: &[u8], offset: u15) -> u8;
+  /// Read from ROM at the given offset (15-bit, 32 KiB window)
+  fn read_rom(&self, rom: &[u8], offset: u16) -> u8;
 
-  /// Read from RAM at the given offset
-  fn read_ram(&self, ram: &[u8], offset: u13) -> u8;
+  /// Read from RAM at the given offset (13-bit, 8 KiB window)
+  fn read_ram(&self, ram: &[u8], offset: u16) -> u8;
 
   /// Write to ROM area - updates mapper registers
-  fn write_rom(&mut self, offset: u15, value: u8);
+  fn write_rom(&mut self, offset: u16, value: u8);
 
   /// Write to RAM at the given offset
-  fn write_ram(&mut self, ram: &mut [u8], offset: u13, value: u8);
+  fn write_ram(&mut self, ram: &mut [u8], offset: u16, value: u8);
 }
 
 #[enum_dispatch]
 pub enum AnyMapper {
   NoneMapper,
+  Mbc1,
 }
 
 #[derive(Error, Debug)]
@@ -53,6 +55,7 @@ impl AnyMapper {
   pub fn try_new(mapper_type: MapperType) -> Result<AnyMapper, MapperError> {
     match mapper_type {
       MapperType::None => Ok(NoneMapper.into()),
+      MapperType::MBC1 => Ok(Mbc1::default().into()),
       mapper => Err(MapperError::NotImplemented { mapper }),
     }
   }

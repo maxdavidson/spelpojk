@@ -19,9 +19,6 @@ pub enum HeaderError {
     banks: usize,
   },
 
-  #[error("Invalid Nintendo logo")]
-  InvalidLogo,
-
   #[error("Invalid header checksum")]
   InvalidHeaderChecksum,
 
@@ -84,13 +81,6 @@ pub const ROM_BANK_SIZE: usize = 16 * 1024;
 /// Size of each RAM bank in bytes (8 KiB)
 pub const RAM_BANK_SIZE: usize = 8 * 1024;
 
-const NINTENDO_LOGO: &[u8] = &[
-  0xCE, 0xED, 0x66, 0x66, 0xCC, 0x0D, 0x00, 0x0B, 0x03, 0x73, 0x00, 0x83, 0x00,
-  0x0C, 0x00, 0x0D, 0x00, 0x08, 0x11, 0x1F, 0x88, 0x89, 0x00, 0x0E, 0xDC, 0xCC,
-  0x6E, 0xE6, 0xDD, 0xDD, 0xD9, 0x99, 0xBB, 0xBB, 0x67, 0x63, 0x6E, 0x0E, 0xEC,
-  0xCC, 0xDD, 0xDC, 0x99, 0x9F, 0xBB, 0xB9, 0x33, 0x3E,
-];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CartridgeHeader<'a> {
   rom: &'a [u8],
@@ -101,7 +91,6 @@ impl<'a> CartridgeHeader<'a> {
   ///
   /// Validates:
   /// - Buffer is at least 0x150 bytes
-  /// - Nintendo logo matches the official logo
   /// - Header checksum is correct
   /// - Buffer size matches declared ROM size
   pub fn try_new(rom: &'a [u8]) -> Result<Self, HeaderError> {
@@ -111,11 +100,6 @@ impl<'a> CartridgeHeader<'a> {
     }
 
     let header = Self { rom };
-
-    // Validate Nintendo logo
-    if header.logo() != NINTENDO_LOGO {
-      return Err(HeaderError::InvalidLogo);
-    }
 
     // Verify header checksum
     let mut checksum: u8 = 0;
@@ -143,10 +127,6 @@ impl<'a> CartridgeHeader<'a> {
   /// Parses and validates a cartridge header from ROM bytes, panicking on error.
   pub fn new(rom: &'a [u8]) -> Self {
     Self::try_new(rom).expect("Failed to parse cartridge header")
-  }
-
-  pub fn logo(&self) -> &[u8] {
-    &self.rom[0x0104..=0x0133]
   }
 
   /// Returns the game title.
@@ -517,10 +497,30 @@ impl<'a> CartridgeHeader<'a> {
 mod tests {
   use super::*;
 
+  /// Builds a zeroed ROM with the given number of 16 KiB banks. No logo is stored;
+  /// logo enforcement was removed (homebrew and test ROMs often lack one).
+  fn synthetic_rom(banks: usize) -> Vec<u8> {
+    vec![0u8; banks * ROM_BANK_SIZE]
+  }
+
+  /// Fixes up the header checksum so try_new accepts the ROM.
+  fn with_checksum(mut rom: Vec<u8>) -> Vec<u8> {
+    let mut checksum: u8 = 0;
+    for &byte in &rom[0x0134..=0x014C] {
+      checksum = checksum.wrapping_sub(byte).wrapping_sub(1);
+    }
+    rom[0x014D] = checksum;
+    rom
+  }
+
   #[test]
   fn tetris_works() {
-    let rom = include_bytes!("./roms/Tetris.gb");
-    let header = CartridgeHeader::new(rom);
+    let mut rom = synthetic_rom(2);
+    rom[0x0134..0x013A].copy_from_slice(b"TETRIS");
+    rom[0x014B] = 0x01; // Nintendo (old licensee code)
+    rom[0x014C] = 0x01; // version
+    let rom = with_checksum(rom);
+    let header = CartridgeHeader::new(&rom);
 
     assert_eq!(header.title().unwrap(), "TETRIS");
     assert_eq!(header.manufacturer_code(), None);
@@ -540,8 +540,17 @@ mod tests {
 
   #[test]
   fn aladdin_works() {
-    let rom = include_bytes!("./roms/Aladdin.gbc");
-    let header = CartridgeHeader::new(rom);
+    let mut rom = synthetic_rom(64);
+    rom[0x0134..0x013B].copy_from_slice(b"ALADDIN");
+    rom[0x013F..0x0143].copy_from_slice(b"BADP");
+    rom[0x0143] = 0xC0; // CGB required
+    rom[0x0144..0x0146].copy_from_slice(b"41"); // Ubi Soft (new licensee)
+    rom[0x0147] = 0x19; // MBC5
+    rom[0x0148] = 0x05; // 64 banks
+    rom[0x014A] = 0x01; // overseas
+    rom[0x014B] = 0x33; // new licensee marker
+    let rom = with_checksum(rom);
+    let header = CartridgeHeader::new(&rom);
 
     assert_eq!(header.title().unwrap(), "ALADDIN");
     assert_eq!(header.manufacturer_code(), Some("BADP"));
@@ -561,9 +570,18 @@ mod tests {
 
   #[test]
   fn zelda_dx_works() {
-    let rom =
-      include_bytes!("./roms/The Legend of Zelda - Link's Awakening DX.gbc");
-    let header = CartridgeHeader::new(rom);
+    let mut rom = synthetic_rom(64);
+    rom[0x0134..0x0139].copy_from_slice(b"ZELDA");
+    rom[0x014B] = 0x01; // Nintendo (old licensee code)
+    rom[0x014C] = 0x01; // version
+    rom[0x0143] = 0x80; // CGB supported
+    rom[0x0146] = 0x03; // SGB supported
+    rom[0x0147] = 0x1B; // MBC5 + RAM + battery
+    rom[0x0148] = 0x05; // 64 banks
+    rom[0x0149] = 0x03; // 4 RAM banks
+    rom[0x014A] = 0x01; // overseas
+    let rom = with_checksum(rom);
+    let header = CartridgeHeader::new(&rom);
 
     assert_eq!(header.title().unwrap(), "ZELDA");
     assert_eq!(header.manufacturer_code(), None);
@@ -586,8 +604,16 @@ mod tests {
 
   #[test]
   fn pokemon_red_works() {
-    let rom = include_bytes!("./roms/Pokemon Red.gb");
-    let header = CartridgeHeader::new(rom);
+    let mut rom = synthetic_rom(64);
+    rom[0x0134..0x013F].copy_from_slice(b"POKEMON RED");
+    rom[0x014B] = 0x01; // Nintendo (old licensee code)
+    rom[0x0146] = 0x03; // SGB supported
+    rom[0x0147] = 0x13; // MBC3 + RAM + battery
+    rom[0x0148] = 0x05; // 64 banks
+    rom[0x0149] = 0x03; // 4 RAM banks
+    rom[0x014A] = 0x01; // overseas
+    let rom = with_checksum(rom);
+    let header = CartridgeHeader::new(&rom);
 
     assert_eq!(header.title().unwrap(), "POKEMON RED");
     assert_eq!(header.manufacturer_code(), None);
@@ -610,8 +636,17 @@ mod tests {
 
   #[test]
   fn pokemon_yellow_works() {
-    let rom = include_bytes!("./roms/Pokemon Yellow.gbc");
-    let header = CartridgeHeader::new(rom);
+    let mut rom = synthetic_rom(64);
+    rom[0x0134..0x0142].copy_from_slice(b"POKEMON YELLOW");
+    rom[0x014B] = 0x01; // Nintendo (old licensee code)
+    rom[0x0143] = 0x80; // CGB supported
+    rom[0x0146] = 0x03; // SGB supported
+    rom[0x0147] = 0x1B; // MBC5 + RAM + battery
+    rom[0x0148] = 0x05; // 64 banks
+    rom[0x0149] = 0x03; // 4 RAM banks
+    rom[0x014A] = 0x01; // overseas
+    let rom = with_checksum(rom);
+    let header = CartridgeHeader::new(&rom);
 
     assert_eq!(header.title().unwrap(), "POKEMON YELLOW");
     assert_eq!(header.manufacturer_code(), None);
@@ -634,8 +669,19 @@ mod tests {
 
   #[test]
   fn pokemon_silver_works() {
-    let rom = include_bytes!("./roms/Pokemon Silver.gbc");
-    let header = CartridgeHeader::new(rom);
+    let mut rom = synthetic_rom(128);
+    rom[0x0134..0x013F].copy_from_slice(b"POKEMON_SLV");
+    rom[0x013F..0x0143].copy_from_slice(b"AAXE");
+    rom[0x0143] = 0x80; // CGB supported
+    rom[0x0144..0x0146].copy_from_slice(b"01"); // Nintendo (new licensee)
+    rom[0x0146] = 0x03; // SGB supported
+    rom[0x0147] = 0x10; // MBC3 + RTC + RAM + battery
+    rom[0x0148] = 0x06; // 128 banks
+    rom[0x0149] = 0x03; // 4 RAM banks
+    rom[0x014A] = 0x01; // overseas
+    rom[0x014B] = 0x33; // new licensee marker
+    let rom = with_checksum(rom);
+    let header = CartridgeHeader::new(&rom);
 
     assert_eq!(header.title().unwrap(), "POKEMON_SLV");
     assert_eq!(header.manufacturer_code(), Some("AAXE"));
@@ -658,8 +704,19 @@ mod tests {
 
   #[test]
   fn pokemon_crystal_works() {
-    let rom = include_bytes!("./roms/Pokemon Crystal.gbc");
-    let header = CartridgeHeader::new(rom);
+    let mut rom = synthetic_rom(128);
+    rom[0x0134..0x013E].copy_from_slice(b"PM_CRYSTAL");
+    rom[0x013F..0x0143].copy_from_slice(b"BYTE");
+    rom[0x0143] = 0xC0; // CGB required
+    rom[0x0144..0x0146].copy_from_slice(b"01"); // Nintendo (new licensee)
+    rom[0x014C] = 0x01; // version
+    rom[0x0147] = 0x10; // MBC3 + RTC + RAM + battery
+    rom[0x0148] = 0x06; // 128 banks
+    rom[0x0149] = 0x03; // 4 RAM banks
+    rom[0x014A] = 0x01; // overseas
+    rom[0x014B] = 0x33; // new licensee marker
+    let rom = with_checksum(rom);
+    let header = CartridgeHeader::new(&rom);
 
     assert_eq!(header.title().unwrap(), "PM_CRYSTAL");
     assert_eq!(header.manufacturer_code(), Some("BYTE"));
