@@ -20,6 +20,7 @@ use joypad::Joypad;
 pub use joypad::Button;
 use mem::Memory;
 use ppu::PPU;
+pub use ppu::Framebuffer;
 use serial::Serial;
 use timer::Timer;
 
@@ -93,6 +94,10 @@ impl Emulator {
 
   pub fn take_serial(&mut self) -> Vec<u8> {
     self.serial.take_output()
+  }
+
+  pub fn framebuffer(&self) -> &Framebuffer {
+    self.ppu.framebuffer()
   }
 
   /// Host input: press or release a joypad button.
