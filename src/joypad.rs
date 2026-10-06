@@ -1,0 +1,164 @@
+/// Game Boy joypad ($FF00): direction/button selection and active-low
+/// status, plus the joypad interrupt (IF bit 4) on falling edges.
+///
+/// Selection is purely combinational: the host pushes button events with
+/// [`Joypad::set_pressed`], and reads/writes evaluate the $FF00 matrix
+/// on demand. No per-cycle ticking is needed.
+pub(crate) struct Joypad {
+  /// Currently pressed buttons, one bit per [`Button`] discriminant.
+  pressed: u8,
+  /// Select lines as written (bits 5-4; 0 = group selected).
+  select: u8,
+  /// Last presented status nibble (bits 3-0), for edge detection.
+  last_output: u8,
+}
+
+/// Buttons in nibble order: directions 0-3, buttons 4-7.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Button {
+  Right = 0,
+  Left = 1,
+  Up = 2,
+  Down = 3,
+  A = 4,
+  B = 5,
+  Select = 6,
+  Start = 7,
+}
+
+impl Joypad {
+  pub fn new() -> Self {
+    Self { pressed: 0, select: 0x30, last_output: 0x0F }
+  }
+
+  /// Currently selected status nibble (active low). With both groups
+  /// selected the nibbles mix (AND).
+  fn output(&self) -> u8 {
+    let mut nibble = 0x0F;
+    if self.select & 0x10 == 0 {
+      // Directions selected: Right/Left/Up/Down, active low.
+      nibble &= (!self.pressed) & 0x0F;
+    }
+    if self.select & 0x20 == 0 {
+      // Buttons selected: A/B/Select/Start, active low.
+      nibble &= (!(self.pressed >> 4)) & 0x0F;
+    }
+    nibble
+  }
+
+  /// Recompute the output nibble, requesting the joypad interrupt on any
+  /// high-to-low transition. Runs on button changes and select writes
+  /// alike: selecting a group while one of its buttons is held fires too.
+  fn poll(&mut self, mem: &mut crate::mem::Memory) {
+    let output = self.output();
+    if (self.last_output & !output) != 0 {
+      mem.io[0x0F] |= 0x10; // IF bit 4: joypad interrupt
+    }
+    self.last_output = output;
+  }
+
+  pub fn read(&self, _address: u16) -> u8 {
+    0xC0 | (self.select & 0x30) | self.output()
+  }
+
+  pub fn write(&mut self, value: u8, mem: &mut crate::mem::Memory) {
+    // Only the select lines (bits 5-4) are writable.
+    self.select = value & 0x30;
+    self.poll(mem);
+  }
+
+  /// Host input: press or release a button. Idempotent; edges (not
+  /// levels) raise the interrupt.
+  pub fn set_pressed(
+    &mut self,
+    button: Button,
+    pressed: bool,
+    mem: &mut crate::mem::Memory,
+  ) {
+    let mask = 1 << (button as u8);
+    if pressed {
+      self.pressed |= mask;
+    } else {
+      self.pressed &= !mask;
+    }
+    self.poll(mem);
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::mem::Memory;
+
+  fn joypad() -> (Joypad, Memory) {
+    (Joypad::new(), Memory::new())
+  }
+
+  #[test]
+  fn idle_reads_all_ones() {
+    let (mut joy, mut mem) = joypad();
+    for select in [0x30u8, 0x20, 0x10, 0x00] {
+      joy.write(select, &mut mem);
+      let want = 0xC0 | select | 0x0F;
+      assert_eq!(joy.read(0xFF00), want, "select {select:#04X}");
+    }
+    assert_eq!(mem.io[0x0F] & 0x10, 0, "no interrupt while idle");
+  }
+
+  #[test]
+  fn direction_and_button_groups() {
+    let (mut joy, mut mem) = joypad();
+    joy.set_pressed(Button::Right, true, &mut mem);
+    joy.set_pressed(Button::A, true, &mut mem);
+
+    joy.write(0x20, &mut mem); // directions
+    assert_eq!(joy.read(0xFF00), 0xEE);
+    joy.write(0x10, &mut mem); // buttons
+    assert_eq!(joy.read(0xFF00), 0xDE);
+    joy.write(0x00, &mut mem); // both: nibbles mix (AND)
+    assert_eq!(joy.read(0xFF00), 0xCE);
+    joy.write(0x30, &mut mem); // neither
+    assert_eq!(joy.read(0xFF00), 0xFF);
+  }
+
+  #[test]
+  fn only_select_bits_are_writable() {
+    let (mut joy, mut mem) = joypad();
+    joy.write(0xFF, &mut mem);
+    assert_eq!(joy.read(0xFF00), 0xFF);
+    joy.write(0x00, &mut mem);
+    assert_eq!(joy.read(0xFF00), 0xCF);
+  }
+
+  #[test]
+  fn press_edge_requests_interrupt() {
+    let (mut joy, mut mem) = joypad();
+    joy.write(0x10, &mut mem); // select buttons
+    joy.set_pressed(Button::A, true, &mut mem);
+    assert_eq!(mem.io[0x0F] & 0x10, 0x10);
+    // Re-pressing without release fires nothing new.
+    mem.io[0x0F] = 0;
+    joy.set_pressed(Button::A, true, &mut mem);
+    assert_eq!(mem.io[0x0F] & 0x10, 0);
+    // Release is a rising edge: no interrupt.
+    joy.set_pressed(Button::A, false, &mut mem);
+    assert_eq!(mem.io[0x0F] & 0x10, 0);
+  }
+
+  #[test]
+  fn unselected_presses_stay_silent() {
+    let (mut joy, mut mem) = joypad();
+    joy.write(0x20, &mut mem); // directions only
+    joy.set_pressed(Button::Start, true, &mut mem);
+    assert_eq!(mem.io[0x0F] & 0x10, 0);
+  }
+
+  #[test]
+  fn select_write_edge_requests_interrupt() {
+    let (mut joy, mut mem) = joypad();
+    joy.set_pressed(Button::A, true, &mut mem); // nothing selected: silent
+    assert_eq!(mem.io[0x0F] & 0x10, 0);
+    joy.write(0x10, &mut mem); // selecting the held button's group falls
+    assert_eq!(mem.io[0x0F] & 0x10, 0x10);
+  }
+}

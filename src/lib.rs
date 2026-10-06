@@ -3,6 +3,7 @@ mod bus;
 mod cartridge;
 mod cpu;
 pub mod instr;
+mod joypad;
 mod mem;
 mod platform;
 mod ppu;
@@ -15,6 +16,8 @@ use apu::APU;
 use bus::Bus;
 use cartridge::Cartridge;
 use cpu::CPU;
+use joypad::Joypad;
+pub use joypad::Button;
 use mem::Memory;
 use ppu::PPU;
 use serial::Serial;
@@ -23,6 +26,7 @@ use timer::Timer;
 pub struct Emulator {
   cpu: CPU,
   ppu: PPU,
+  joypad: Joypad,
   apu: APU,
   timer: Timer,
   serial: Serial,
@@ -41,6 +45,7 @@ impl Emulator {
     Self {
       cpu: CPU::new(),
       ppu: PPU::new(),
+      joypad: Joypad::new(),
       apu: APU::new(),
       timer: Timer::new(),
       serial: Serial::new(),
@@ -53,6 +58,7 @@ impl Emulator {
     let Self {
       cpu,
       ppu,
+      joypad,
       apu,
       timer,
       serial,
@@ -67,6 +73,7 @@ impl Emulator {
       // took, and each subsystem advances by that count in a single call.
       // The bus borrows end with the call, freeing the devices to tick.
       let cycles = cpu.tick(&mut Bus {
+        joypad,
         apu,
         timer,
         serial,
@@ -88,8 +95,14 @@ impl Emulator {
     self.serial.take_output()
   }
 
+  /// Host input: press or release a joypad button.
+  pub fn set_button_pressed(&mut self, button: Button, pressed: bool) {
+    self.joypad.set_pressed(button, pressed, &mut self.mem);
+  }
+
   pub fn read(&mut self, address: u16) -> u8 {
     let Self {
+      joypad,
       apu,
       timer,
       serial,
@@ -98,6 +111,7 @@ impl Emulator {
       ..
     } = self;
     Bus {
+      joypad,
       apu,
       timer,
       serial,

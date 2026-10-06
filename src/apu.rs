@@ -640,6 +640,7 @@ impl APU {
 mod tests {
   use super::*;
   use crate::bus::Bus;
+  use crate::joypad::Joypad;
   use crate::cartridge::Cartridge;
   use crate::mem::Memory;
   use crate::serial::Serial;
@@ -668,8 +669,10 @@ mod tests {
     let mut apu = APU::new();
     let mut timer = Timer::new();
     let mut serial = Serial::new();
+    let mut joypad = Joypad::new();
     let mut mem = Memory::new();
     let mut bus = Bus {
+      joypad: &mut joypad,
       apu: &mut apu,
       timer: &mut timer,
       serial: &mut serial,

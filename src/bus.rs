@@ -15,6 +15,7 @@
 //! 0xFFFF: IE Register (Interrupt Enable)
 use crate::apu::APU;
 use crate::cartridge::Cartridge;
+use crate::joypad::Joypad;
 use crate::mem::Memory;
 use crate::serial::Serial;
 use crate::timer::Timer;
@@ -23,6 +24,7 @@ use crate::timer::Timer;
 /// execution. Built fresh for each phase from the emulator's owned
 /// devices; never stored.
 pub(crate) struct Bus<'a> {
+  pub(crate) joypad: &'a mut Joypad,
   pub(crate) apu: &'a mut APU,
   pub(crate) timer: &'a mut Timer,
   pub(crate) serial: &'a mut Serial,
@@ -38,6 +40,9 @@ impl Bus<'_> {
 
       // Cartridge RAM
       0xA000..=0xBFFF => self.cartridge.read_ram(address),
+
+      // Joypad (P1)
+      0xFF00 => self.joypad.read(address),
 
       // Serial link (SB/SC)
       0xFF01..=0xFF02 => self.serial.read(address),
@@ -60,6 +65,9 @@ impl Bus<'_> {
 
       // Cartridge RAM
       0xA000..=0xBFFF => self.cartridge.write_ram(address, value),
+
+      // Joypad (P1)
+      0xFF00 => self.joypad.write(value, self.mem),
 
       // Serial link (SB/SC)
       0xFF01..=0xFF02 => self.serial.write(address, value),
