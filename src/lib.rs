@@ -25,6 +25,7 @@ mod bus;
 mod cartridge;
 mod cpu;
 pub mod instr;
+mod interrupts;
 mod joypad;
 mod mem;
 mod ppu;

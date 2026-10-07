@@ -102,7 +102,7 @@ impl APU {
     Self {
       power: false,
       regs: [0u8; 0x30],
-      len: [u16::from(0u8); 4],
+      len: [0u16; 4],
       len_enabled: [false; 4],
       chan_on: [false; 4],
       frame_step: 0,
@@ -180,7 +180,10 @@ impl APU {
   }
 
   pub fn read(&self, addr: u16) -> u8 {
-    debug_assert!(matches!(addr, 0xFF10..=0xFF3F), "APU read out of range: {addr:#06X}");
+    debug_assert!(
+      matches!(addr, 0xFF10..=0xFF3F),
+      "APU read out of range: {addr:#06X}"
+    );
     match addr {
       0xFF10..=0xFF25 => {
         let i = Self::idx(addr);
@@ -216,7 +219,10 @@ impl APU {
   }
 
   pub fn write(&mut self, addr: u16, value: u8) {
-    debug_assert!(matches!(addr, 0xFF10..=0xFF3F), "APU write out of range: {addr:#06X}");
+    debug_assert!(
+      matches!(addr, 0xFF10..=0xFF3F),
+      "APU write out of range: {addr:#06X}"
+    );
     match addr {
       0xFF26 => {
         // NR52: only bit 7 is writable (power).
@@ -504,9 +510,8 @@ impl APU {
   /// CH1 sweep state reset on trigger, with the immediate
   /// frequency-calculation / overflow check.
   fn trigger_sweep(&mut self) {
-    let nr10 = self.regs[Self::idx(0xFF10)];
-    let pace = (nr10 >> 4) & 0x07;
-    let shift = nr10 & 0x07;
+    let pace = self.sweep_pace();
+    let shift = self.sweep_shift();
     self.sweep_shadow = self.freq();
     self.sweep_timer = if pace == 0 { 8 } else { pace };
     self.sweep_enabled = pace != 0 || shift != 0;
@@ -523,11 +528,10 @@ impl APU {
   /// Always calculates (even with a zero step: `shadow >> 0 == shadow`).
   /// Records subtraction use for the NR10 direction-clear quirk.
   fn sweep_calc(&mut self) -> u16 {
-    let nr10 = self.regs[Self::idx(0xFF10)];
-    let shift = nr10 & 0x07;
+    let shift = self.sweep_shift();
     let delta = self.sweep_shadow >> shift;
-    
-    if nr10 & 0x08 != 0 {
+
+    if self.sweep_neg() {
       self.sweep_neg_used = true;
       self.sweep_shadow.wrapping_sub(delta)
     } else {
@@ -535,11 +539,26 @@ impl APU {
     }
   }
 
+  /// NR10 sweep pace (bits 6-4) and shift (bits 2-0).
+  fn sweep_pace(&self) -> u8 {
+    (self.regs[Self::idx(0xFF10)] >> 4) & 0x07
+  }
+
+  fn sweep_shift(&self) -> u8 {
+    self.regs[Self::idx(0xFF10)] & 0x07
+  }
+
+  /// NR10 sweep direction: true = subtract.
+  fn sweep_neg(&self) -> bool {
+    self.regs[Self::idx(0xFF10)] & 0x08 != 0
+  }
+
   /// Write a freshly swept frequency back to NR13/NR14 (low 11 bits).
   fn set_freq(&mut self, freq: u16) {
-    self.regs[Self::idx(0xFF13)] = (freq & 0xFF) as u8;
-    let hi = self.regs[Self::idx(0xFF14)] & !0x07;
-    self.regs[Self::idx(0xFF14)] = hi | ((freq >> 8) as u8 & 0x07);
+    let [lo, hi] = freq.to_le_bytes();
+    self.regs[Self::idx(0xFF13)] = lo;
+    let flags = self.regs[Self::idx(0xFF14)] & !0x07;
+    self.regs[Self::idx(0xFF14)] = flags | (hi & 0x07);
   }
 
   // ============================================================
@@ -552,7 +571,11 @@ impl APU {
 
   /// CH1/CH2 frequency from NRx3/NRx4 (11 bits).
   fn square_freq(&self, ch: usize) -> u16 {
-    let (lo, hi) = if ch == 0 { (0xFF13, 0xFF14) } else { (0xFF18, 0xFF19) };
+    let (lo, hi) = if ch == 0 {
+      (0xFF13, 0xFF14)
+    } else {
+      (0xFF18, 0xFF19)
+    };
     u16::from(self.regs[Self::idx(lo)])
       | (u16::from(self.regs[Self::idx(hi)] & 0x07) << 8)
   }
@@ -758,9 +781,8 @@ impl APU {
         self.sweep_timer -= 1;
       }
       if self.sweep_timer == 0 {
-        let nr10 = self.regs[Self::idx(0xFF10)];
-        let pace = (nr10 >> 4) & 0x07;
-        let shift = nr10 & 0x07;
+        let pace = self.sweep_pace();
+        let shift = self.sweep_shift();
         // The timer reloads from the pace (a zero pace counts as 8),
         // but a calculation only runs with a nonzero pace.
         self.sweep_timer = if pace == 0 { 8 } else { pace };
@@ -818,8 +840,8 @@ impl APU {
 mod tests {
   use super::*;
   use crate::bus::Bus;
-  use crate::joypad::Joypad;
   use crate::cartridge::Cartridge;
+  use crate::joypad::Joypad;
   use crate::mem::Memory;
   use crate::serial::Serial;
   use crate::timer::Timer;
@@ -992,8 +1014,11 @@ mod tests {
     }
     let samples = bus.apu.take_samples();
     let first_max = samples[..1000].iter().map(|s| s.abs()).max().unwrap();
-    let last_max =
-      samples[samples.len() - 1000..].iter().map(|s| s.abs()).max().unwrap();
+    let last_max = samples[samples.len() - 1000..]
+      .iter()
+      .map(|s| s.abs())
+      .max()
+      .unwrap();
     assert!(first_max > 0, "signal must exist before decay");
     assert!(
       last_max < first_max,

@@ -506,7 +506,7 @@ mod tests {
     vec![0u8; banks * ROM_BANK_SIZE]
   }
 
-  /// Fixes up the header checksum so try_new accepts the ROM.
+  /// Fixes up the header checksum so `try_new` accepts the ROM.
   fn with_checksum(mut rom: Vec<u8>) -> Vec<u8> {
     let mut checksum: u8 = 0;
     for &byte in &rom[0x0134..=0x014C] {

@@ -2,6 +2,7 @@ use bitflags::bitflags;
 
 use crate::bus::Bus;
 use crate::instr::{Alu, CbOp, Cond, Instruction, Reg8, Reg16};
+use crate::interrupts::Interrupts;
 
 bitflags! {
   /// The F register's condition flags (bits 7-4). Bits 0-3 are unused.
@@ -387,23 +388,17 @@ impl CPU {
   fn service_interrupt(&mut self, bus: &mut Bus) {
     let iflag = bus.read(0xFF0F);
     let ie = bus.read(0xFFFF);
-    let pending = iflag & ie;
-    if pending == 0 {
+    let pending = Interrupts::from_bits_truncate(iflag & ie);
+    if pending.is_empty() {
       return;
     }
-    // Lowest set bit wins: VBLANK > STAT > Timer > Serial > Joypad.
-    let (bit, vector) = if pending & 0x01 != 0 {
-      (0x01u8, 0x40u16)
-    } else if pending & 0x02 != 0 {
-      (0x02u8, 0x48u16)
-    } else if pending & 0x04 != 0 {
-      (0x04u8, 0x50u16)
-    } else if pending & 0x08 != 0 {
-      (0x08u8, 0x58u16)
-    } else {
-      (0x10u8, 0x60u16)
-    };
-    bus.write(0xFF0F, iflag & !bit);
+    // Lowest set bit wins; anything outside the five flags falls
+    // through to the joypad vector, as before.
+    let (flag, vector) = Interrupts::VECTORS
+      .iter()
+      .find(|(flag, _)| pending.contains(*flag))
+      .map_or((Interrupts::JOYPAD, 0x60), |&(flag, vector)| (flag, vector));
+    bus.write(0xFF0F, iflag & !flag.bits());
     self.ime = false;
     self.ime_pending = false;
     let pc = self.pc;

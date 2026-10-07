@@ -1,3 +1,5 @@
+use crate::interrupts::Interrupts;
+
 /// Game Boy timer: DIV, TIMA, TMA, TAC.
 ///
 /// DIV ($FF04) ticks at 16384 Hz (every 256 T-cycles); any write resets it
@@ -84,7 +86,7 @@ impl Timer {
       self.tima_cycles -= interval;
       if self.tima == 0xFF {
         self.tima = self.tma; // reload TMA
-        mem.io[0x0F] |= 0x04; // IF bit 2: timer interrupt
+        mem.io[0x0F] |= Interrupts::TIMER.bits();
       } else {
         self.tima += 1;
       }

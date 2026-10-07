@@ -1,3 +1,6 @@
+use bitflags::bitflags;
+
+use crate::interrupts::Interrupts;
 use crate::mem::Memory;
 
 /// One scanline in T-cycles (master clocks at 4.194304 MHz).
@@ -51,6 +54,22 @@ pub struct PPU {
   stat_irq_line: bool,
 }
 
+bitflags! {
+  /// LCDC ($FF40) control bits, named per Pan Docs so render checks
+  /// read as intent instead of magic masks.
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  struct Lcdc: u8 {
+    const BG_ON = 0x01;
+    const SPRITES_ON = 0x02;
+    const TALL_SPRITES = 0x04;
+    const BG_MAP = 0x08;
+    const TILE_DATA = 0x10;
+    const WINDOW_ON = 0x20;
+    const WINDOW_MAP = 0x40;
+    const LCD_ON = 0x80;
+  }
+}
+
 impl PPU {
   pub fn new() -> Self {
     Self {
@@ -75,9 +94,9 @@ impl PPU {
       if self.line >= LINES_PER_FRAME {
         self.line = 0;
       }
-      // IF (0xFF0F): VBLANK interrupt request on entry to VBL (bit 0).
+      // IF: VBLANK interrupt request on entry to VBL.
       if self.line == 144 {
-        mem.write(0xFF0F, mem.read(0xFF0F) | 0x01);
+        mem.write(0xFF0F, mem.read(0xFF0F) | Interrupts::VBLANK.bits());
       }
       // A completed visible line is rendered as it ends: background,
       // then the window over it, then sprites over both.
@@ -138,7 +157,7 @@ impl PPU {
       || (mode == 1 && (stat & 0x10 != 0))
       || (mode == 2 && (stat & 0x20 != 0));
     if cond && !self.stat_irq_line {
-      mem.write(0xFF0F, mem.read(0xFF0F) | 0x02);
+      mem.write(0xFF0F, mem.read(0xFF0F) | Interrupts::STAT.bits());
     }
     self.stat_irq_line = cond;
   }
@@ -163,7 +182,7 @@ impl PPU {
   /// so tile indices stay inside the 32x32 map.
   fn map_pixel(
     fetch: TileFetch,
-    lcdc: u8,
+    lcdc: Lcdc,
     bgp: u8,
     mem: &Memory,
   ) -> (u8, u8) {
@@ -172,7 +191,7 @@ impl PPU {
     debug_assert!(col < 32 && row < 32);
     let tile = mem.vram[map_base + row * 32 + col];
     // Tile data: unsigned $8000-bank, or signed $9000-bank.
-    let tile_off = if lcdc & 0x10 != 0 {
+    let tile_off = if lcdc.contains(Lcdc::TILE_DATA) {
       usize::from(tile) * 16
     } else if tile < 0x80 {
       0x1000 + usize::from(tile) * 16
@@ -190,20 +209,18 @@ impl PPU {
   /// `ly` is the 0-143 line that just completed. LCDC off leaves previous
   /// contents (timing keeps free-running, as before).
   fn render_background_line(&mut self, ly: u8, mem: &Memory) {
-    let lcdc = mem.io[0x40];
-    if lcdc & 0x80 == 0 {
+    let lcdc = Lcdc::from_bits_truncate(mem.io[0x40]);
+    if !lcdc.contains(Lcdc::LCD_ON) {
       return;
     }
     let scy = usize::from(mem.io[0x42]);
     let scx = usize::from(mem.io[0x43]);
     let bgp = mem.io[0x47];
-    let map_base: usize = if lcdc & 0x08 != 0 { 0x1C00 } else { 0x1800 };
+    let map_base: usize =
+      if lcdc.contains(Lcdc::BG_MAP) { 0x1C00 } else { 0x1800 };
     let y = (usize::from(ly) + scy) % 256;
     for x in 0..Framebuffer::WIDTH {
-      let (id, shade) = if lcdc & 0x01 == 0 {
-        // Background disabled: blank (white).
-        (0, 0)
-      } else {
+      let (id, shade) = if lcdc.contains(Lcdc::BG_ON) {
         let sx = (x + scx) % 256;
         Self::map_pixel(
           TileFetch {
@@ -217,6 +234,9 @@ impl PPU {
           bgp,
           mem,
         )
+      } else {
+        // Background disabled: blank (white).
+        (0, 0)
       };
       self.line_ids[x] = id;
       self.framebuffer.pixels[usize::from(ly) * Framebuffer::WIDTH + x] =
@@ -227,8 +247,8 @@ impl PPU {
   /// Render the window over the already-drawn background, if enabled and
   /// covering this line. Uses its own line counter (`win_line`).
   fn render_window_line(&mut self, ly: u8, mem: &Memory) {
-    let lcdc = mem.io[0x40];
-    if lcdc & 0x80 == 0 || lcdc & 0x20 == 0 {
+    let lcdc = Lcdc::from_bits_truncate(mem.io[0x40]);
+    if !lcdc.contains(Lcdc::LCD_ON | Lcdc::WINDOW_ON) {
       return;
     }
     let wx = mem.io[0x4B];
@@ -238,7 +258,8 @@ impl PPU {
       return;
     }
     let bgp = mem.io[0x47];
-    let map_base: usize = if lcdc & 0x40 != 0 { 0x1C00 } else { 0x1800 };
+    let map_base: usize =
+      if lcdc.contains(Lcdc::WINDOW_MAP) { 0x1C00 } else { 0x1800 };
     let tile_row = usize::from(self.win_line) / 8;
     let pixel_row = usize::from(self.win_line) % 8;
     for x in start_x..Framebuffer::WIDTH {
@@ -270,11 +291,11 @@ impl PPU {
   /// color 0 is transparent; the behind-BG flag loses to nonzero
   /// background IDs.
   fn render_sprites_line(&mut self, ly: u8, mem: &Memory) {
-    let lcdc = mem.io[0x40];
-    if lcdc & 0x80 == 0 || lcdc & 0x02 == 0 {
+    let lcdc = Lcdc::from_bits_truncate(mem.io[0x40]);
+    if !lcdc.contains(Lcdc::LCD_ON | Lcdc::SPRITES_ON) {
       return;
     }
-    let tall = lcdc & 0x04 != 0;
+    let tall = lcdc.contains(Lcdc::TALL_SPRITES);
     let height: u8 = if tall { 16 } else { 8 };
 
     // OAM scan (order matters: first 10 covering the line win).

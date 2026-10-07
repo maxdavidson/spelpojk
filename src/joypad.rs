@@ -1,3 +1,5 @@
+use crate::interrupts::Interrupts;
+
 /// Game Boy joypad ($FF00): direction/button selection and active-low
 /// status, plus the joypad interrupt (IF bit 4) on falling edges.
 ///
@@ -26,6 +28,14 @@ pub enum Button {
   Start = 7,
 }
 
+impl Button {
+  /// Bit index of this button in [`Joypad`]'s pressed mask. The single
+  /// place where the discriminant becomes a shift amount.
+  fn bit(self) -> u8 {
+    self as u8
+  }
+}
+
 impl Joypad {
   pub fn new() -> Self {
     Self { pressed: 0, select: 0x30, last_output: 0x0F }
@@ -52,7 +62,7 @@ impl Joypad {
   fn poll(&mut self, mem: &mut crate::mem::Memory) {
     let output = self.output();
     if (self.last_output & !output) != 0 {
-      mem.io[0x0F] |= 0x10; // IF bit 4: joypad interrupt
+      mem.io[0x0F] |= Interrupts::JOYPAD.bits();
     }
     self.last_output = output;
   }
@@ -75,7 +85,7 @@ impl Joypad {
     pressed: bool,
     mem: &mut crate::mem::Memory,
   ) {
-    let mask = 1 << (button as u8);
+    let mask = 1 << button.bit();
     if pressed {
       self.pressed |= mask;
     } else {
