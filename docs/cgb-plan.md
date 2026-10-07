@@ -1,0 +1,78 @@
+# Game Boy Color support plan
+
+## Goal and non-goals
+
+Play CGB games (Crystal/Yellow-class: MBC3/5 + RTC/battery already done)
+while keeping every DMG suite green. Acceptance: `cgb-acid2` (MIT,
+vendor like dmg-acid2), Blargg `cgb_sound` singles, all existing suites
+unchanged. Non-goals: SGB, boot-ROM execution (still boot at `$0100`
+with post-boot state), link cable/printer, motion sensor, CGB APU quirks
+beyond PCM regs (unless `cgb_sound` demands them).
+
+## Key design decisions (made now, implemented in phases)
+
+- **Mode lives in one place.** New `SystemMode { Dmg, Cgb }`; `Emulator::new`
+  auto-detects from the header CGB flag (`0x80`/`0xC0` → CGB, else DMG),
+  plus a `with_mode` override (matches hardware boot choice; needed for
+  testing DMG-mode on CGB ROMs). DMG render/audio paths stay byte-for-byte
+  as today behind the mode flag.
+- **Double speed goes through the time module.** In double-speed mode
+  1 M-cycle = 2 T-cycles, so `MCycles::as_t` takes the speed. Everything
+  downstream (PPU dots, DIV, APU wave timer) counts master clocks and is
+  therefore *automatically* correct — only the CPU boundary changes.
+  This is the payoff for the M/T-cycle split.
+- **Banking is additive.** VRAM becomes `[bank0, bank1]`, WRAM bank 1
+  becomes `[u8; 8 banks]`-equivalent; bank 0 selected reads exactly today's
+  bytes, so DMG behavior is untouched by construction.
+- **Palettes ride alongside, not instead.** CGB palette RAM (8 BG + 8 OBJ
+  × 4 colors, BCPS/BCPD + OCPS/OCPD with auto-increment) feeds the same
+  `map_pixel` return shape; DMG BGP/OBP path preserved for DMG mode.
+
+## Phases (dependency order)
+
+### 0. Mode plumbing (no behavior change)
+`SystemMode`, header-flag detection, `with_mode` override, CGB post-boot
+register state (A=0x11 et al. per Gameboy Doctor reference). DMG boot
+bit-identical (full suite green as the gate). Tests: synthetic header
+modes + post-boot state asserts.
+
+### 1. WRAM/VRAM banking
+SVBK (`$FF70`, value 0 maps to bank 1) and VBK (`$FF4F` bit 0). Pure
+memory routing; bank-0-selected behavior identical to today. Tests:
+synthetic bank-switch read/write isolation per bank.
+
+### 2. Palettes + color render path
+Palette RAM + auto-increment regs; BG map attributes (palette, bank,
+flip, priority) and sprite attributes (palette, bank) threaded through
+`map_pixel`/sprite pass; framebuffer already BGR555 so no output change.
+DMG path preserved. Tests: synthetic attribute/palette unit tests, then
+`dmg-acid2` still green as the no-regression gate.
+
+### 3. Double speed
+KEY1 (`$FF4D`) + STOP handshake in the `Stop` arm (currently a stub that
+only clears IME); speed factor into `as_t`. Timer/DIV/APU need no changes
+(master-clock domain). Tests: STOP-handshake unit tests (armed/disarmed,
+IME interaction), _ DMG timing suites green in both speeds.
+
+### 4. HDMA (general + HBlank)
+HDMA1-5 (`$FF51`-`$FF55`): GDMA stalls the CPU, HDMA drips 16 bytes per
+HBlank via a PPU hook in mode 0. Depends on phases 1-2 (banks exist) and
+the mode machine. Tests: synthetic transfers incl. HBlank pacing, then
+real-game gfx streaming (Crystal intro) by screenshot.
+
+### 5. Stubs and small regs
+IR port (`$FF56`, fixed read value), PCM12/34 (`$FF76`/`$FF77`, ~10 lines
+from the existing per-channel DAC values), OAM DMA source ranges (same
+instant model). CGB post-boot BGP/OBP defaults.
+
+### 6. Acceptance
+Vendor `cgb-acid2` + Blargg `cgb_sound`; full matrix (all DMG suites,
+dmg-acid2, new CGB suites) green. Stretch: mooneye CGB timing tests.
+
+## Ordering rationale
+
+Banking before palettes (tile bank bit needs banked VRAM); render before
+speed (visible payoff first, and speed touches the shared time module);
+HDMA after the PPU hook surface exists; acceptance last. Double speed
+could move earlier (independent) if a target game demands it — Crystal
+does, so it stays ahead of HDMA.
