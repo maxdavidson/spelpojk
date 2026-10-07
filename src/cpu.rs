@@ -80,6 +80,11 @@ impl CPU {
   // Micro-ops: register file
   // ============================================================
 
+  /// 16-bit pair views. Byte order is explicit, not host-dependent:
+  /// `from_be_bytes([hi, lo])` matches the `[B, C]` field order (B is
+  /// always the high byte by Game Boy convention). The `_le` form with
+  /// swapped elements would be equivalent; mixing them up swaps the
+  /// pair, so every site below uses this same `[hi, lo]` order.
   fn bc(&self) -> u16 {
     u16::from_be_bytes([self.b, self.c])
   }
