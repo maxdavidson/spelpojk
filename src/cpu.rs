@@ -217,10 +217,9 @@ impl CPU {
     self.a = sum;
     self.f.set(Flags::Z, self.a == 0);
     self.f.remove(Flags::N);
-    self.f.set(
-      Flags::H,
-      (a & 0x0F) + (v & 0x0F) + carry_in > 0x0F,
-    );
+    self
+      .f
+      .set(Flags::H, (a & 0x0F) + (v & 0x0F) + carry_in > 0x0F);
     self.f.set(Flags::C, carry1 || carry2);
   }
 
@@ -241,9 +240,7 @@ impl CPU {
     self.a = diff;
     self.f.set(Flags::Z, self.a == 0);
     self.f.insert(Flags::N);
-    self
-      .f
-      .set(Flags::H, (a & 0x0F) < (v & 0x0F) + borrow_in);
+    self.f.set(Flags::H, (a & 0x0F) < (v & 0x0F) + borrow_in);
     self.f.set(Flags::C, borrow1 || borrow2);
   }
 
@@ -366,7 +363,9 @@ impl CPU {
     let raw = u8::from_ne_bytes(offset.to_ne_bytes());
     // Z and N are cleared by ADD SP,d8.
     self.f.remove(Flags::Z | Flags::N);
-    self.f.set(Flags::H, (sp & 0x0F) + u16::from(raw & 0x0F) > 0x0F);
+    self
+      .f
+      .set(Flags::H, (sp & 0x0F) + u16::from(raw & 0x0F) > 0x0F);
     self.f.set(Flags::C, (sp & 0xFF) + u16::from(raw) > 0xFF);
     self.sp = sp.wrapping_add_signed(i16::from(offset));
   }
@@ -379,9 +378,10 @@ impl CPU {
     // against all 2844 ADD HL,rr executions in the reference logs).
     self.f.remove(Flags::N);
     let wide = u32::from(hl) + u32::from(v);
-    self
-      .f
-      .set(Flags::H, (u32::from(hl) ^ u32::from(v) ^ wide) & 0x1000 != 0);
+    self.f.set(
+      Flags::H,
+      (u32::from(hl) ^ u32::from(v) ^ wide) & 0x1000 != 0,
+    );
     self.f.set(Flags::C, wide > 0xFFFF);
   }
 
@@ -436,7 +436,10 @@ impl CPU {
     let (o1, o2) = if bugged {
       (bus.read(start_pc), bus.read(start_pc.wrapping_add(1)))
     } else {
-      (bus.read(start_pc.wrapping_add(1)), bus.read(start_pc.wrapping_add(2)))
+      (
+        bus.read(start_pc.wrapping_add(1)),
+        bus.read(start_pc.wrapping_add(2)),
+      )
     };
     let instr = Instruction::decode(op, [o1, o2]);
 
@@ -802,7 +805,9 @@ impl CPU {
         // offset as an unsigned byte like the hardware adder sees it.
         let raw = u8::from_ne_bytes(n.to_ne_bytes());
         self.f.remove(Flags::Z | Flags::N);
-        self.f.set(Flags::H, (sp & 0x0F) + u16::from(raw & 0x0F) > 0x0F);
+        self
+          .f
+          .set(Flags::H, (sp & 0x0F) + u16::from(raw & 0x0F) > 0x0F);
         self.f.set(Flags::C, (sp & 0xFF) + u16::from(raw) > 0xFF);
         12
       }
@@ -941,8 +946,8 @@ mod flags {
   use super::*;
   use crate::apu::APU;
   use crate::bus::Bus;
-  use crate::joypad::Joypad;
   use crate::cartridge::Cartridge;
+  use crate::joypad::Joypad;
   use crate::mem::Memory;
   use crate::serial::Serial;
   use crate::timer::Timer;

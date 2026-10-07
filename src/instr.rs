@@ -388,7 +388,8 @@ impl Instruction {
   }
 
   /// Total instruction length in bytes (opcode + operands).
-  pub fn size(&self) -> u8 {
+  /// Pure decode-table lookup, so it is usable in const contexts.
+  pub const fn size(&self) -> u8 {
     match self {
       Instruction::LdRrN16(..)
       | Instruction::LdA16Sp(..)
@@ -616,7 +617,8 @@ impl Iterator for Encoding {
 }
 
 /// 3-bit register code shared by most families.
-fn reg_code(r: Reg8) -> u8 {
+/// Register index in opcode bit fields. Pure table, const-usable.
+const fn reg_code(r: Reg8) -> u8 {
   match r {
     Reg8::B => 0,
     Reg8::C => 1,
@@ -870,6 +872,11 @@ mod tests {
 
   #[test]
   fn sizes() {
+    // Evaluated at compile time: size() is const.
+    const NOP_LEN: u8 = Instruction::Nop.size();
+    const JP_LEN: u8 = Instruction::Jp(0x1234).size();
+    assert_eq!(NOP_LEN, 1);
+    assert_eq!(JP_LEN, 3);
     assert_eq!(Instruction::decode(0x00, [0, 0]).size(), 1);
     assert_eq!(Instruction::decode(0x3E, [1, 0]).size(), 2);
     assert_eq!(Instruction::decode(0xC3, [0, 0]).size(), 3);

@@ -134,7 +134,8 @@ impl APU {
   // Register access
   // ============================================================
 
-  fn idx(addr: u16) -> usize {
+  /// Register-file index for an APU address (`addr - 0xFF10`).
+  const fn idx(addr: u16) -> usize {
     (addr - 0xFF10) as usize
   }
 
@@ -921,6 +922,13 @@ mod tests {
     for _ in 0..103 {
       bus.apu.tick(4096);
     }
+  }
+
+  /// Register-file index math is const-evaluable.
+  #[test]
+  fn reg_index_is_const() {
+    const NR13: usize = APU::idx(0xFF13);
+    assert_eq!(NR13, 0x03);
   }
 
   /// Mirrors Blargg `dmg_sound` test 2 (`01-registers`): every APU

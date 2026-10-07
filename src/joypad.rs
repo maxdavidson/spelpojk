@@ -31,7 +31,7 @@ pub enum Button {
 impl Button {
   /// Bit index of this button in [`Joypad`]'s pressed mask. The single
   /// place where the discriminant becomes a shift amount.
-  fn bit(self) -> u8 {
+  const fn bit(self) -> u8 {
     self as u8
   }
 }
@@ -102,6 +102,13 @@ mod tests {
 
   fn joypad() -> (Joypad, Memory) {
     (Joypad::new(), Memory::new())
+  }
+
+  #[test]
+  fn button_bits_are_const() {
+    // Evaluated at compile time: Button::bit() is const.
+    const A_BIT: u8 = Button::A.bit();
+    assert_eq!(A_BIT, 4);
   }
 
   #[test]
