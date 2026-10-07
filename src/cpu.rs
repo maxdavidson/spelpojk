@@ -472,20 +472,37 @@ impl CPU {
       }
     }
 
-    // Decode: peek the opcode and up to two operand bytes, then advance
-    // the PC by the full instruction length.
+    // Decode: read the opcode, then fetch exactly the operand bytes
+    // the instruction needs (no phantom reads: every bus access below
+    // is an access the hardware performs, which a future per-M-cycle
+    // model will rely on). Length comes from a dummy-operand probe;
+    // size never depends on operand values (pinned by test).
     let start_pc = self.pc;
     let op = bus.read(start_pc);
     // HALT bug: the failing fetch doesn't advance PC, so operand bytes
     // are re-read one address lower (the opcode doubles as o1).
     let bugged = std::mem::replace(&mut self.halt_bug, false);
+    let probe_len = Instruction::decode(op, [0, 0]).size();
     let (o1, o2) = if bugged {
-      (bus.read(start_pc), bus.read(start_pc.wrapping_add(1)))
+      let o1 = bus.read(start_pc);
+      let o2 = if probe_len > 1 {
+        bus.read(start_pc.wrapping_add(1))
+      } else {
+        0
+      };
+      (o1, o2)
     } else {
-      (
-        bus.read(start_pc.wrapping_add(1)),
-        bus.read(start_pc.wrapping_add(2)),
-      )
+      let o1 = if probe_len > 1 {
+        bus.read(start_pc.wrapping_add(1))
+      } else {
+        0
+      };
+      let o2 = if probe_len > 2 {
+        bus.read(start_pc.wrapping_add(2))
+      } else {
+        0
+      };
+      (o1, o2)
     };
     let instr = Instruction::decode(op, [o1, o2]);
 

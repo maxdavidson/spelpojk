@@ -62,7 +62,7 @@ Emulator core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, op
 - Frontend refinements (save states, frame pacing options)
 
 ### Blocked
-- mem_timing (2 of 3 remaining — out of scope)
+- mem_timing (3 fail — now in scope, see Next Move; needs access phases)
 
 ## Layout (Cargo workspace)
 
@@ -89,9 +89,12 @@ Emulator core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, op
 - `cargo test -p spelpojk --test blargg_*` — Blargg test suites
 
 ## Next Move
-- OAM DMA ($FF46) — instant 160-byte copy via the bus
-- PPU STAT mode machine + LYC/STAT interrupts
-- MBC3 RTC + MBC5 (banking gaps first, then persistence)
+- M-cycle access phases (the mem_timing project): per-opcode
+  internal/read/write sequences (Gekkio tables), per-M-cycle subsystem
+  interleave, PPU VRAM/OAM contention. Phase 0 done (no phantom
+  bus reads; fetch reads exactly its operands).
+- PPU refinements (mode-3 variable length)
+- Save states
 
 ## Clippy triage (91 -> 18 warnings, all remaining accepted)
 

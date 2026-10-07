@@ -871,7 +871,6 @@ mod tests {
     const JP_LEN: u8 = Instruction::Jp(0x1234).size();
     assert_eq!(NOP_LEN, 1);
     assert_eq!(JP_LEN, 3);
-    assert_eq!(Instruction::decode(0x00, [0, 0]).size(), 1);
     assert_eq!(Instruction::decode(0x3E, [1, 0]).size(), 2);
     assert_eq!(Instruction::decode(0xC3, [0, 0]).size(), 3);
     // STOP is 1 byte per the opcode reference (the two trailing bytes on
@@ -881,5 +880,32 @@ mod tests {
     assert_eq!(Instruction::decode(0xE8, [1, 0]).size(), 2);
     assert_eq!(Instruction::decode(0xF8, [1, 0]).size(), 2);
     assert_eq!(Instruction::decode(0x2A, [0, 0]).size(), 1);
+  }
+
+  /// Fetch-length probe contract: decoded size must not depend on
+  /// operand values, so the fetch stage may probe length with dummy
+  /// bytes and read exactly the operands the instruction needs.
+  /// Exhaustive over all 256 base opcodes and all 256 CB sub-opcodes.
+  #[test]
+  fn size_independent_of_operands() {
+    for op in 0..=255u8 {
+      let expected = Instruction::decode(op, [0x00, 0x00]).size();
+      for operands in [[0xFF, 0xFF], [0x12, 0x34], [0x80, 0x01]] {
+        assert_eq!(
+          Instruction::decode(op, operands).size(),
+          expected,
+          "size of op {op:#04X} varies with operands"
+        );
+      }
+      if op == 0xCB {
+        for sub in 0..=255u8 {
+          assert_eq!(
+            Instruction::decode(0xCB, [sub, 0x00]).size(),
+            2,
+            "CB sub {sub:#04X} must be 2 bytes"
+          );
+        }
+      }
+    }
   }
 }
