@@ -12,6 +12,7 @@
 //! The `cycles` passed to [`Apu::tick`] are T-cycles (4.194304 MHz clocks).
 
 use crate::time::TCycles;
+use std::debug_assert_matches;
 
 /// Read-back masks for `$FF10`-`$FF3F` (indexed by `addr - 0xFF10`).
 /// APU register reads return `stored | mask`; wave RAM reads back freely.
@@ -183,8 +184,9 @@ impl APU {
   }
 
   pub fn read(&self, addr: u16) -> u8 {
-    debug_assert!(
-      matches!(addr, 0xFF10..=0xFF3F),
+    debug_assert_matches!(
+      addr,
+      0xFF10..=0xFF3F,
       "APU read out of range: {addr:#06X}"
     );
     match addr {
@@ -222,8 +224,9 @@ impl APU {
   }
 
   pub fn write(&mut self, addr: u16, value: u8) {
-    debug_assert!(
-      matches!(addr, 0xFF10..=0xFF3F),
+    debug_assert_matches!(
+      addr,
+      0xFF10..=0xFF3F,
       "APU write out of range: {addr:#06X}"
     );
     match addr {
