@@ -1,3 +1,25 @@
+//! Portable Game Boy core: CPU, APU, PPU, timer, serial, mappers.
+//!
+//! # Portability contract
+//!
+//! This crate never touches platform I/O: no filesystem, no wall clock,
+//! no audio/video devices, no environment. Everything a host owns
+//! crosses the boundary as data or as an injected trait:
+//!
+//! - video: [`Emulator::framebuffer`] (BGR555 words, read out)
+//! - audio: [`Emulator::take_audio`] (44.1 kHz mono `i16`, drained)
+//! - input: [`Emulator::set_button_pressed`] (pushed in)
+//! - time: [`RealTimeClock`] (injected via [`Emulator::set_clock`];
+//!   the core default is [`FrozenClock`])
+//! - persistence: [`Emulator::save_battery_bytes`] /
+//!   [`Emulator::load_battery_bytes`] (plain bytes; files are a
+//!   frontend wrapper's job)
+//!
+//! Debug-only exception: `SP_DEBUG` tracing reads an env var and writes
+//! stderr. It is unreachable on targets without an environment (the var
+//! lookup always fails there) and never affects emulation.
+//!
+
 mod apu;
 mod bus;
 mod cartridge;
@@ -5,7 +27,6 @@ mod cpu;
 pub mod instr;
 mod joypad;
 mod mem;
-mod platform;
 mod ppu;
 mod serial;
 mod timer;
@@ -49,6 +70,10 @@ impl Emulator {
   /// Fallible constructor: validates the ROM header (mapper, sizes,
   /// checksum) instead of panicking. Hosts that must stay panic-free
   /// across FFI (e.g. wasm) use this.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`CartridgeError`] when the ROM has no valid header.
   pub fn try_new(
     rom: impl Into<Cow<'static, [u8]>>,
   ) -> Result<Self, CartridgeError> {
@@ -151,34 +176,10 @@ impl Emulator {
     .write(address, value);
   }
 
-  /// Persist cartridge RAM to `path` when the game has a battery.
-  /// No battery: no file is written; still returns Ok.
-  pub fn save_battery(&self, path: &std::path::Path) -> std::io::Result<()> {
-    if !self.cartridge.has_battery() {
-      return Ok(());
-    }
-    std::fs::write(path, self.save_battery_bytes())
-  }
-
-  /// Restore cartridge RAM from `path` when the game has a battery.
-  /// Missing file or no battery: no-op Ok.
-  pub fn load_battery(&mut self, path: &std::path::Path) -> std::io::Result<()> {
-    if !self.cartridge.has_battery() {
-      return Ok(());
-    }
-    match std::fs::read(path) {
-      Ok(data) => {
-        self.load_battery_bytes(&data);
-        Ok(())
-      }
-      Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-      Err(e) => Err(e),
-    }
-  }
-
   /// Cartridge RAM snapshot for hosts that persist it themselves
-  /// (browser storage, save-state slots). Empty without a battery.
-  /// Filesystem-free: the portable path wasm and tools use.
+  /// (browser storage, save-state slots, files). Empty without a
+  /// battery. Filesystem-free: the portable path every frontend uses.
+  /// See the desktop crate for file-backed wrappers.
   pub fn save_battery_bytes(&self) -> Vec<u8> {
     if self.cartridge.has_battery() {
       self.cartridge.ram_bytes().to_vec()

@@ -1,9 +1,5 @@
 use super::Mapper;
-use crate::cartridge::RealTimeClock;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::cartridge::SystemClock;
-#[cfg(any(target_arch = "wasm32", test))]
-use crate::cartridge::FrozenClock;
+use crate::cartridge::{FrozenClock, RealTimeClock};
 
 /// RTC register indices: seconds, minutes, hours, day-low, day-high.
 const RTC_SIZE: usize = 5;
@@ -48,17 +44,9 @@ impl Default for Mbc3 {
       rtc_latched: [0u8; RTC_SIZE],
       latch_armed: false,
       rtc_base_secs: None,
-      clock: default_clock(),
+      clock: Box::new(FrozenClock),
     }
   }
-}
-
-/// Native wall clock, except on wasm32 where no OS clock exists.
-fn default_clock() -> Box<dyn RealTimeClock> {
-  #[cfg(target_arch = "wasm32")]
-  return Box::new(FrozenClock);
-  #[cfg(not(target_arch = "wasm32"))]
-  return Box::new(SystemClock);
 }
 
 impl Mbc3 {

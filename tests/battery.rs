@@ -1,5 +1,6 @@
-//! Battery persistence: save/load round-trips through the Emulator
-//! API, gated on the BATTERY header flag.
+//! Battery persistence through the portable byte-level API: snapshots
+//! travel as `Vec<u8>` with no filesystem involved (files are a
+//! frontend wrapper's job — see the desktop crate).
 
 use spelpojk::Emulator;
 
@@ -17,46 +18,39 @@ fn battery_rom() -> Vec<u8> {
   rom
 }
 
-fn sav_path(tag: &str) -> std::path::PathBuf {
-  let mut p = std::env::temp_dir();
-  p.push(format!("spelpojk-battery-{tag}-{}.sav", std::process::id()));
-  let _ = std::fs::remove_file(&p);
-  p
-}
-
 #[test]
 fn battery_round_trip() {
-  let path = sav_path("roundtrip");
   let mut emu = Emulator::new(battery_rom());
   // Enable RAM, then write through the bus so gating applies.
   emu.write(0x0000, 0x0A);
-  for i in 0..16u16 {
-    emu.write(0xA000 + i, 0xA0 + i as u8);
+  for i in 0..16u8 {
+    emu.write(0xA000 + u16::from(i), 0xA0 + i);
   }
-  emu.save_battery(&path).expect("save must succeed");
-  assert!(path.exists());
+  let snapshot = emu.save_battery_bytes();
+  assert_eq!(snapshot.len(), 0x2000);
 
   let mut emu2 = Emulator::new(battery_rom());
-  // Fresh RAM reads $00 before the load (enabled? no: gated).
   emu2.write(0x0000, 0x0A);
   assert_eq!(emu2.read(0xA000), 0x00);
-  emu2.load_battery(&path).expect("load must succeed");
-  for i in 0..16u16 {
-    assert_eq!(emu2.read(0xA000 + i), 0xA0 + i as u8, "ram[{i:#04X}]");
+  emu2.load_battery_bytes(&snapshot);
+  for i in 0..16u8 {
+    assert_eq!(emu2.read(0xA000 + u16::from(i)), 0xA0 + i, "ram[{i:#04X}]");
   }
-  let _ = std::fs::remove_file(&path);
 }
 
 #[test]
-fn missing_file_is_noop() {
-  let path = sav_path("missing");
+fn short_snapshot_zero_pads() {
   let mut emu = Emulator::new(battery_rom());
-  emu.load_battery(&path).expect("missing file must be Ok");
+  emu.write(0x0000, 0x0A);
+  emu.load_battery_bytes(&[0x11, 0x22]);
+  assert_eq!(emu.read(0xA000), 0x11);
+  assert_eq!(emu.read(0xA001), 0x22);
+  assert_eq!(emu.read(0xA002), 0x00);
 }
 
 #[test]
-fn no_battery_no_file() {
-  // Mapper None, no RAM, no battery: save writes nothing.
+fn no_battery_is_empty_and_ignores_loads() {
+  // Mapper None, no RAM, no battery.
   let mut rom = vec![0u8; 32 * 1024];
   rom[0x0147] = 0x00;
   rom[0x0148] = 0x00;
@@ -65,8 +59,7 @@ fn no_battery_no_file() {
     checksum = checksum.wrapping_sub(byte).wrapping_sub(1);
   }
   rom[0x014D] = checksum;
-  let path = sav_path("nobattery");
-  let emu = Emulator::new(rom);
-  emu.save_battery(&path).expect("save must succeed");
-  assert!(!path.exists());
+  let mut emu = Emulator::new(rom);
+  assert_eq!(emu.save_battery_bytes().len(), 0);
+  emu.load_battery_bytes(&[0xFF; 16]); // no-op, must not panic
 }

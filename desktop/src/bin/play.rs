@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 use cpal::{BufferSize, SampleRate, Stream, StreamConfig};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use minifb::{Key, Scale, Window, WindowOptions};
-use spelpojk::{Button, Emulator};
+use spelpojk::Button;
+use spelpojk_desktop::platform;
 
 /// One frame = 154 lines x 456 T-cycles. paced to ~60 fps below.
 const FRAME_CYCLES: u64 = 154 * 456;
@@ -164,13 +165,9 @@ fn main() {
   let rom_path = std::env::args()
     .nth(1)
     .unwrap_or_else(|| panic!("Usage: play <rom>"));
-  let rom = std::fs::read(&rom_path).expect("failed to read ROM");
-  let mut emu = Emulator::new(rom);
-
-  // Battery-backed RAM: `<rom>.sav` next to the ROM. Load at boot
-  // (missing file is a no-op), save on exit.
-  let sav_path = std::path::Path::new(&rom_path).with_extension("sav");
-  emu.load_battery(&sav_path).expect("failed to load battery RAM");
+  // Host platform: wall clock for the MBC3 RTC, battery RAM from
+  // `<rom>.sav` (missing file is a no-op). Persistence saves on exit.
+  let mut emu = platform::boot(&rom_path);
 
   // Audio: silent fallback when no output device is available.
   // Retried periodically so devices appearing later (wake/unlock,
@@ -238,7 +235,5 @@ fn main() {
     }
   }
 
-  if let Err(e) = emu.save_battery(&sav_path) {
-    eprintln!("warning: failed to save battery RAM: {e}");
-  }
+  platform::save_battery(&emu, &rom_path);
 }

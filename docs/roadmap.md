@@ -68,11 +68,15 @@ Emulator core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, op
 
 - `spelpojk` (root): portable core — CPU/APU/PPU/timer/mappers, pure-Rust
   deps only (`bitflags`, `enum_dispatch`, `thiserror`). Builds for
-  `wasm32-unknown-unknown`. The MBC3 RTC clock is abstracted
-  (`RealTimeClock`; system clock natively, frozen on wasm32,
-  injectable via `Emulator::set_clock`).
-- `desktop/`: native frontends (`play`, `screenshot`, `disasm`) with
-  `minifb` + `cpal`. Owns all OS/UI dependencies.
+  `wasm32-unknown-unknown`. The core never touches platform I/O (no
+  filesystem, wall clock, devices, or env): hosts cross the boundary
+  as data (framebuffer/audio out, buttons in, battery bytes) or via
+  injected traits (`RealTimeClock` through `Emulator::set_clock`,
+  defaulting to `FrozenClock`).
+- `desktop/`: native frontends (`play`, `screenshot`, `disasm`) plus a
+  `platform` library with the OS-backed wrappers the core defines but
+  never implements (`SystemClock`, file-backed battery persistence).
+  Owns all OS/UI dependencies (`minifb`, `cpal`).
 - `wasm/`: `wasm-bindgen` bridge (`Emulator`: frame step, BGR555/RGBA
   video, buttons, 44.1 kHz audio drain, host-driven RTC, battery bytes,
   rumble state). Fallible construction (`Emulator::try_new`).
