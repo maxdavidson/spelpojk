@@ -11,6 +11,8 @@
 //! Timing reference: Pan Docs "Audio", "Audio Registers", "Audio Details".
 //! The `cycles` passed to [`Apu::tick`] are T-cycles (4.194304 MHz clocks).
 
+use crate::time::TCycles;
+
 /// Read-back masks for `$FF10`-`$FF3F` (indexed by `addr - 0xFF10`).
 /// APU register reads return `stored | mask`; wave RAM reads back freely.
 const READ_MASK: [u8; 0x30] = [
@@ -709,7 +711,8 @@ impl APU {
   // ============================================================
 
   /// Advance the APU by `cycles` T-cycles.
-  pub fn tick(&mut self, cycles: u32) {
+  pub fn tick(&mut self, cycles: TCycles) {
+    let cycles = cycles.0;
     self.t_cycles += u64::from(cycles);
 
     // ---- Wave timer (master-clock domain) ----
@@ -912,7 +915,7 @@ mod tests {
     bus.write(0xFF18, 0xD6); // freq lo (1750 = 0x6D6)
     bus.write(0xFF19, 0x86); // trigger, freq hi
     for _ in 0..1024 {
-      bus.apu.tick(4096);
+      bus.apu.tick(TCycles(4096));
     }
     bus.apu.take_samples()
   }
@@ -920,7 +923,7 @@ mod tests {
   /// Tick ~0.1 s in instruction-sized chunks.
   fn tick_tenth(bus: &mut Bus) {
     for _ in 0..103 {
-      bus.apu.tick(4096);
+      bus.apu.tick(TCycles(4096));
     }
   }
 
@@ -978,7 +981,7 @@ mod tests {
         bus.write(0xFF25, 0);
         bus.write(0xFF1A, 0);
         // advance time a little like the ROM would
-        bus.apu.tick(48);
+        bus.apu.tick(TCycles(48));
       }
     }
   }
@@ -1018,7 +1021,7 @@ mod tests {
     bus.write(0xFF18, 0xD6);
     bus.write(0xFF19, 0x86); // trigger, length off
     for _ in 0..154 {
-      bus.apu.tick(4096); // ~0.15 s in chunks
+      bus.apu.tick(TCycles(4096)); // ~0.15 s in chunks
     }
     let samples = bus.apu.take_samples();
     let first_max = samples[..1000].iter().map(|s| s.abs()).max().unwrap();
@@ -1082,10 +1085,10 @@ mod tests {
   fn silence_when_unpowered_or_idle() {
     let mut h = harness();
     let mut bus = h.bus();
-    bus.apu.tick(1000);
+    bus.apu.tick(TCycles(1000));
     assert_eq!(bus.apu.take_samples().len(), 0);
     power(&mut bus);
-    bus.apu.tick(10_000);
+    bus.apu.tick(TCycles(10_000));
     assert!(bus.apu.take_samples().iter().all(|s| *s == 0));
   }
 }

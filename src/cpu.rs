@@ -2,6 +2,7 @@ use bitflags::bitflags;
 
 use crate::bus::Bus;
 use crate::instr::{Alu, CbOp, Cond, Instruction, Reg8, Reg16};
+use crate::time::MCycles;
 use crate::interrupts::Interrupts;
 
 bitflags! {
@@ -456,7 +457,7 @@ impl CPU {
   // Instruction execution
   // ============================================================
 
-  pub fn tick(&mut self, bus: &mut Bus) -> u8 {
+  pub fn tick(&mut self, bus: &mut Bus) -> MCycles {
     if self.ime_pending {
       self.ime = true;
       self.ime_pending = false;
@@ -468,7 +469,7 @@ impl CPU {
       if (bus.read(0xFF0F) & bus.read(0xFFFF)) != 0 {
         self.halt = false;
       } else {
-        return 4;
+        return MCycles(1);
       }
     }
 
@@ -568,17 +569,17 @@ impl CPU {
     // transfer costs 5 M-cycles (2 wait + push + jump).
     if self.ime && (bus.read(0xFF0F) & bus.read(0xFFFF)) != 0 {
       self.service_interrupt(bus);
-      cycles += 20;
+      cycles.0 += 5;
     }
 
     cycles
   }
 
-  fn exec(&mut self, bus: &mut Bus, instr: Instruction) -> u8 {
+  fn exec(&mut self, bus: &mut Bus, instr: Instruction) -> MCycles {
     match instr {
       // ---- flags / misc control ----
       // NOP and undefined opcodes execute as 1-byte, 4-cycle no-ops.
-      Instruction::Nop | Instruction::Undefined(_) => 4,
+      Instruction::Nop | Instruction::Undefined(_) => MCycles(1),
       Instruction::Halt => {
         // HALT bug: with IME=0 and an interrupt already pending, HALT
         // exits immediately and the next fetch doesn't advance PC.
@@ -587,143 +588,143 @@ impl CPU {
         } else {
           self.halt = true;
         }
-        4
+        MCycles(1)
       }
       Instruction::Stop => {
         self.ime = false;
-        4
+        MCycles(1)
       }
       Instruction::Reti => {
         self.ret(bus);
         self.ime = true;
-        16
+        MCycles(4)
       }
       Instruction::Di => {
         self.ime = false;
         self.ime_pending = false;
-        4
+        MCycles(1)
       }
       Instruction::Ei => {
         self.ime_pending = true;
-        4
+        MCycles(1)
       }
       Instruction::Daa => {
         self.daa();
-        4
+        MCycles(1)
       }
       Instruction::Cpl => {
         self.a = !self.a;
         // Z is unchanged; N and H are set; C is untouched.
         self.f.insert(Flags::N | Flags::H);
-        4
+        MCycles(1)
       }
       Instruction::Scf => {
         // Z is unchanged on the DMG; only N and H are cleared and C set.
         self.f.remove(Flags::N | Flags::H);
         self.f.insert(Flags::C);
-        4
+        MCycles(1)
       }
       Instruction::Ccf => {
         // Z is unchanged; N and H are cleared; C is complemented (not cleared).
         self.f.remove(Flags::N | Flags::H);
         self.f.set(Flags::C, !self.f.contains(Flags::C));
-        4
+        MCycles(1)
       }
 
       // ---- loads / stores ----
       Instruction::LdRrN16(rr, v) => {
         self.set_r16(rr, v);
-        12
+        MCycles(3)
       }
       Instruction::LdR8N(r, v) => {
         self.set_r8(bus, r, v);
-        if r == Reg8::Hl { 12 } else { 8 }
+        if r == Reg8::Hl { MCycles(3) } else { MCycles(2) }
       }
       Instruction::LdR8R8(d, s) => {
         let v = self.get_r8(bus, s);
         self.set_r8(bus, d, v);
-        if d == Reg8::Hl || s == Reg8::Hl { 8 } else { 4 }
+        if d == Reg8::Hl || s == Reg8::Hl { MCycles(2) } else { MCycles(1) }
       }
       Instruction::LdA16Sp(addr) => {
         let [lo, hi] = self.sp.to_le_bytes();
         bus.write(addr, lo);
         bus.write(addr.wrapping_add(1), hi);
-        20
+        MCycles(5)
       }
       Instruction::LdRA16(addr) => {
         self.a = bus.read(addr);
-        16
+        MCycles(4)
       }
       Instruction::LdA16R(addr) => {
         bus.write(addr, self.a);
-        16
+        MCycles(4)
       }
       Instruction::LdBCA => {
         bus.write(self.bc(), self.a);
-        8
+        MCycles(2)
       }
       Instruction::LdDEA => {
         bus.write(self.de(), self.a);
-        8
+        MCycles(2)
       }
       Instruction::LdABC => {
         self.a = bus.read(self.bc());
-        8
+        MCycles(2)
       }
       Instruction::LdADE => {
         self.a = bus.read(self.de());
-        8
+        MCycles(2)
       }
       Instruction::LdHlIncA => {
         let hl = self.hl();
         bus.write(hl, self.a);
         self.set_hl(hl.wrapping_add(1));
-        8
+        MCycles(2)
       }
       Instruction::LdAHlInc => {
         let hl = self.hl();
         self.a = bus.read(hl);
         self.set_hl(hl.wrapping_add(1));
-        8
+        MCycles(2)
       }
       Instruction::LdHlDecA => {
         let hl = self.hl();
         bus.write(hl, self.a);
         self.set_hl(hl.wrapping_sub(1));
-        8
+        MCycles(2)
       }
       Instruction::LdAHlDec => {
         let hl = self.hl();
         self.a = bus.read(hl);
         self.set_hl(hl.wrapping_sub(1));
-        8
+        MCycles(2)
       }
       Instruction::LdhStore(n) => {
         bus.write(0xFF00 + u16::from(n), self.a);
-        12
+        MCycles(3)
       }
       Instruction::LdhLoad(n) => {
         self.a = bus.read(0xFF00 + u16::from(n));
-        12
+        MCycles(3)
       }
       Instruction::LdhCStore => {
         bus.write(0xFF00 + u16::from(self.c), self.a);
-        8
+        MCycles(2)
       }
       Instruction::LdhCLoad => {
         self.a = bus.read(0xFF00 + u16::from(self.c));
-        8
+        MCycles(2)
       }
 
       // ---- ALU ----
       Instruction::AluR8(al, r) => {
         let v = self.get_r8(bus, r);
         self.alu(al, v);
-        if r == Reg8::Hl { 8 } else { 4 }
+        if r == Reg8::Hl { MCycles(2) } else { MCycles(1) }
       }
       Instruction::AluN(al, v) => {
         self.alu(al, v);
-        8
+        MCycles(2)
       }
 
       // ---- A rotates (1 byte each) ----
@@ -733,121 +734,121 @@ impl CPU {
       Instruction::Rlca => {
         let v = self.a;
         self.a = self.rot_a(v, RotDir::Left, (v >> 7) & 1);
-        4
+        MCycles(1)
       }
       Instruction::Rrca => {
         let v = self.a;
         self.a = self.rot_a(v, RotDir::Right, v & 1);
-        4
+        MCycles(1)
       }
       Instruction::Rla => {
         let v = self.a;
         let carry = u8::from(self.f.contains(Flags::C));
         self.a = self.rot_a(v, RotDir::Left, carry);
-        4
+        MCycles(1)
       }
       Instruction::Rra => {
         let v = self.a;
         let carry = u8::from(self.f.contains(Flags::C));
         self.a = self.rot_a(v, RotDir::Right, carry);
-        4
+        MCycles(1)
       }
 
       // ---- control flow ----
       Instruction::Jp(addr) => {
         self.jump(addr);
-        16
+        MCycles(4)
       }
       Instruction::JpCond(c, addr) => {
         if c.test(self) {
           self.jump(addr);
-          16
+          MCycles(4)
         } else {
-          12
+          MCycles(3)
         }
       }
       Instruction::JpHl => {
         self.jump(self.hl());
-        4
+        MCycles(1)
       }
       Instruction::Call(addr) => {
         self.call(bus, addr);
-        24
+        MCycles(6)
       }
       Instruction::CallCond(c, addr) => {
         if c.test(self) {
           self.call(bus, addr);
-          24
+          MCycles(6)
         } else {
-          12
+          MCycles(3)
         }
       }
       Instruction::Ret => {
         self.ret(bus);
-        16
+        MCycles(4)
       }
       Instruction::RetCond(c) => {
         if c.test(self) {
           self.ret(bus);
-          20
+          MCycles(5)
         } else {
-          8
+          MCycles(2)
         }
       }
       Instruction::Rst(v) => {
         self.rst(bus, v.into());
-        16
+        MCycles(4)
       }
       Instruction::Jr(n) => {
         self.jr(n);
-        12
+        MCycles(3)
       }
       Instruction::JrCond(c, n) => {
         if c.test(self) {
           self.jr(n);
-          12
+          MCycles(3)
         } else {
-          8
+          MCycles(2)
         }
       }
 
       // ---- 16-bit register ops ----
       Instruction::Push(rr) => {
         self.push16(bus, self.get_r16(rr));
-        16
+        MCycles(4)
       }
       Instruction::Pop(rr) => {
         let v = self.pop16(bus);
         self.set_r16(rr, v);
-        12
+        MCycles(3)
       }
       Instruction::AddHl(rr) => {
         self.add_hl(self.get_r16(rr));
-        8
+        MCycles(2)
       }
       Instruction::IncRr(rr) => {
         let v = self.get_r16(rr);
         self.set_r16(rr, v.wrapping_add(1));
-        8
+        MCycles(2)
       }
       Instruction::DecRr(rr) => {
         let v = self.get_r16(rr);
         self.set_r16(rr, v.wrapping_sub(1));
-        8
+        MCycles(2)
       }
       Instruction::LdSpHl => {
         self.sp = self.hl();
-        8
+        MCycles(2)
       }
       Instruction::LdHlSpR8(n) => {
         let sp = self.sp;
         self.add_sp_flags(sp, n);
         self.set_hl(sp.wrapping_add_signed(i16::from(n)));
-        12
+        MCycles(3)
       }
       Instruction::AddSp(n) => {
         self.add_sp(n);
-        16
+        MCycles(4)
       }
 
       // ---- 8-bit inc/dec (r may be (HL)) ----
@@ -859,7 +860,7 @@ impl CPU {
         self.f.set(Flags::H, (v & 0x0F) == 0x0F);
         // C is untouched.
         self.set_r8(bus, r, r2);
-        if r == Reg8::Hl { 12 } else { 4 }
+        if r == Reg8::Hl { MCycles(3) } else { MCycles(1) }
       }
       Instruction::DecR8(r) => {
         let v = self.get_r8(bus, r);
@@ -872,7 +873,7 @@ impl CPU {
         self.f.set(Flags::H, (v & 0x0F) == 0);
         // C is untouched.
         self.set_r8(bus, r, r2);
-        if r == Reg8::Hl { 12 } else { 4 }
+        if r == Reg8::Hl { MCycles(3) } else { MCycles(1) }
       }
 
       // ---- CB prefix (r may be (HL)) ----
@@ -914,9 +915,9 @@ impl CPU {
           self.set_r8(bus, r, out);
         }
         if r == Reg8::Hl {
-          if is_bit { 12 } else { 16 }
+          if is_bit { MCycles(3) } else { MCycles(4) }
         } else {
-          8
+          MCycles(2)
         }
       }
     }

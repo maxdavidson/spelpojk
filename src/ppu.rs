@@ -2,6 +2,7 @@ use bitflags::bitflags;
 
 use crate::interrupts::Interrupts;
 use crate::mem::Memory;
+use crate::time::TCycles;
 
 /// One scanline in T-cycles (master clocks at 4.194304 MHz).
 const CYCLES_PER_SCANLINE: u32 = 456;
@@ -88,7 +89,8 @@ impl PPU {
     &self.framebuffer
   }
 
-  pub fn tick(&mut self, cycles_t: u32, mem: &mut Memory) {
+  pub fn tick(&mut self, cycles: TCycles, mem: &mut Memory) {
+    let cycles_t = cycles.0;
     self.scanline_cycles += cycles_t;
     while self.scanline_cycles >= CYCLES_PER_SCANLINE {
       self.scanline_cycles -= CYCLES_PER_SCANLINE;
@@ -392,7 +394,7 @@ mod tests {
 
   fn run_lines(ppu: &mut PPU, mem: &mut Memory, lines: u32) {
     for _ in 0..lines {
-      ppu.tick(CYCLES_PER_SCANLINE, mem);
+      ppu.tick(TCycles(CYCLES_PER_SCANLINE), mem);
     }
   }
 
@@ -556,13 +558,13 @@ mod tests {
     let mut ppu = PPU::new();
     let mut mem = Memory::new();
     // Line 0: mode 2 (dots 0-79), mode 3 (80-251), mode 0 (252-455).
-    ppu.tick(1, &mut mem);
+    ppu.tick(TCycles(1), &mut mem);
     assert_eq!(mem.io[0x41] & 0x03, 2);
-    ppu.tick(79, &mut mem);
+    ppu.tick(TCycles(79), &mut mem);
     assert_eq!(mem.io[0x41] & 0x03, 3);
-    ppu.tick(172, &mut mem);
+    ppu.tick(TCycles(172), &mut mem);
     assert_eq!(mem.io[0x41] & 0x03, 0);
-    ppu.tick(204, &mut mem);
+    ppu.tick(TCycles(204), &mut mem);
     assert_eq!(mem.io[0x41] & 0x03, 2); // line 1, dot 0
     assert_eq!(mem.io[0x44], 1); // LY advanced
     // VBL lines read mode 1.
@@ -576,7 +578,7 @@ mod tests {
     let mut ppu = PPU::new();
     let mut mem = Memory::new();
     mem.io[0x41] = 0x78; // all four IRQ enables
-    ppu.tick(12, &mut mem);
+    ppu.tick(TCycles(12), &mut mem);
     assert_eq!(mem.io[0x41] & 0x78, 0x78);
   }
 
@@ -602,14 +604,14 @@ mod tests {
     let mut mem = Memory::new();
     mem.io[0x41] = 0x08; // HBLANK IRQ enable only
     mem.io[0x0F] = 0;
-    ppu.tick(1, &mut mem);
+    ppu.tick(TCycles(1), &mut mem);
     assert_eq!(mem.io[0x0F] & 0x02, 0); // mode 2: no HBLANK IRQ
-    ppu.tick(251, &mut mem); // dot 252: mode 0
+    ppu.tick(TCycles(251), &mut mem); // dot 252: mode 0
     assert_eq!(mem.io[0x41] & 0x03, 0);
     assert_eq!(mem.io[0x0F] & 0x02, 0x02); // edge fired
     // Level held, no new edge: clear IF, tick within mode 0, stays clear.
     mem.io[0x0F] = 0;
-    ppu.tick(1, &mut mem);
+    ppu.tick(TCycles(1), &mut mem);
     assert_eq!(mem.io[0x0F] & 0x02, 0);
   }
 
@@ -619,7 +621,7 @@ mod tests {
     let mut mem = Memory::new();
     mem.io[0x41] = 0x20; // OAM IRQ enable only
     mem.io[0x0F] = 0;
-    ppu.tick(1, &mut mem); // dot 1: mode 2
+    ppu.tick(TCycles(1), &mut mem); // dot 1: mode 2
     assert_eq!(mem.io[0x41] & 0x03, 2);
     assert_eq!(mem.io[0x0F] & 0x02, 0x02);
   }

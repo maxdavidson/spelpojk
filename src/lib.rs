@@ -30,6 +30,7 @@ mod joypad;
 mod mem;
 mod ppu;
 mod serial;
+mod time;
 mod timer;
 
 use std::borrow::Cow;
@@ -112,9 +113,9 @@ impl Emulator {
     let mut cycles_advanced = 0;
 
     while cycles_advanced < cycles_to_run {
-      // One instruction per iteration: the CPU reports how many cycles it
-      // took, and each subsystem advances by that count in a single call.
-      // The bus borrows end with the call, freeing the devices to tick.
+      // One instruction per iteration, reported in whole M-cycles and
+      // expanded to T-cycles for the subsystems. The bus borrows end
+      // with the call, freeing the devices to tick.
       let cycles = cpu.tick(&mut Bus {
         joypad,
         apu,
@@ -123,12 +124,13 @@ impl Emulator {
         cartridge,
         mem,
       });
+      let t = cycles.as_t();
 
-      apu.tick(cycles.into());
-      timer.tick(cycles.into(), mem);
-      ppu.tick(cycles.into(), mem);
+      apu.tick(t);
+      timer.tick(t, mem);
+      ppu.tick(t, mem);
 
-      cycles_advanced += u64::from(cycles);
+      cycles_advanced += u64::from(t.0);
     }
 
     cycles_advanced

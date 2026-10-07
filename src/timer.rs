@@ -1,4 +1,5 @@
 use crate::interrupts::Interrupts;
+use crate::time::TCycles;
 
 /// Game Boy timer: DIV, TIMA, TMA, TAC.
 ///
@@ -61,7 +62,8 @@ impl Timer {
     }
   }
 
-  pub fn tick(&mut self, cycles: u32, mem: &mut crate::mem::Memory) {
+  pub fn tick(&mut self, cycles: TCycles, mem: &mut crate::mem::Memory) {
+    let cycles = cycles.0;
     // DIV always advances.
     self.div_cycles += cycles;
     while self.div_cycles >= 256 {
