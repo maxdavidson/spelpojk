@@ -21,11 +21,14 @@ Emulator core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, op
 - MBC3 RTC wall-clock — not started
 - MBC5 battery/rumble — not started
 
-### Stage 4: Audio synthesis + frontend 🟡
+### Stage 4: Audio synthesis + frontend ✅
 - DMG APU register/timing model (complete, Blargg 12/12 pass)
-- Playable minifb frontend (4x window, keyboard map, 60fps pacing)
-- Disassembler tool for reverse-engineering game logic
-- Open: DAC mixing / sample buffer / audible output (not started)
+- Synthesis: square duty oscillators, wave-RAM playback, noise LFSR,
+  NR50/NR51 mixing, 44.1 kHz mono drain (`Emulator::take_audio`)
+- Structural tests: 440 Hz zero-crossing, envelope slope, LFSR
+  determinism, wave ramp swing, silence gating
+- Playable minifb frontend (4x window, keyboard map, 60fps pacing,
+  cpal audio with silent fallback, battery autosave)
 
 ### Stage 5: Accuracy backlog ⬜
 - Timer micro-edges — not started
@@ -55,9 +58,8 @@ Emulator core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, op
 - Disassembler tool (`cargo run --bin disasm <rom> <addr> <count>`)
 
 ### Active
-- PPU STAT/LYC/mode modes + VRAM/OAM blocking
-- MBC3/5 implementation
-- Frontend refinements
+- PPU refinements (mode-3 variable length, VRAM/OAM blocking)
+- Frontend refinements (save states, frame pacing options)
 
 ### Blocked
 - mem_timing (2 of 3 remaining — out of scope)

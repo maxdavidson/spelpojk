@@ -80,6 +80,21 @@ pub(crate) struct APU {
   wave_fired: bool,
   /// Last sample read (output buffer; cleared on power-off).
   wave_buf: u8,
+
+  // ---- Synthesis (oscillators + mixer; timing model above drives them) ----
+  /// Square duty position (0-7) and T-cycles left in the current step.
+  sq_step: [u8; 2],
+  sq_timer: [u32; 2],
+  /// Noise LFSR (15-bit) and master-clock accumulator toward the next step.
+  lfsr: u16,
+  noise_m_acc: u32,
+  /// Mixerhos: running sum/count for the current output sample window.
+  mix_sum: u32,
+  mix_count: u32,
+  /// Resample accumulator: `44_100` Hz out of `4_194_304` T-cycles.
+  res_acc: u32,
+  /// Mixed mono samples (44.1 kHz i16) since the last drain.
+  samples: Vec<i16>,
 }
 
 impl APU {
@@ -104,6 +119,14 @@ impl APU {
       wave_last: 0,
       wave_fired: false,
       wave_buf: 0,
+      sq_step: [0u8; 2],
+      sq_timer: [0u32; 2],
+      lfsr: 0x7FFF,
+      noise_m_acc: 0,
+      mix_sum: 0,
+      mix_count: 0,
+      res_acc: 0,
+      samples: Vec::new(),
     }
   }
 
@@ -224,6 +247,11 @@ impl APU {
           self.sweep_enabled = false;
           self.sweep_neg_used = false;
           self.wave_buf = 0;
+          // Drop any unsent mixed audio; the mixer restarts from silence.
+          self.samples.clear();
+          self.mix_sum = 0;
+          self.mix_count = 0;
+          self.res_acc = 0;
         }
       }
       0xFF10..=0xFF25 => {
@@ -398,6 +426,15 @@ impl APU {
           return;
         }
         self.chan_on[ch] = true;
+        // Oscillator phase restarts: duty position to step 0 with a
+        // full first step; noise LFSR to all-ones.
+        if ch < 2 {
+          self.sq_step[ch] = 0;
+          self.sq_timer[ch] = self.square_period(ch);
+        } else {
+          self.lfsr = 0x7FFF;
+          self.noise_m_acc = 0;
+        }
         // Envelope restarts from the NRx2 settings.
         let nrx2 = match ch {
           0 => self.regs[Self::idx(0xFF12)],
@@ -506,6 +543,144 @@ impl APU {
   }
 
   // ============================================================
+  // Synthesis: oscillators, DAC mixing, 44.1 kHz output
+  // ============================================================
+
+  /// Square duty patterns, 12.5 / 25 / 50 / 75 %. Bit `step` (0-7)
+  /// is the current output level.
+  const DUTY: [u8; 4] = [0b0000_0001, 0b1000_0001, 0b1000_0111, 0b0111_1110];
+
+  /// CH1/CH2 frequency from NRx3/NRx4 (11 bits).
+  fn square_freq(&self, ch: usize) -> u16 {
+    let (lo, hi) = if ch == 0 { (0xFF13, 0xFF14) } else { (0xFF18, 0xFF19) };
+    u16::from(self.regs[Self::idx(lo)])
+      | (u16::from(self.regs[Self::idx(hi)] & 0x07) << 8)
+  }
+
+  /// T-cycles per duty step: `(2048 - freq) * 4` (1 MHz timer).
+  fn square_period(&self, ch: usize) -> u32 {
+    u32::from(2048 - self.square_freq(ch).min(2047)) * 4
+  }
+
+  /// Advance square duty positions by one T-cycle.
+  fn step_squares(&mut self) {
+    for ch in 0..2 {
+      if !self.chan_on[ch] {
+        continue;
+      }
+      if self.sq_timer[ch] == 0 {
+        self.sq_timer[ch] = self.square_period(ch);
+      }
+      self.sq_timer[ch] -= 1;
+      if self.sq_timer[ch] == 0 {
+        self.sq_step[ch] = (self.sq_step[ch] + 1) & 7;
+        self.sq_timer[ch] = self.square_period(ch);
+      }
+    }
+  }
+
+  /// Advance the noise LFSR by one T-cycle (master-clock domain).
+  fn step_noise(&mut self) {
+    if !self.chan_on[3] {
+      return;
+    }
+    let nr43 = self.regs[Self::idx(0xFF22)];
+    let base = match nr43 & 0x07 {
+      0 => 8u32,
+      d => u32::from(d) << 4,
+    };
+    let period = base << (nr43 >> 4);
+    self.noise_m_acc += 4;
+    while self.noise_m_acc >= period {
+      self.noise_m_acc -= period;
+      let bit = (self.lfsr & 1) ^ ((self.lfsr >> 1) & 1);
+      self.lfsr = (self.lfsr >> 1) | (bit << 14);
+      if nr43 & 0x08 != 0 {
+        // 7-bit mode: feedback also lands in bit 6.
+        self.lfsr = (self.lfsr & !(1 << 6)) | (bit << 6);
+      }
+    }
+  }
+
+  /// Current 4-bit DAC value (0-15) for a channel. Silent when off.
+  fn dac(&self, ch: usize) -> u32 {
+    if !self.chan_on[ch] {
+      return 0;
+    }
+    match ch {
+      0 | 1 => {
+        let nrx1 = if ch == 0 { 0xFF11 } else { 0xFF16 };
+        let duty = usize::from((self.regs[Self::idx(nrx1)] >> 6) & 3);
+        let high = u32::from((Self::DUTY[duty] >> self.sq_step[ch]) & 1);
+        high * u32::from(self.env_vol[ch])
+      }
+      2 => {
+        // NR32 volume code: 0 = mute, 1 = full, 2 = half, 3 = quarter.
+        let shift = match (self.regs[Self::idx(0xFF1C)] >> 5) & 3 {
+          0 => return 0,
+          1 => 0,
+          2 => 1,
+          _ => 2,
+        };
+        u32::from(self.wave_buf >> shift)
+      }
+      _ => u32::from(self.lfsr & 1 == 0) * u32::from(self.env_vol[3]),
+    }
+  }
+
+  /// Mix one T-cycle into the resampler: NR51 routes each channel to
+  /// left/right, NR50 scales each side 0-7. Mono is the sum of both
+  /// sides, normalized so full-scale (2 x 4ch x 15 x 7 = 1680) maps
+  /// to i16 full-scale.
+  fn mix_one(&mut self) {
+    let nr50 = self.regs[Self::idx(0xFF24)];
+    let nr51 = self.regs[Self::idx(0xFF25)];
+    let mut left = 0u32;
+    let mut right = 0u32;
+    for ch in 0..4 {
+      let d = self.dac(ch);
+      if nr51 & (1 << ch) != 0 {
+        right += d;
+      }
+      if nr51 & (1 << (ch + 4)) != 0 {
+        left += d;
+      }
+    }
+    let mono = left * u32::from((nr50 >> 4) & 7) + right * u32::from(nr50 & 7);
+    self.mix_sum += mono;
+    self.mix_count += 1;
+    self.res_acc += 44_100;
+    while self.res_acc >= 4_194_304 {
+      self.res_acc -= 4_194_304;
+      let avg = self.mix_sum / self.mix_count.max(1);
+      self.mix_sum = 0;
+      self.mix_count = 0;
+      // `avg` cannot exceed 1680, so this always fits; saturate anyway.
+      let s = i16::try_from(avg * 32_767 / 1680).unwrap_or(i16::MAX);
+      self.samples.push(s);
+    }
+  }
+
+  /// Run oscillators and mixer for `cycles` T-cycles. Gated on power:
+  /// unpowered output is silence and accumulates nothing.
+  fn run_synth(&mut self, cycles: u32) {
+    if !self.power {
+      return;
+    }
+    for _ in 0..cycles {
+      self.step_squares();
+      self.step_noise();
+      self.mix_one();
+    }
+  }
+
+  /// Drain mixed mono samples (44.1 kHz i16) accumulated since the
+  /// last call. Frontends call this once per frame (~735 samples).
+  pub fn take_samples(&mut self) -> Vec<i16> {
+    std::mem::take(&mut self.samples)
+  }
+
+  // ============================================================
   // Timing
   // ============================================================
 
@@ -546,6 +721,9 @@ impl APU {
       self.frame_step = (self.frame_step + 1) & 7;
       self.clock_frame_step(step);
     }
+
+    // Oscillators + mixer run on the same T-cycles (no-op unpowered).
+    self.run_synth(cycles);
   }
 
   /// Read the next wave nibble into the sample buffer.
@@ -660,6 +838,69 @@ mod tests {
     Cartridge::try_new(static_rom).expect("valid test ROM")
   }
 
+  /// Owned devices for a bus-level test.
+  struct Harness {
+    cartridge: Cartridge<'static>,
+    apu: APU,
+    timer: Timer,
+    serial: Serial,
+    joypad: Joypad,
+    mem: Memory,
+  }
+
+  fn harness() -> Harness {
+    Harness {
+      cartridge: test_cartridge(),
+      apu: APU::new(),
+      timer: Timer::new(),
+      serial: Serial::new(),
+      joypad: Joypad::new(),
+      mem: Memory::new(),
+    }
+  }
+
+  impl Harness {
+    fn bus(&mut self) -> Bus<'_> {
+      Bus {
+        joypad: &mut self.joypad,
+        apu: &mut self.apu,
+        timer: &mut self.timer,
+        serial: &mut self.serial,
+        cartridge: &mut self.cartridge,
+        mem: &mut self.mem,
+      }
+    }
+  }
+
+  /// Power on with full master volume and all channels on both sides.
+  fn power(bus: &mut Bus) {
+    bus.write(0xFF26, 0x80);
+    bus.write(0xFF24, 0x77);
+    bus.write(0xFF25, 0xFF);
+  }
+
+  /// Trigger CH2 (no sweep) at ~440 Hz, volume 15, constant envelope,
+  /// length off. Returns the mixed samples for one second.
+  /// Ticks in small chunks so the timing model and synthesis co-evolve,
+  /// exactly as the per-instruction emulator ticks do.
+  fn square_440(bus: &mut Bus) -> Vec<i16> {
+    bus.write(0xFF16, 0x80); // 50% duty
+    bus.write(0xFF17, 0xF0); // vol 15, constant
+    bus.write(0xFF18, 0xD6); // freq lo (1750 = 0x6D6)
+    bus.write(0xFF19, 0x86); // trigger, freq hi
+    for _ in 0..1024 {
+      bus.apu.tick(4096);
+    }
+    bus.apu.take_samples()
+  }
+
+  /// Tick ~0.1 s in instruction-sized chunks.
+  fn tick_tenth(bus: &mut Bus) {
+    for _ in 0..103 {
+      bus.apu.tick(4096);
+    }
+  }
+
   /// Mirrors Blargg `dmg_sound` test 2 (`01-registers`): every APU
   /// register loops through all 256 values and must read back the
   /// written value `ORed` with its fixed mask.
@@ -711,5 +952,108 @@ mod tests {
         bus.apu.tick(48);
       }
     }
+  }
+
+  #[test]
+  fn square_frequency_440hz() {
+    let mut h = harness();
+    let mut bus = h.bus();
+    power(&mut bus);
+    let samples = square_440(&mut bus);
+    assert_eq!(samples.len(), 44_100);
+    let n = i64::try_from(samples.len()).expect("sample count fits");
+    let mean = samples.iter().map(|s| i64::from(*s)).sum::<i64>() / n;
+    // Count mean crossings: 440 Hz square => ~880/second.
+    let mut crossings = 0u32;
+    let mut above = i64::from(samples[0]) > mean;
+    for s in samples.iter().skip(1) {
+      let now = i64::from(*s) > mean;
+      if now != above {
+        crossings += 1;
+        above = now;
+      }
+    }
+    assert!(
+      (860..=900).contains(&crossings),
+      "expected ~880 crossings, got {crossings}"
+    );
+  }
+
+  #[test]
+  fn envelope_decay_shrinks_output() {
+    let mut h = harness();
+    let mut bus = h.bus();
+    power(&mut bus);
+    bus.write(0xFF16, 0x80); // 50% duty
+    bus.write(0xFF17, 0xF1); // vol 15, decrease, period 1 (1/64 s/step)
+    bus.write(0xFF18, 0xD6);
+    bus.write(0xFF19, 0x86); // trigger, length off
+    for _ in 0..154 {
+      bus.apu.tick(4096); // ~0.15 s in chunks
+    }
+    let samples = bus.apu.take_samples();
+    let first_max = samples[..1000].iter().map(|s| s.abs()).max().unwrap();
+    let last_max =
+      samples[samples.len() - 1000..].iter().map(|s| s.abs()).max().unwrap();
+    assert!(first_max > 0, "signal must exist before decay");
+    assert!(
+      last_max < first_max,
+      "envelope must shrink output ({last_max} < {first_max})"
+    );
+  }
+
+  #[test]
+  fn noise_lfsr_is_deterministic() {
+    fn burst() -> Vec<i16> {
+      let mut h = harness();
+      let mut bus = h.bus();
+      power(&mut bus);
+      bus.write(0xFF20, 0x00); // length off
+      bus.write(0xFF21, 0xF0); // vol 15, constant
+      bus.write(0xFF22, 0x00); // fastest clock
+      bus.write(0xFF23, 0x80); // trigger
+      tick_tenth(&mut bus);
+      bus.apu.take_samples()
+    }
+    let a = burst();
+    let b = burst();
+    assert_eq!(a, b, "same trigger must replay the same LFSR sequence");
+    let peak = a.iter().map(|s| s.abs()).max().unwrap();
+    assert!(peak > 0, "noise output must vary");
+  }
+
+  #[test]
+  fn wave_channel_plays_ram_ramp() {
+    let mut h = harness();
+    let mut bus = h.bus();
+    power(&mut bus);
+    // Ascending nibble pairs across wave RAM (0,0,1,1,...,15,15).
+    for i in 0..16u8 {
+      bus.write(0xFF30 + u16::from(i), (i << 4) | i);
+    }
+    bus.write(0xFF1A, 0x80); // DAC on
+    bus.write(0xFF1B, 0x00); // length off
+    bus.write(0xFF1C, 0x20); // volume full
+    bus.write(0xFF1D, 0x6B); // freq lo (1899 = 0x76B, ~440 Hz ramp)
+    bus.write(0xFF1E, 0x87); // trigger, freq hi
+    tick_tenth(&mut bus);
+    let samples = bus.apu.take_samples();
+    let min = *samples.iter().min().unwrap();
+    let max = *samples.iter().max().unwrap();
+    assert!(
+      max - min > 2000,
+      "ramp must swing the output (got {min}..{max})"
+    );
+  }
+
+  #[test]
+  fn silence_when_unpowered_or_idle() {
+    let mut h = harness();
+    let mut bus = h.bus();
+    bus.apu.tick(1000);
+    assert_eq!(bus.apu.take_samples().len(), 0);
+    power(&mut bus);
+    bus.apu.tick(10_000);
+    assert!(bus.apu.take_samples().iter().all(|s| *s == 0));
   }
 }

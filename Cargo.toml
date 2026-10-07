@@ -23,6 +23,7 @@ must_use_candidate = "allow"
 
 [dependencies]
 bitflags = "2.11.0"
+cpal = "0.15"
 enum_dispatch = "0.3.13"
 minifb = "0.28"
 thiserror = "2.0.9"

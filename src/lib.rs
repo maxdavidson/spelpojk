@@ -96,6 +96,12 @@ impl Emulator {
     self.serial.take_output()
   }
 
+  /// Drain mixed mono audio (44.1 kHz i16) accumulated since the last
+  /// call. Frontends call this once per frame (~735 samples).
+  pub fn take_audio(&mut self) -> Vec<i16> {
+    self.apu.take_samples()
+  }
+
   pub fn framebuffer(&self) -> &Framebuffer {
     self.ppu.framebuffer()
   }
