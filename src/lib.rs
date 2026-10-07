@@ -15,6 +15,7 @@ use std::borrow::Cow;
 use apu::APU;
 use bus::Bus;
 use cartridge::Cartridge;
+pub use cartridge::{CartridgeError, FrozenClock, RealTimeClock};
 use cpu::CPU;
 use joypad::Joypad;
 pub use joypad::Button;
@@ -42,8 +43,17 @@ impl Emulator {
   ///
   /// Panics if the ROM header is invalid.
   pub fn new(rom: impl Into<Cow<'static, [u8]>>) -> Self {
-    let cartridge = Cartridge::try_new(rom).expect("failed to build cartridge");
-    Self {
+    Self::try_new(rom).expect("failed to build cartridge")
+  }
+
+  /// Fallible constructor: validates the ROM header (mapper, sizes,
+  /// checksum) instead of panicking. Hosts that must stay panic-free
+  /// across FFI (e.g. wasm) use this.
+  pub fn try_new(
+    rom: impl Into<Cow<'static, [u8]>>,
+  ) -> Result<Self, CartridgeError> {
+    let cartridge = Cartridge::try_new(rom)?;
+    Ok(Self {
       cpu: CPU::new(),
       ppu: PPU::new(),
       joypad: Joypad::new(),
@@ -52,7 +62,13 @@ impl Emulator {
       serial: Serial::new(),
       cartridge,
       mem: Memory::new(),
-    }
+    })
+  }
+
+  /// Install the wall clock driving MBC3's RTC (hosts with their own
+  /// time source; a no-op for mappers without an RTC).
+  pub fn set_clock(&mut self, clock: Box<dyn RealTimeClock>) {
+    self.cartridge.set_clock(clock);
   }
 
   pub fn tick_cycles(&mut self, cycles_to_run: u64) -> u64 {
@@ -141,7 +157,7 @@ impl Emulator {
     if !self.cartridge.has_battery() {
       return Ok(());
     }
-    std::fs::write(path, self.cartridge.ram_bytes())
+    std::fs::write(path, self.save_battery_bytes())
   }
 
   /// Restore cartridge RAM from `path` when the game has a battery.
@@ -152,12 +168,37 @@ impl Emulator {
     }
     match std::fs::read(path) {
       Ok(data) => {
-        self.cartridge.load_ram(&data);
+        self.load_battery_bytes(&data);
         Ok(())
       }
       Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
       Err(e) => Err(e),
     }
+  }
+
+  /// Cartridge RAM snapshot for hosts that persist it themselves
+  /// (browser storage, save-state slots). Empty without a battery.
+  /// Filesystem-free: the portable path wasm and tools use.
+  pub fn save_battery_bytes(&self) -> Vec<u8> {
+    if self.cartridge.has_battery() {
+      self.cartridge.ram_bytes().to_vec()
+    } else {
+      Vec::new()
+    }
+  }
+
+  /// Restore cartridge RAM from a snapshot. Short snapshots zero-pad
+  /// the remainder; overlong ones truncate. No-op without a battery.
+  pub fn load_battery_bytes(&mut self, data: &[u8]) {
+    if self.cartridge.has_battery() {
+      self.cartridge.load_ram(data);
+    }
+  }
+
+  /// Rumble motor state (MBC5 rumble carts only). Frontends poll
+  /// this per frame and drive host haptics.
+  pub fn rumble(&self) -> bool {
+    self.cartridge.rumble()
   }
 
   pub fn read(&mut self, address: u16) -> u8 {

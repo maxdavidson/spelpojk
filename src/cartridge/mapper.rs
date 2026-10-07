@@ -46,6 +46,9 @@ pub trait Mapper {
   fn rumble(&self) -> bool {
     false
   }
+
+  /// Install the wall clock driving MBC3's RTC. No-op by default.
+  fn set_clock(&mut self, _clock: Box<dyn super::RealTimeClock>) {}
 }
 
 #[enum_dispatch]

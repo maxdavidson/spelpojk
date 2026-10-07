@@ -1,6 +1,9 @@
-use std::time::Instant;
-
 use super::Mapper;
+use crate::cartridge::RealTimeClock;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::cartridge::SystemClock;
+#[cfg(any(target_arch = "wasm32", test))]
+use crate::cartridge::FrozenClock;
 
 /// RTC register indices: seconds, minutes, hours, day-low, day-high.
 const RTC_SIZE: usize = 5;
@@ -26,8 +29,12 @@ pub struct Mbc3 {
   rtc_latched: [u8; RTC_SIZE],
   /// Latch sequence state: set by writing 0x00 to 0x6000-0x7FFF.
   latch_armed: bool,
-  /// Wall-clock time the live registers were last brought up to date.
-  rtc_base: Option<Instant>,
+  /// Wall-clock time the live registers were last brought up to date,
+  /// in `clock` seconds. `None` until the first latch or RTC write.
+  rtc_base_secs: Option<u32>,
+  /// Time source for RTC ticking. System clock natively, frozen on
+  /// wasm32 (no OS clock), injectable by hosts and tests.
+  clock: Box<dyn RealTimeClock>,
 }
 
 impl Default for Mbc3 {
@@ -40,9 +47,18 @@ impl Default for Mbc3 {
       rtc: [0u8; RTC_SIZE],
       rtc_latched: [0u8; RTC_SIZE],
       latch_armed: false,
-      rtc_base: None,
+      rtc_base_secs: None,
+      clock: default_clock(),
     }
   }
+}
+
+/// Native wall clock, except on wasm32 where no OS clock exists.
+fn default_clock() -> Box<dyn RealTimeClock> {
+  #[cfg(target_arch = "wasm32")]
+  return Box::new(FrozenClock);
+  #[cfg(not(target_arch = "wasm32"))]
+  return Box::new(SystemClock);
 }
 
 impl Mbc3 {
@@ -62,14 +78,14 @@ impl Mbc3 {
     if self.rtc[4] & RTC_DH_HALT != 0 {
       return;
     }
-    let Some(base) = self.rtc_base else {
+    let Some(base) = self.rtc_base_secs else {
       return;
     };
-    let elapsed = base.elapsed().as_secs();
+    let elapsed = u64::from(self.clock.current_seconds().saturating_sub(base));
     if elapsed == 0 {
       return;
     }
-    self.rtc_base = Some(Instant::now());
+    self.rtc_base_secs = Some(self.clock.current_seconds());
     let mut carry = elapsed;
     for (i, modulus) in [(0, 60), (1, 60), (2, 24)].iter() {
       let total = u64::from(self.rtc[*i]) + carry;
@@ -173,7 +189,7 @@ impl Mapper for Mbc3 {
       } else {
         value
       };
-      self.rtc_base = Some(Instant::now());
+      self.rtc_base_secs = Some(self.clock.current_seconds());
       return;
     }
     if let Some(i) = self.ram_index(offset)
@@ -181,6 +197,12 @@ impl Mapper for Mbc3 {
     {
       *slot = value;
     }
+  }
+
+  fn set_clock(&mut self, clock: Box<dyn RealTimeClock>) {
+    self.clock = clock;
+    // Rebase so the next tick advances from the new source's now.
+    self.rtc_base_secs = Some(self.clock.current_seconds());
   }
 }
 
@@ -192,10 +214,18 @@ mod tests {
     (0..0x10000u32).map(|i| (i.wrapping_mul(7) >> 3) as u8).collect()
   }
 
+  /// Mapper with a frozen clock: wall time can never advance mid-test
+  /// and flake the latch assertions.
+  fn mbc() -> Mbc3 {
+    let mut m = Mbc3::default();
+    m.set_clock(Box::new(FrozenClock));
+    m
+  }
+
   #[test]
   fn bank_switching_with_quirk() {
     let rom = test_rom();
-    let mut m = Mbc3::default();
+    let mut m = mbc();
     // Power-on state selects bank 1 in the upper window.
     assert_eq!(m.read_rom(&rom, 0x4000), rom[0x4000]);
     m.write_rom(0x2000, 0x02);
@@ -213,7 +243,7 @@ mod tests {
   #[test]
   fn ram_gated_by_enable() {
     let mut ram = vec![0u8; 0x2000];
-    let mut m = Mbc3::default();
+    let mut m = mbc();
     assert_eq!(m.read_ram(&ram, 0x0000), 0xFF);
     m.write_ram(&mut ram, 0x0000, 0x42);
     assert_eq!(ram[0], 0);
@@ -227,7 +257,7 @@ mod tests {
   #[test]
   fn rtc_latch_snapshot() {
     let mut ram = vec![0u8; 0x2000];
-    let mut m = Mbc3::default();
+    let mut m = mbc();
     m.write_rom(0x0000, 0x0A); // enable
     // Select seconds register, write 0x2A to the live counter.
     m.write_rom(0x4000, 0x08);
@@ -249,7 +279,7 @@ mod tests {
   #[test]
   fn rtc_select_and_ram_bank_coexist() {
     let mut ram = vec![0u8; 0x8000];
-    let mut m = Mbc3::default();
+    let mut m = mbc();
     m.write_rom(0x0000, 0x0A);
     m.write_rom(0x4000, 0x02); // RAM bank 2
     m.write_ram(&mut ram, 0x0000, 0x77);

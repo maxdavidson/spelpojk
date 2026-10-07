@@ -128,4 +128,10 @@ impl Cartridge<'_> {
       .unwrap_or(false);
     rumble_cart && self.mapper.rumble()
   }
+
+  /// Install the wall clock driving MBC3's RTC (hosts with their own
+  /// time source; a no-op for mappers without an RTC).
+  pub fn set_clock(&mut self, clock: Box<dyn RealTimeClock>) {
+    self.mapper.set_clock(clock);
+  }
 }

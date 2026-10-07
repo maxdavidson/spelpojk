@@ -1,4 +1,6 @@
 [package]
+# Portable Game Boy core: CPU/APU/PPU/timer/mappers, no OS or UI deps.
+# Desktop frontends live in desktop/, the JS bridge in wasm/.
 name = "spelpojk"
 version = "0.0.0"
 edition = "2024"
@@ -6,24 +8,28 @@ rust-version = "1.93"
 authors = ["Max Davidson <davidsonmax@gmail.com>"]
 license = "MIT"
 
+[workspace]
+members = ["desktop", "wasm"]
+
+[workspace.lints.rust]
+unsafe_code = "warn"
+future_incompatible = "warn"
+nonstandard_style = "warn"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+must_use_candidate = "allow"
+
 [lib]
 doctest = false
 
 [profile.dev]
 opt-level = 1
 
-[lints.rust]
-unsafe_code = "warn"
-future-incompatible	= "warn"
-nonstandard-style	= "warn"
-
-[lints.clippy]
-pedantic = { level = "warn", priority = -1 }
-must_use_candidate = "allow"
+[lints]
+workspace = true
 
 [dependencies]
 bitflags = "2.11.0"
-cpal = "0.15"
 enum_dispatch = "0.3.13"
-minifb = "0.28"
 thiserror = "2.0.9"

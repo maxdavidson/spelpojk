@@ -1,0 +1,16 @@
+[package]
+# Native desktop frontends (window, audio, CLI tools) over the core.
+name = "spelpojk-desktop"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.93"
+authors = ["Max Davidson <davidsonmax@gmail.com>"]
+license = "MIT"
+
+[lints]
+workspace = true
+
+[dependencies]
+spelpojk = { path = ".." }
+cpal = "0.15"
+minifb = "0.28"

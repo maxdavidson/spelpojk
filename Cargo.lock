@@ -942,10 +942,25 @@ name = "spelpojk"
 version = "0.0.0"
 dependencies = [
  "bitflags 2.11.0",
- "cpal",
  "enum_dispatch",
- "minifb",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "spelpojk-desktop"
+version = "0.0.0"
+dependencies = [
+ "cpal",
+ "minifb",
+ "spelpojk",
+]
+
+[[package]]
+name = "spelpojk-wasm"
+version = "0.0.0"
+dependencies = [
+ "spelpojk",
+ "wasm-bindgen",
 ]
 
 [[package]]

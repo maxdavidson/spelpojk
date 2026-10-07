@@ -1,0 +1,19 @@
+[package]
+# WebAssembly bridge over the core for browser frontends.
+name = "spelpojk-wasm"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.93"
+authors = ["Max Davidson <davidsonmax@gmail.com>"]
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+spelpojk = { path = ".." }
+wasm-bindgen = "0.2"

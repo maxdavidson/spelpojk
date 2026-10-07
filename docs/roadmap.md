@@ -55,7 +55,7 @@ Emulator core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, op
 - 7 interrupt servo tests; HALT bug verified; EI-delay verified
 - Sprites + OAM scan with priority mixing (5 new tests)
 - Playable minifb frontend (4× window, keyboard map, 60fps pacing)
-- Disassembler tool (`cargo run --bin disasm <rom> <addr> <count>`)
+- Disassembler tool (`desktop`: `disasm <rom> <addr> <count>`)
 
 ### Active
 - PPU refinements (mode-3 variable length, VRAM/OAM blocking)
@@ -64,11 +64,25 @@ Emulator core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, op
 ### Blocked
 - mem_timing (2 of 3 remaining — out of scope)
 
+## Layout (Cargo workspace)
+
+- `spelpojk` (root): portable core — CPU/APU/PPU/timer/mappers, pure-Rust
+  deps only (`bitflags`, `enum_dispatch`, `thiserror`). Builds for
+  `wasm32-unknown-unknown`. The MBC3 RTC clock is abstracted
+  (`RealTimeClock`; system clock natively, frozen on wasm32,
+  injectable via `Emulator::set_clock`).
+- `desktop/`: native frontends (`play`, `screenshot`, `disasm`) with
+  `minifb` + `cpal`. Owns all OS/UI dependencies.
+- `wasm/`: `wasm-bindgen` bridge (`Emulator`: frame step, BGR555/RGBA
+  video, buttons, 44.1 kHz audio drain, host-driven RTC, battery bytes,
+  rumble state). Fallible construction (`Emulator::try_new`).
+
 ## Commands
-- `cargo run --bin play <rom>` — playable minifb frontend
-- `cargo run --bin disasm <rom> <addr> <count>` — disassemble ROM
-- `cargo test --lib ppu` — PPU unit tests
-- `cargo test --test blargg_*` — Blargg test suites
+- `cargo run -p spelpojk-desktop --bin play <rom>` — playable frontend
+- `cargo run -p spelpojk-desktop --bin disasm <rom> <addr> <count>`
+- `cargo build -p spelpojk-wasm --target wasm32-unknown-unknown`
+- `cargo test -p spelpojk --lib ppu` — PPU unit tests
+- `cargo test -p spelpojk --test blargg_*` — Blargg test suites
 
 ## Next Move
 - OAM DMA ($FF46) — instant 160-byte copy via the bus
