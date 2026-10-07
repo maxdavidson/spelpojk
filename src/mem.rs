@@ -58,21 +58,14 @@ pub(crate) mod reg {
 }
 
 pub(crate) struct Memory {
-  /// Video RAM bank 0 (8 KiB).
-  vram: [u8; 0x2000],
+  /// Video RAM, both CGB banks (8 KiB each). Bank 0 also holds the tile
+  /// maps; bank 1 holds the tile data for attribute-selected tiles plus
+  /// a second copy of the maps used as attribute maps.
+  vram: [[u8; 0x2000]; 2],
 
-  /// Video RAM bank 1 (8 KiB, CGB only, selected by VBK).
-  vram1: [u8; 0x2000],
-
-  /// Work RAM Bank 0 (4 KiB) - always accessible
-  wram_bank_0: [u8; 0x1000],
-
-  /// Work RAM bank 1 (4 KiB): the fixed $D000 bank on DMG, and the
-  /// SVBK default (banks 0 and 1 both select it) on CGB.
-  wram_bank_1: [u8; 0x1000],
-
-  /// Work RAM banks 2-7 (4 KiB each, CGB only, SVBK-selected).
-  wram_high: [[u8; 0x1000]; 6],
+  /// Work RAM, all 8 CGB banks (4 KiB each). Bank 0 is fixed at
+  /// $C000; SVBK selects one of banks 1-7 into $D000.
+  wram: [[u8; 0x1000]; 8],
 
   /// Stored VBK bit 0 / SVBK bits 0-2 (writes are masked; CGB only).
   vbk: u8,
@@ -120,11 +113,8 @@ impl Memory {
 
   pub fn new_in_mode(mode: SystemMode) -> Self {
     Self {
-      vram: [0u8; 0x2000],
-      vram1: [0u8; 0x2000],
-      wram_bank_0: [0u8; 0x1000],
-      wram_bank_1: [0u8; 0x1000],
-      wram_high: std::array::from_fn(|_| [0u8; 0x1000]),
+      vram: std::array::from_fn(|_| [0u8; 0x2000]),
+      wram: std::array::from_fn(|_| [0u8; 0x1000]),
       vbk: 0,
       svbk: 0,
       pal_bg: [0u8; 64],
@@ -151,11 +141,8 @@ impl Memory {
   /// outside CGB mode every lookup collapses to bank 0.
   pub(crate) fn vram_at(&self, bank: u8, offset: usize) -> u8 {
     debug_assert!(offset < 0x2000);
-    if self.mode == SystemMode::Cgb && bank & 0x01 != 0 {
-      self.vram1[offset]
-    } else {
-      self.vram[offset]
-    }
+    let bank = usize::from(bank & 0x01) & self.cgb_bank_mask();
+    self.vram[bank][offset]
   }
 
   /// OAM entry `i` (0-39) as `(y, x, tile, attributes)`.
@@ -272,46 +259,49 @@ impl Memory {
     self.write(data, bytes[1]);
   }
 
+  /// Mask applied to a requested VRAM bank index: 1 in CGB mode, 0 on
+  /// DMG (which has one bank, so every request collapses to bank 0).
+  fn cgb_bank_mask(&self) -> usize {
+    usize::from(self.mode == SystemMode::Cgb)
+  }
+
+  /// Index into [`Memory::vram`] for an explicitly requested bank,
+  /// gated to bank 0 outside CGB mode.
+  fn vram_index(&self, bank: u8) -> usize {
+    usize::from(bank & 0x01) & self.cgb_bank_mask()
+  }
+
   /// Currently selected VRAM bank (VBK bit 0; bank 0 unless CGB mode
   /// with bank 1 selected).
   fn vram_bank(&self) -> &[u8; 0x2000] {
-    if self.mode == SystemMode::Cgb && self.vbk & 0x01 != 0 {
-      &self.vram1
-    } else {
-      &self.vram
-    }
+    &self.vram[self.vram_index(self.vbk)]
   }
 
   fn vram_bank_mut(&mut self) -> &mut [u8; 0x2000] {
-    if self.mode == SystemMode::Cgb && self.vbk & 0x01 != 0 {
-      &mut self.vram1
+    let index = self.vram_index(self.vbk);
+    &mut self.vram[index]
+  }
+
+  /// Index of the WRAM bank mapped into $D000. SVBK selects banks 1-7;
+  /// the SVBK value 0 selects bank 1 like the MBC bank-0 quirk. Outside
+  /// CGB mode the hardware has a single $D000 bank, modelled as bank 1.
+  fn wram_index(&self) -> usize {
+    if self.mode == SystemMode::Cgb && self.svbk != 0 {
+      usize::from(self.svbk)
     } else {
-      &mut self.vram
+      1
     }
   }
 
   /// Currently selected $D000-bank (SVBK; 0 selects 1, like the MBC
   /// bank-0 quirk; fixed bank 1 outside CGB mode).
   fn wram_bank(&self) -> &[u8; 0x1000] {
-    if self.mode == SystemMode::Cgb {
-      match self.svbk {
-        0 | 1 => &self.wram_bank_1,
-        n => &self.wram_high[usize::from(n - 2)],
-      }
-    } else {
-      &self.wram_bank_1
-    }
+    &self.wram[self.wram_index()]
   }
 
   fn wram_bank_mut(&mut self) -> &mut [u8; 0x1000] {
-    if self.mode == SystemMode::Cgb {
-      match self.svbk {
-        0 | 1 => &mut self.wram_bank_1,
-        n => &mut self.wram_high[usize::from(n - 2)],
-      }
-    } else {
-      &mut self.wram_bank_1
-    }
+    let index = self.wram_index();
+    &mut self.wram[index]
   }
 
   pub fn read(&self, address: u16) -> u8 {
@@ -320,7 +310,7 @@ impl Memory {
       0x8000..=0x9FFF => self.vram_bank()[(address & 0x1FFF) as usize],
 
       // WRAM Bank 0
-      0xC000..=0xCFFF => self.wram_bank_0[(address & 0x0FFF) as usize],
+      0xC000..=0xCFFF => self.wram[0][(address & 0x0FFF) as usize],
 
       // WRAM selected bank (fixed bank 1 on DMG)
       0xD000..=0xDFFF => self.wram_bank()[(address & 0x0FFF) as usize],
@@ -408,7 +398,7 @@ impl Memory {
 
       // WRAM Bank 0
       0xC000..=0xCFFF => {
-        self.wram_bank_0[(address & 0x0FFF) as usize] = value;
+        self.wram[0][(address & 0x0FFF) as usize] = value;
       }
 
       // WRAM selected bank (fixed bank 1 on DMG)
