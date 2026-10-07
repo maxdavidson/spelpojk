@@ -314,7 +314,8 @@ impl CPU {
   }
 
   fn jr(&mut self, n: i8) {
-    self.pc = (self.pc as i16).wrapping_add(i16::from(n)) as u16;
+    // PC-relative jump with a signed offset, wrapping the 16-bit space.
+    self.pc = self.pc.wrapping_add_signed(i16::from(n));
   }
 
   fn rst(&mut self, bus: &mut Bus, vector: u16) {
@@ -334,17 +335,17 @@ impl CPU {
     let n = self.f.contains(Flags::N);
     if n {
       if c {
-        self.a = u16::from(a).wrapping_sub(0x60) as u8;
+        self.a = a.wrapping_sub(0x60);
       }
       if h {
-        self.a = u16::from(self.a).wrapping_sub(0x06) as u8;
+        self.a = self.a.wrapping_sub(0x06);
       }
     } else {
       if c || a > 0x99 {
-        self.a = (u16::from(a) + 0x60) as u8;
+        self.a = a.wrapping_add(0x60);
       }
       if h || (a & 0x0F) > 0x09 {
-        self.a = (u16::from(self.a) + 0x06) as u8;
+        self.a = self.a.wrapping_add(0x06);
       }
     }
     // N is preserved; H is cleared.
@@ -356,29 +357,28 @@ impl CPU {
   /// ADD SP, d8 — full 16-bit add (Z/N unchanged, H/C set).
   fn add_sp(&mut self, offset: i8) {
     let sp = self.sp;
+    // Flags observe the low nibble/byte lanes with the offset as an
+    // unsigned byte, exactly as the hardware adder sees it.
+    let raw = u8::from_ne_bytes(offset.to_ne_bytes());
     // Z and N are cleared by ADD SP,d8.
     self.f.remove(Flags::Z | Flags::N);
-    self
-      .f
-      .set(Flags::H, (sp & 0x0F) + (offset as u16 & 0x0F) > 0x0F);
-    self
-      .f
-      .set(Flags::C, (sp & 0xFF) + (offset as u16 & 0xFF) > 0xFF);
-    self.sp = sp.wrapping_add(offset as u16);
+    self.f.set(Flags::H, (sp & 0x0F) + u16::from(raw & 0x0F) > 0x0F);
+    self.f.set(Flags::C, (sp & 0xFF) + u16::from(raw) > 0xFF);
+    self.sp = sp.wrapping_add_signed(i16::from(offset));
   }
 
   /// ADD HL, rr — 16-bit add to HL; sets N=0, H/C from the 16-bit sum.
   fn op_add_hl(&mut self, v: u16) {
     let hl = self.hl();
-    let sum = u32::from(hl) + u32::from(v);
-    self.set_hl(sum as u16);
+    self.set_hl(hl.wrapping_add(v));
     // DMG hardware quirk: Z is *not* affected by 16-bit ADD (verified
     // against all 2844 ADD HL,rr executions in the reference logs).
     self.f.remove(Flags::N);
+    let wide = u32::from(hl) + u32::from(v);
     self
       .f
-      .set(Flags::H, (u32::from(hl) ^ u32::from(v) ^ sum) & 0x1000 != 0);
-    self.f.set(Flags::C, sum > 0xFFFF);
+      .set(Flags::H, (u32::from(hl) ^ u32::from(v) ^ wide) & 0x1000 != 0);
+    self.f.set(Flags::C, wide > 0xFFFF);
   }
 
   fn service_interrupt(&mut self, bus: &mut Bus) {
@@ -798,12 +798,13 @@ impl CPU {
       }
       Instruction::LdHlSpR8(n) => {
         let sp = self.sp;
-        let sum = (sp as i16).wrapping_add(i16::from(n));
-        self.set_hl(sum as u16);
-        // Z and N are cleared; H/C from the low-byte add.
+        self.set_hl(sp.wrapping_add_signed(i16::from(n)));
+        // Z and N are cleared; H/C from the low-byte add, with the
+        // offset as an unsigned byte like the hardware adder sees it.
+        let raw = u8::from_ne_bytes(n.to_ne_bytes());
         self.f.remove(Flags::Z | Flags::N);
-        self.f.set(Flags::H, (sp & 0x0F) + (n as u16 & 0x0F) > 0x0F);
-        self.f.set(Flags::C, (sp & 0xFF) + (n as u16 & 0xFF) > 0xFF);
+        self.f.set(Flags::H, (sp & 0x0F) + u16::from(raw & 0x0F) > 0x0F);
+        self.f.set(Flags::C, (sp & 0xFF) + u16::from(raw) > 0xFF);
         12
       }
       Instruction::AddSp(n) => {
