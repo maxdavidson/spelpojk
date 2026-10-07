@@ -55,6 +55,13 @@ pub struct CPU {
   pub halt_bug: bool,
 }
 
+/// Shift direction for the barrel shifter ([`CPU::rot`]).
+#[derive(Clone, Copy)]
+enum RotDir {
+  Left,
+  Right,
+}
+
 impl CPU {
   pub fn new() -> Self {
     // Post-boot-ROM register state (matches the Gameboy Doctor reference).
@@ -292,8 +299,31 @@ impl CPU {
     }
   }
 
+  /// One-bit barrel shift shared by the A-rotates (RLCA/RRCA/RLA/RRA)
+  /// and the CB shifts (RLC/RRC/RL/RR/SLA/SRA/SRL): the value shifts one
+  /// step toward `dir`, `carry_in` enters the vacated bit, and the
+  /// shifted-out bit leaves through C. `set_z` selects the Z policy —
+  /// A-rotates always clear Z, CB ops set it from the result. N and H
+  /// are always cleared. Returns the shifted value.
+  fn rot(
+    &mut self,
+    v: u8,
+    dir: RotDir,
+    carry_in: u8,
+    set_z: bool,
+  ) -> u8 {
+    let (result, carry) = match dir {
+      RotDir::Left => ((v << 1) | (carry_in & 1), (v >> 7) & 1),
+      RotDir::Right => ((v >> 1) | ((carry_in & 1) << 7), v & 1),
+    };
+    self.f.set(Flags::Z, set_z && result == 0);
+    self.f.remove(Flags::N | Flags::H);
+    self.f.set(Flags::C, carry != 0);
+    result
+  }
+
   /// BIT b, v: sets Z/N/H only (C untouched).
-  fn op_bit(&mut self, v: u8, index: u8) {
+  fn test_bit(&mut self, v: u8, index: u8) {
     let mask = 1 << index;
     self.f.set(Flags::Z, (v & mask) == 0);
     self.f.remove(Flags::N);
@@ -363,20 +393,24 @@ impl CPU {
   /// ADD SP, d8 — full 16-bit add (Z/N unchanged, H/C set).
   fn add_sp(&mut self, offset: i8) {
     let sp = self.sp;
-    // Flags observe the low nibble/byte lanes with the offset as an
-    // unsigned byte, exactly as the hardware adder sees it.
-    let raw = u8::from_ne_bytes(offset.to_ne_bytes());
-    // Z and N are cleared by ADD SP,d8.
-    self.f.remove(Flags::Z | Flags::N);
-    self
-      .f
-      .set(Flags::H, (sp & 0x0F) + u16::from(raw & 0x0F) > 0x0F);
-    self.f.set(Flags::C, (sp & 0xFF) + u16::from(raw) > 0xFF);
+    self.add_sp_flags(sp, offset);
     self.sp = sp.wrapping_add_signed(i16::from(offset));
   }
 
+  /// H/C flags for adding a signed byte to a 16-bit base. ADD SP,d8
+  /// and LD HL,SP+r8 share one adder circuit, so they share this:
+  /// computed on the low lanes with the offset as an unsigned byte,
+  /// exactly as the hardware adder sees it. Clears Z and N, as both
+  /// instructions do.
+  fn add_sp_flags(&mut self, base: u16, offset: i8) {
+    let raw = u8::from_ne_bytes(offset.to_ne_bytes());
+    self.f.remove(Flags::Z | Flags::N);
+    self.f.set(Flags::H, (base & 0x0F) + u16::from(raw & 0x0F) > 0x0F);
+    self.f.set(Flags::C, (base & 0xFF) + u16::from(raw) > 0xFF);
+  }
+
   /// ADD HL, rr — 16-bit add to HL; sets N=0, H/C from the 16-bit sum.
-  fn op_add_hl(&mut self, v: u16) {
+  fn add_hl(&mut self, v: u16) {
     let hl = self.hl();
     self.set_hl(hl.wrapping_add(v));
     // DMG hardware quirk: Z is *not* affected by 16-bit ADD (verified
@@ -674,38 +708,24 @@ impl CPU {
       // rotated-out bit.
       Instruction::Rlca => {
         let v = self.a;
-        let c = (v >> 7) & 1;
-        let r = (v << 1) | c;
-        self.a = r;
-        self.f.remove(Flags::Z | Flags::N | Flags::H);
-        self.f.set(Flags::C, c != 0);
+        self.a = self.rot(v, RotDir::Left, (v >> 7) & 1, false);
         4
       }
       Instruction::Rrca => {
         let v = self.a;
-        let c = v & 1;
-        let r = (v >> 1) | (c << 7);
-        self.a = r;
-        self.f.remove(Flags::Z | Flags::N | Flags::H);
-        self.f.set(Flags::C, c != 0);
+        self.a = self.rot(v, RotDir::Right, v & 1, false);
         4
       }
       Instruction::Rla => {
         let v = self.a;
-        let c = (v >> 7) & 1;
-        let r = (v << 1) | u8::from(self.f.contains(Flags::C));
-        self.a = r;
-        self.f.remove(Flags::Z | Flags::N | Flags::H);
-        self.f.set(Flags::C, c != 0);
+        let carry = u8::from(self.f.contains(Flags::C));
+        self.a = self.rot(v, RotDir::Left, carry, false);
         4
       }
       Instruction::Rra => {
         let v = self.a;
-        let c = v & 1;
-        let r = (v >> 1) | (u8::from(self.f.contains(Flags::C)) << 7);
-        self.a = r;
-        self.f.remove(Flags::Z | Flags::N | Flags::H);
-        self.f.set(Flags::C, c != 0);
+        let carry = u8::from(self.f.contains(Flags::C));
+        self.a = self.rot(v, RotDir::Right, carry, false);
         4
       }
 
@@ -778,7 +798,7 @@ impl CPU {
         12
       }
       Instruction::AddHl(rr) => {
-        self.op_add_hl(self.get_r16(rr));
+        self.add_hl(self.get_r16(rr));
         8
       }
       Instruction::IncRr(rr) => {
@@ -805,15 +825,8 @@ impl CPU {
       }
       Instruction::LdHlSpR8(n) => {
         let sp = self.sp;
+        self.add_sp_flags(sp, n);
         self.set_hl(sp.wrapping_add_signed(i16::from(n)));
-        // Z and N are cleared; H/C from the low-byte add, with the
-        // offset as an unsigned byte like the hardware adder sees it.
-        let raw = u8::from_ne_bytes(n.to_ne_bytes());
-        self.f.remove(Flags::Z | Flags::N);
-        self
-          .f
-          .set(Flags::H, (sp & 0x0F) + u16::from(raw & 0x0F) > 0x0F);
-        self.f.set(Flags::C, (sp & 0xFF) + u16::from(raw) > 0xFF);
         12
       }
       Instruction::AddSp(n) => {
@@ -852,58 +865,23 @@ impl CPU {
         // BIT b,(HL) takes 12 T-cycles; all other CB (HL) ops take 16.
         let is_bit = matches!(cb, CbOp::Bit(_));
         if let CbOp::Bit(b) = cb {
-          self.op_bit(v, b);
+          self.test_bit(v, b);
         } else {
           let out = match cb {
-            CbOp::Rlc => {
-              let c = (v >> 7) & 1;
-              let r2 = (v << 1) | c;
-              self.f.set(Flags::Z, r2 == 0);
-              self.f.remove(Flags::N | Flags::H);
-              self.f.set(Flags::C, c != 0);
-              r2
-            }
-            CbOp::Rrc => {
-              let c = v & 1;
-              let r2 = (v >> 1) | (c << 7);
-              self.f.set(Flags::Z, r2 == 0);
-              self.f.remove(Flags::N | Flags::H);
-              self.f.set(Flags::C, c != 0);
-              r2
-            }
+            CbOp::Rlc => self.rot(v, RotDir::Left, (v >> 7) & 1, true),
+            CbOp::Rrc => self.rot(v, RotDir::Right, v & 1, true),
             CbOp::Rl => {
-              let c = (v >> 7) & 1;
-              let r2 = (v << 1) | u8::from(self.f.contains(Flags::C));
-              self.f.set(Flags::Z, r2 == 0);
-              self.f.remove(Flags::N | Flags::H);
-              self.f.set(Flags::C, c != 0);
-              r2
+              let carry = u8::from(self.f.contains(Flags::C));
+              self.rot(v, RotDir::Left, carry, true)
             }
             CbOp::Rr => {
-              let c = v & 1;
-              let r2 = (v >> 1) | (u8::from(self.f.contains(Flags::C)) << 7);
-              self.f.set(Flags::Z, r2 == 0);
-              self.f.remove(Flags::N | Flags::H);
-              self.f.set(Flags::C, c != 0);
-              r2
+              let carry = u8::from(self.f.contains(Flags::C));
+              self.rot(v, RotDir::Right, carry, true)
             }
-            CbOp::Sla => {
-              let c = (v >> 7) & 1;
-              let r2 = v << 1;
-              self.f.set(Flags::Z, r2 == 0);
-              self.f.remove(Flags::N | Flags::H);
-              self.f.set(Flags::C, c != 0);
-              r2
-            }
-            CbOp::Sra => {
-              // C receives the shifted-out bit (bit 0); bit 7 is preserved.
-              let c = v & 1;
-              let r2 = (v >> 1) | (v & 0x80);
-              self.f.set(Flags::Z, r2 == 0);
-              self.f.remove(Flags::N | Flags::H);
-              self.f.set(Flags::C, c != 0);
-              r2
-            }
+            CbOp::Sla => self.rot(v, RotDir::Left, 0, true),
+            // C receives the shifted-out bit; bit 7 is preserved by
+            // feeding it back in as the carry.
+            CbOp::Sra => self.rot(v, RotDir::Right, (v >> 7) & 1, true),
             CbOp::Swap => {
               // SWAP clears C on the DMG (SM83-unique quirk).
               let r2 = v.rotate_left(4);
@@ -911,14 +889,7 @@ impl CPU {
               self.f.remove(Flags::N | Flags::H | Flags::C);
               r2
             }
-            CbOp::Srl => {
-              let c = v & 1;
-              let r2 = v >> 1;
-              self.f.set(Flags::Z, r2 == 0);
-              self.f.remove(Flags::N | Flags::H);
-              self.f.set(Flags::C, c != 0);
-              r2
-            }
+            CbOp::Srl => self.rot(v, RotDir::Right, 0, true),
             // SET and RES affect no flags.
             CbOp::Set(b) => v | (1 << b),
             CbOp::Res(b) => v & !(1 << b),
