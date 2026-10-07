@@ -39,6 +39,10 @@ pub struct PPU {
 
   /// Display framebuffer.
   framebuffer: Framebuffer,
+
+  /// Background color IDs of the line being composed (window included).
+  /// Sprites with the behind-BG flag lose to nonzero IDs here.
+  line_ids: [u8; Framebuffer::WIDTH],
 }
 
 impl PPU {
@@ -47,6 +51,7 @@ impl PPU {
       line: 0,
       scanline_cycles: 0,
       framebuffer: Framebuffer::new(),
+      line_ids: [0u8; Framebuffer::WIDTH],
       win_line: 0,
     }
   }
@@ -68,7 +73,7 @@ impl PPU {
         mem.write(0xFF0F, mem.read(0xFF0F) | 0x01);
       }
       // A completed visible line is rendered as it ends: background,
-      // then the window over it.
+      // then the window over it, then sprites over both.
       if (1..=144).contains(&self.line) {
         let ly = self.line - 1;
         self.render_background_line(ly, mem);
@@ -77,6 +82,7 @@ impl PPU {
           self.render_window_line(ly, mem);
           self.win_line = self.win_line.wrapping_add(1);
         }
+        self.render_sprites_line(ly, mem);
       }
       if self.line == 0 {
         self.win_line = 0;
@@ -107,9 +113,9 @@ impl PPU {
     mem.write(0xFF41, stat);
   }
 
-  /// Shade (0-3) of one background/window pixel: tile fetch, bit
-  /// planes, and BGP applied. Coordinates must already be wrapped so tile
-  /// indices stay inside the 32x32 map.
+  /// One background/window pixel: tile fetch, bit planes, and palette.
+  /// Returns the (color id, shade). Coordinates must already be wrapped
+  /// so tile indices stay inside the 32x32 map.
   fn map_pixel(
     map_base: usize,
     tile_col: usize,
@@ -119,7 +125,7 @@ impl PPU {
     lcdc: u8,
     bgp: u8,
     mem: &Memory,
-  ) -> u8 {
+  ) -> (u8, u8) {
     debug_assert!(tile_col < 32 && tile_row < 32);
     let tile = mem.vram[map_base + tile_row * 32 + tile_col];
     // Tile data: unsigned $8000-bank, or signed $9000-bank.
@@ -133,7 +139,7 @@ impl PPU {
     let b0 = mem.vram[tile_off + pixel_row * 2];
     let b1 = mem.vram[tile_off + pixel_row * 2 + 1];
     let color = ((b1 >> pixel_bit) & 1) << 1 | ((b0 >> pixel_bit) & 1);
-    (bgp >> (color * 2)) & 0x03
+    (color, (bgp >> (color * 2)) & 0x03)
   }
 
   /// Render one background scanline into the framebuffer.
@@ -151,9 +157,9 @@ impl PPU {
     let map_base: usize = if lcdc & 0x08 != 0 { 0x1C00 } else { 0x1800 };
     let y = (usize::from(ly) + scy) % 256;
     for x in 0..Framebuffer::WIDTH {
-      let shade = if lcdc & 0x01 == 0 {
+      let (id, shade) = if lcdc & 0x01 == 0 {
         // Background disabled: blank (white).
-        0
+        (0, 0)
       } else {
         let sx = (x + scx) % 256;
         Self::map_pixel(
@@ -167,6 +173,7 @@ impl PPU {
           mem,
         )
       };
+      self.line_ids[x] = id;
       self.framebuffer.pixels[usize::from(ly) * Framebuffer::WIDTH + x] =
         DMG_GRAY[usize::from(shade)];
     }
@@ -193,7 +200,7 @@ impl PPU {
       // Window-internal column (0 at the window's left edge, which may
       // sit left of the screen when WX < 7).
       let wx_px = x + 7 - usize::from(wx);
-      let shade = Self::map_pixel(
+      let (id, shade) = Self::map_pixel(
         map_base,
         wx_px / 8,
         tile_row,
@@ -203,7 +210,81 @@ impl PPU {
         bgp,
         mem,
       );
+      self.line_ids[x] = id;
       self.framebuffer.pixels[usize::from(ly) * Framebuffer::WIDTH + x] =
+        DMG_GRAY[usize::from(shade)];
+    }
+  }
+
+  /// Render sprites over the composed background/window line.
+  ///
+  /// OAM scan takes the first 10 sprites covering the line, in OAM
+  /// order. Per pixel, the lowest X wins (ties keep the earlier sprite);
+  /// color 0 is transparent; the behind-BG flag loses to nonzero
+  /// background IDs.
+  fn render_sprites_line(&mut self, ly: u8, mem: &Memory) {
+    let lcdc = mem.io[0x40];
+    if lcdc & 0x80 == 0 || lcdc & 0x02 == 0 {
+      return;
+    }
+    let tall = lcdc & 0x04 != 0;
+    let height: u8 = if tall { 16 } else { 8 };
+
+    // OAM scan (order matters: first 10 covering the line win).
+    let mut selected = [0u8; 10];
+    let mut count = 0usize;
+    for i in 0..40u8 {
+      // Sprite rows are [oam_y - 16, oam_y - 16 + height).
+      if ly.wrapping_sub(mem.oam[usize::from(i) * 4].wrapping_sub(16)) < height
+        && count < 10
+      {
+        selected[count] = i;
+        count += 1;
+      }
+    }
+
+    for x in 0u8..160 {
+      // Lowest X wins; earlier OAM index breaks ties (strict compare).
+      let mut winner: Option<usize> = None;
+      let mut winner_x = 0u8;
+      for k in 0..count {
+        let i = usize::from(selected[k]);
+        let sx = mem.oam[i * 4 + 1].wrapping_sub(8);
+        if x.wrapping_sub(sx) < 8 && (winner.is_none() || sx < winner_x) {
+          winner = Some(i);
+          winner_x = sx;
+        }
+      }
+      let i = match winner {
+        Some(i) => i,
+        None => continue,
+      };
+      let flags = mem.oam[i * 4 + 3];
+      let mut row = ly.wrapping_sub(mem.oam[i * 4].wrapping_sub(16));
+      if flags & 0x40 != 0 {
+        row = height - 1 - row;
+      }
+      let mut tile = mem.oam[i * 4 + 2];
+      if tall {
+        tile = (tile & 0xFE) | u8::from(row >= 8);
+        row %= 8;
+      }
+      // Leftmost column reads bit 7; X-flip mirrors the column.
+      let col = x.wrapping_sub(mem.oam[i * 4 + 1].wrapping_sub(8));
+      let bit = if flags & 0x20 != 0 { col } else { 7 - col };
+      let byte = mem.vram[usize::from(tile) * 16 + usize::from(row) * 2];
+      let sample =
+        mem.vram[usize::from(tile) * 16 + usize::from(row) * 2 + 1];
+      let color = ((sample >> bit) & 1) << 1 | ((byte >> bit) & 1);
+      if color == 0 {
+        continue; // transparent
+      }
+      if flags & 0x80 != 0 && self.line_ids[usize::from(x)] != 0 {
+        continue; // behind nonzero background
+      }
+      let pal = mem.io[if flags & 0x10 != 0 { 0x49 } else { 0x48 }];
+      let shade = (pal >> (color * 2)) & 0x03;
+      self.framebuffer.pixels[usize::from(ly) * 160 + usize::from(x)] =
         DMG_GRAY[usize::from(shade)];
     }
   }
@@ -296,5 +377,95 @@ mod tests {
     // sx=252..255 are tile 0 (white), sx=0..3 of next... check black at 4.
     assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
     assert_eq!(ppu.framebuffer.pixels[4], 0x0000);
+  }
+
+  /// Sprite-capable VRAM/LCDC/OBP setup over the checker background.
+  fn sprite_mem() -> Memory {
+    let mut mem = checker_mem();
+    mem.io[0x40] = 0x93; // LCD on, sprites on, unsigned tiles, BG on
+    mem.io[0x48] = 0xE4; // OBP0 identity
+    mem
+  }
+
+  /// Place sprite `i` at screen `(x, y)` (OAM stores x+8 / y+16).
+  fn put_sprite(mem: &mut Memory, i: usize, x: u8, y: u8, tile: u8, flags: u8) {
+    mem.oam[i * 4] = y.wrapping_add(16);
+    mem.oam[i * 4 + 1] = x.wrapping_add(8);
+    mem.oam[i * 4 + 2] = tile;
+    mem.oam[i * 4 + 3] = flags;
+  }
+
+  #[test]
+  fn sprite_draws_over_background() {
+    let mut ppu = PPU::new();
+    let mut mem = sprite_mem();
+    // Checker tile 1 over the white tile-0 corner: black/white alternating.
+    put_sprite(&mut mem, 0, 0, 0, 1, 0);
+    run_lines(&mut ppu, &mut mem, 8);
+    assert_eq!(ppu.framebuffer.pixels[0], 0x0000);
+    assert_eq!(ppu.framebuffer.pixels[1], 0x7FFF);
+  }
+
+  #[test]
+  fn sprite_flip() {
+    let mut ppu = PPU::new();
+    let mut mem = sprite_mem();
+    put_sprite(&mut mem, 0, 0, 0, 1, 0x20); // X-flip mirrors the row
+    run_lines(&mut ppu, &mut mem, 8);
+    assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
+    assert_eq!(ppu.framebuffer.pixels[1], 0x0000);
+
+    let mut ppu = PPU::new();
+    let mut mem = sprite_mem();
+    put_sprite(&mut mem, 0, 0, 0, 1, 0x40); // Y-flip shows tile row 7
+    run_lines(&mut ppu, &mut mem, 8);
+    // Row 7 of 0x55 starts white (bit 7 clear).
+    assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
+  }
+
+  #[test]
+  fn sprite_behind_flag_and_palette() {
+    let mut ppu = PPU::new();
+    let mut mem = sprite_mem();
+    // Over the black background pixel (8,8): behind flag keeps BG black.
+    put_sprite(&mut mem, 0, 8, 8, 1, 0x80);
+    run_lines(&mut ppu, &mut mem, 16);
+    assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], 0x0000);
+
+    // Same sprite, OBP1 inverted, no behind flag: draws white instead.
+    let mut ppu = PPU::new();
+    let mut mem = sprite_mem();
+    mem.io[0x49] = 0x1B; // OBP1 inverted
+    put_sprite(&mut mem, 0, 8, 8, 1, 0x10);
+    run_lines(&mut ppu, &mut mem, 16);
+    assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], 0x7FFF);
+  }
+
+  #[test]
+  fn sprite_8x16_halves() {
+    let mut ppu = PPU::new();
+    let mut mem = sprite_mem();
+    mem.io[0x40] = 0x97; // + 8x16 sprites
+    // Odd index pairs down: top = tile 0 (white), bottom = tile 1.
+    put_sprite(&mut mem, 0, 0, 0, 1, 0);
+    run_lines(&mut ppu, &mut mem, 16);
+    assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
+    assert_eq!(ppu.framebuffer.pixels[8 * 160], 0x0000);
+  }
+
+  #[test]
+  fn ten_sprite_limit() {
+    let mut ppu = PPU::new();
+    let mut mem = sprite_mem();
+    // Ten transparent tiles occupy the per-line slots elsewhere on line
+    // 8; the eleventh must be ignored even though it would draw white
+    // (inverted palette) over the black background pixel (8,8).
+    for i in 0..10 {
+      put_sprite(&mut mem, i, 64, 8, 0, 0);
+    }
+    mem.io[0x49] = 0x1B; // OBP1 inverted
+    put_sprite(&mut mem, 10, 8, 8, 1, 0x10);
+    run_lines(&mut ppu, &mut mem, 16);
+    assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], 0x0000);
   }
 }
