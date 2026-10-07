@@ -210,7 +210,7 @@ fn halt_bug_double_executes() {
       Instruction::LdR8N(Reg8::A, 0x01),
       Instruction::LdhStore(0xFF), // IE: VBLANK
       Instruction::Halt, // IME=0, pending: triggers the bug, no halt
-      Instruction::IncR8(Reg8::Hl),
+      Instruction::IncR8(Reg8::HL),
       Instruction::Jr(-2),
     ]),
   );
@@ -239,7 +239,7 @@ fn halt_bug_shifted_operand() {
       Instruction::LdR8N(Reg8::A, 0x01),
       Instruction::LdhStore(0xFF), // IE: VBLANK
       Instruction::Halt, // IME=0, pending: triggers the bug, no halt
-      Instruction::LdR8N(Reg8::Hl, 0x34),
+      Instruction::LdR8N(Reg8::HL, 0x34),
       Instruction::Jr(-2),
     ]),
   );

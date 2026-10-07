@@ -26,7 +26,7 @@ pub enum Reg8 {
   E,
   H,
   L,
-  Hl,
+  HL,
   A,
 }
 
@@ -185,7 +185,7 @@ const REG8: [Reg8; 8] = [
   Reg8::E,
   Reg8::H,
   Reg8::L,
-  Reg8::Hl,
+  Reg8::HL,
   Reg8::A,
 ];
 
@@ -269,9 +269,9 @@ impl Instruction {
       0x31 => Instruction::LdRrN16(Reg16::SP, n16),
       0x32 => Instruction::LdHlDecA,
       0x33 => Instruction::IncRr(Reg16::SP),
-      0x34 => Instruction::IncR8(Reg8::Hl),
-      0x35 => Instruction::DecR8(Reg8::Hl),
-      0x36 => Instruction::LdR8N(Reg8::Hl, n8),
+      0x34 => Instruction::IncR8(Reg8::HL),
+      0x35 => Instruction::DecR8(Reg8::HL),
+      0x36 => Instruction::LdR8N(Reg8::HL, n8),
       0x37 => Instruction::Scf,
       0x38 => Instruction::JrCond(Cond::C, i8::from_ne_bytes([n8])),
       0x39 => Instruction::AddHl(Reg16::SP),
@@ -422,7 +422,7 @@ impl fmt::Display for Reg8 {
       Reg8::H => "H",
       Reg8::L => "L",
       Reg8::A => "A",
-      Reg8::Hl => "(HL)",
+      Reg8::HL => "(HL)",
     };
     f.write_str(s)
   }
@@ -571,7 +571,7 @@ impl fmt::Display for Instruction {
 ///
 /// Iterates without allocating, so programs assemble with
 /// `program.iter().flat_map(Instruction::encoding)`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Encoding {
   bytes: [u8; 3],
   len: u8,
@@ -637,13 +637,13 @@ const fn reg_code(r: Reg8) -> u8 {
     Reg8::E => 3,
     Reg8::H => 4,
     Reg8::L => 5,
-    Reg8::Hl => 6,
+    Reg8::HL => 6,
     Reg8::A => 7,
   }
 }
 
 /// 3-bit ALU operation code.
-fn alu_code(a: Alu) -> u8 {
+const fn alu_code(a: Alu) -> u8 {
   match a {
     Alu::Add => 0,
     Alu::Adc => 1,
@@ -657,7 +657,7 @@ fn alu_code(a: Alu) -> u8 {
 }
 
 /// 2-bit condition code.
-fn cond_code(c: Cond) -> u8 {
+const fn cond_code(c: Cond) -> u8 {
   match c {
     Cond::Nz => 0,
     Cond::Z => 1,
@@ -719,7 +719,7 @@ impl Instruction {
       }
       Instruction::LdR8N(r, v) => [0x06 | reg_code(*r) << 3, *v].into(),
       Instruction::LdR8R8(d, s) => {
-        if matches!(d, Reg8::Hl) && matches!(s, Reg8::Hl) {
+        if matches!(d, Reg8::HL) && matches!(s, Reg8::HL) {
           unreachable!("no hardware encoding");
         }
         [0x40 | reg_code(*d) << 3 | reg_code(*s)].into()

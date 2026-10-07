@@ -1,10 +1,10 @@
 use bitflags::bitflags;
 
+use crate::SystemMode;
 use crate::bus::Bus;
 use crate::instr::{Alu, CbOp, Cond, Instruction, Reg8, Reg16};
-use crate::time::MCycles;
-use crate::SystemMode;
 use crate::interrupts::Interrupts;
+use crate::time::MCycles;
 
 bitflags! {
   /// The F register's condition flags (bits 7-4). Bits 0-3 are unused.
@@ -72,7 +72,16 @@ mod post_boot {
   fn dmg_registers() {
     let cpu = CPU::new_in_mode(SystemMode::Dmg);
     assert_eq!(
-      (cpu.a, cpu.f.bits(), cpu.b, cpu.c, cpu.d, cpu.e, cpu.h, cpu.l),
+      (
+        cpu.a,
+        cpu.f.bits(),
+        cpu.b,
+        cpu.c,
+        cpu.d,
+        cpu.e,
+        cpu.h,
+        cpu.l
+      ),
       (0x01, 0xB0, 0x00, 0x13, 0x00, 0xD8, 0x01, 0x4D)
     );
     assert_eq!((cpu.sp, cpu.pc), (0xFFFE, 0x0100));
@@ -82,7 +91,16 @@ mod post_boot {
   fn cgb_registers() {
     let cpu = CPU::new_in_mode(SystemMode::Cgb);
     assert_eq!(
-      (cpu.a, cpu.f.bits(), cpu.b, cpu.c, cpu.d, cpu.e, cpu.h, cpu.l),
+      (
+        cpu.a,
+        cpu.f.bits(),
+        cpu.b,
+        cpu.c,
+        cpu.d,
+        cpu.e,
+        cpu.h,
+        cpu.l
+      ),
       (0x11, 0x80, 0x00, 0x00, 0xFF, 0x56, 0x00, 0x0D)
     );
     assert_eq!((cpu.sp, cpu.pc), (0xFFFE, 0x0100));
@@ -175,7 +193,7 @@ impl CPU {
   /// space of the true registers.
   fn get_r8(&self, bus: &Bus, r: Reg8) -> u8 {
     match r {
-      Reg8::Hl => bus.read(self.hl()),
+      Reg8::HL => bus.read(self.hl()),
       other => self.read_reg(other),
     }
   }
@@ -183,7 +201,7 @@ impl CPU {
   /// Write an 8-bit register slot; `Hl` writes through to memory at HL.
   fn set_r8(&mut self, bus: &mut Bus, r: Reg8, v: u8) {
     match r {
-      Reg8::Hl => bus.write(self.hl(), v),
+      Reg8::HL => bus.write(self.hl(), v),
       other => self.write_reg(other, v),
     }
   }
@@ -197,7 +215,7 @@ impl CPU {
       Reg8::H => self.h,
       Reg8::L => self.l,
       Reg8::A => self.a,
-      Reg8::Hl => unreachable!(),
+      Reg8::HL => unreachable!(),
     }
   }
 
@@ -210,7 +228,7 @@ impl CPU {
       Reg8::H => self.h = v,
       Reg8::L => self.l = v,
       Reg8::A => self.a = v,
-      Reg8::Hl => unreachable!(),
+      Reg8::HL => unreachable!(),
     }
   }
 
@@ -466,7 +484,9 @@ impl CPU {
   fn add_sp_flags(&mut self, base: u16, offset: i8) {
     let raw = u8::from_ne_bytes(offset.to_ne_bytes());
     self.f.remove(Flags::Z | Flags::N);
-    self.f.set(Flags::H, (base & 0x0F) + u16::from(raw & 0x0F) > 0x0F);
+    self
+      .f
+      .set(Flags::H, (base & 0x0F) + u16::from(raw & 0x0F) > 0x0F);
     self.f.set(Flags::C, (base & 0xFF) + u16::from(raw) > 0xFF);
   }
 
@@ -691,12 +711,20 @@ impl CPU {
       }
       Instruction::LdR8N(r, v) => {
         self.set_r8(bus, r, v);
-        if r == Reg8::Hl { MCycles(3) } else { MCycles(2) }
+        if r == Reg8::HL {
+          MCycles(3)
+        } else {
+          MCycles(2)
+        }
       }
       Instruction::LdR8R8(d, s) => {
         let v = self.get_r8(bus, s);
         self.set_r8(bus, d, v);
-        if d == Reg8::Hl || s == Reg8::Hl { MCycles(2) } else { MCycles(1) }
+        if d == Reg8::HL || s == Reg8::HL {
+          MCycles(2)
+        } else {
+          MCycles(1)
+        }
       }
       Instruction::LdA16Sp(addr) => {
         let [lo, hi] = self.sp.to_le_bytes();
@@ -773,7 +801,11 @@ impl CPU {
       Instruction::AluR8(al, r) => {
         let v = self.get_r8(bus, r);
         self.alu(al, v);
-        if r == Reg8::Hl { MCycles(2) } else { MCycles(1) }
+        if r == Reg8::HL {
+          MCycles(2)
+        } else {
+          MCycles(1)
+        }
       }
       Instruction::AluN(al, v) => {
         self.alu(al, v);
@@ -913,7 +945,11 @@ impl CPU {
         self.f.set(Flags::H, (v & 0x0F) == 0x0F);
         // C is untouched.
         self.set_r8(bus, r, r2);
-        if r == Reg8::Hl { MCycles(3) } else { MCycles(1) }
+        if r == Reg8::HL {
+          MCycles(3)
+        } else {
+          MCycles(1)
+        }
       }
       Instruction::DecR8(r) => {
         let v = self.get_r8(bus, r);
@@ -926,7 +962,11 @@ impl CPU {
         self.f.set(Flags::H, (v & 0x0F) == 0);
         // C is untouched.
         self.set_r8(bus, r, r2);
-        if r == Reg8::Hl { MCycles(3) } else { MCycles(1) }
+        if r == Reg8::HL {
+          MCycles(3)
+        } else {
+          MCycles(1)
+        }
       }
 
       // ---- CB prefix (r may be (HL)) ----
@@ -967,7 +1007,7 @@ impl CPU {
           };
           self.set_r8(bus, r, out);
         }
-        if r == Reg8::Hl {
+        if r == Reg8::HL {
           if is_bit { MCycles(3) } else { MCycles(4) }
         } else {
           MCycles(2)
