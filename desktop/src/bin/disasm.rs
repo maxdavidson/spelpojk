@@ -1,4 +1,4 @@
-//! Minimal disassembler using the emulator's own decoder.
+//! Minimal disassembler using the engine's own decoder.
 //! Usage: disasm <rom> <start-hex> <count> [--bank N]
 //! Linear sweep from a CPU address (bank 0 fixed, or bank N for 0x4000+).
 //! For reverse-engineering game logic during debugging sessions.

@@ -908,7 +908,7 @@ mod tests {
   /// Trigger CH2 (no sweep) at ~440 Hz, volume 15, constant envelope,
   /// length off. Returns the mixed samples for one second.
   /// Ticks in small chunks so the timing model and synthesis co-evolve,
-  /// exactly as the per-instruction emulator ticks do.
+  /// exactly as the per-instruction engine ticks do.
   fn square_440(bus: &mut Bus) -> Vec<i16> {
     bus.write(0xFF16, 0x80); // 50% duty
     bus.write(0xFF17, 0xF0); // vol 15, constant

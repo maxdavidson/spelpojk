@@ -6,13 +6,13 @@
 //! no audio/video devices, no environment. Everything a host owns
 //! crosses the boundary as data or as an injected trait:
 //!
-//! - video: [`Emulator::framebuffer`] (BGR555 words, read out)
-//! - audio: [`Emulator::take_audio`] (44.1 kHz mono `i16`, drained)
-//! - input: [`Emulator::set_button_pressed`] (pushed in)
-//! - time: [`RealTimeClock`] (injected via [`Emulator::set_clock`];
+//! - video: [`Engine::framebuffer`] (BGR555 words, read out)
+//! - audio: [`Engine::take_audio`] (44.1 kHz mono `i16`, drained)
+//! - input: [`Engine::set_button_pressed`] (pushed in)
+//! - time: [`RealTimeClock`] (injected via [`Engine::set_clock`];
 //!   the core default is [`FrozenClock`])
-//! - persistence: [`Emulator::save_battery_bytes`] /
-//!   [`Emulator::load_battery_bytes`] (plain bytes; files are a
+//! - persistence: [`Engine::save_battery_bytes`] /
+//!   [`Engine::load_battery_bytes`] (plain bytes; files are a
 //!   frontend wrapper's job)
 //!
 //! Debug-only exception: `SP_DEBUG` tracing reads an env var and writes
@@ -40,15 +40,15 @@ use bus::Bus;
 use cartridge::Cartridge;
 pub use cartridge::{CartridgeError, ColorGameBoy, FrozenClock, RealTimeClock};
 use cpu::CPU;
-use joypad::Joypad;
 pub use joypad::Button;
+use joypad::Joypad;
 use mem::Memory;
-use ppu::PPU;
 pub use ppu::Framebuffer;
+use ppu::PPU;
 use serial::Serial;
 use timer::Timer;
 
-pub struct Emulator {
+pub struct Engine {
   cpu: CPU,
   ppu: PPU,
   joypad: Joypad,
@@ -60,8 +60,8 @@ pub struct Emulator {
   mode: SystemMode,
 }
 
-/// Which hardware the emulator behaves as. Auto-detected from the ROM
-/// header's CGB flag (`Emulator::new`); `with_mode` overrides it, like
+/// Which hardware the engine behaves as. Auto-detected from the ROM
+/// header's CGB flag (`Engine::new`); `with_mode` overrides it, like
 /// the hardware boot choice. Later CGB phases branch render, memory
 /// banking and speed on this; DMG behavior is identical either way for
 /// DMG paths.
@@ -71,8 +71,8 @@ pub enum SystemMode {
   Cgb,
 }
 
-impl Emulator {
-  /// Builds an emulator from a ROM image.
+impl Engine {
+  /// Builds an engine from a ROM image.
   ///
   /// # Panics
   ///
@@ -127,7 +127,7 @@ impl Emulator {
     }
   }
 
-  /// The hardware mode this emulator behaves as.
+  /// The hardware mode this engine behaves as.
   pub fn mode(&self) -> SystemMode {
     self.mode
   }

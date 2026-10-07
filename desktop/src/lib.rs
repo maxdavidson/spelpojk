@@ -3,7 +3,7 @@
 //! touches itself (wall clock, filesystem).
 //!
 //! - [`SystemClock`]: `RealTimeClock` from the OS clock. Inject with
-//!   `Emulator::set_clock` (the core defaults to [`FrozenClock`]).
+//!   `Engine::set_clock` (the core defaults to [`FrozenClock`]).
 //! - [`sav_path`], [`load_battery`], [`save_battery`]: file-backed
 //!   persistence built on the core's byte-level battery API.
 //!

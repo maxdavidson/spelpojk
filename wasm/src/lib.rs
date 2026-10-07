@@ -3,17 +3,17 @@
 //! Design notes for the JS side:
 //! - The core is panic-free across this API: construction validates the
 //!   ROM header and returns an error string instead of panicking.
-//! - Video is BGR555 words; use [`Emulator::copy_frame_bgr555`] into a
-//!   `Uint16Array` over wasm memory, or [`Emulator::frame_rgba`] for a
+//! - Video is BGR555 words; use [`Engine::copy_frame_bgr555`] into a
+//!   `Uint16Array` over wasm memory, or [`Engine::frame_rgba`] for a
 //!   freshly allocated RGBA copy.
-//! - Audio is 44.1 kHz mono `i16` via [`Emulator::take_audio`]; drain it
+//! - Audio is 44.1 kHz mono `i16` via [`Engine::take_audio`]; drain it
 //!   once per emulated frame (~735 samples) into a `ScriptProcessor` or
 //!   `AudioWorklet`.
 //! - Time: the MBC3 RTC defaults to a frozen clock on wasm32 (no OS
 //!   clock). Drive it from `performance.now()` with
-//!   [`Emulator::set_time_seconds`].
-//! - Battery RAM travels as plain bytes ([`Emulator::save_battery`],
-//!   [`Emulator::load_battery`]); persistence (`IndexedDB`,
+//!   [`Engine::set_time_seconds`].
+//! - Battery RAM travels as plain bytes ([`Engine::save_battery`],
+//!   [`Engine::load_battery`]); persistence (`IndexedDB`,
 //!   `localStorage`) is the frontend's job.
 
 use wasm_bindgen::prelude::*;
@@ -47,13 +47,13 @@ impl spelpojk::RealTimeClock for HostClock {
 }
 
 #[wasm_bindgen]
-pub struct Emulator {
-  inner: spelpojk::Emulator,
+pub struct Engine {
+  inner: spelpojk::Engine,
   time: std::sync::Arc<std::sync::Mutex<u32>>,
 }
 
 #[wasm_bindgen]
-impl Emulator {
+impl Engine {
   /// Build from raw ROM bytes.
   ///
   /// # Errors
@@ -61,9 +61,9 @@ impl Emulator {
   /// Returns the header validation failure as a string when the ROM is
   /// not a bootable Game Boy image.
   #[wasm_bindgen(constructor)]
-  pub fn new(rom: &[u8]) -> Result<Emulator, String> {
+  pub fn new(rom: &[u8]) -> Result<Engine, String> {
     let mut inner =
-      spelpojk::Emulator::try_new(rom.to_vec()).map_err(|e| e.to_string())?;
+      spelpojk::Engine::try_new(rom.to_vec()).map_err(|e| e.to_string())?;
     let time = std::sync::Arc::new(std::sync::Mutex::new(0));
     inner.set_clock(Box::new(HostClock { now: time.clone() }));
     Ok(Self { inner, time })

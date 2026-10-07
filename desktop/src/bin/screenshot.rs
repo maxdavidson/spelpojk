@@ -133,7 +133,7 @@ fn main() {
     ));
   }
   let rom = std::fs::read(&args[1]).expect("failed to read ROM");
-  let mut emu = spelpojk::Emulator::new(rom);
+  let mut emu = spelpojk::Engine::new(rom);
 
   for frame in 0..frames {
     for (button, from, to) in &presses {

@@ -2,11 +2,11 @@
 //! end-to-end button-press interrupt.
 //!
 //! Programs are assembled from `Instruction` values (see `instr.rs`);
-//! results are observed in WRAM through `Emulator::read`.
+//! results are observed in WRAM through `Engine::read`.
 
-use spelpojk::Emulator;
-use spelpojk::instr::{Alu, Cond, Instruction as I, Reg16, Reg8};
 use spelpojk::Button;
+use spelpojk::Engine;
+use spelpojk::instr::{Alu, Cond, Instruction as I, Reg8, Reg16};
 
 /// Assemble a program into bytes.
 fn asm(program: &[I]) -> Vec<u8> {
@@ -32,7 +32,7 @@ fn poke(rom: &mut [u8], addr: u16, bytes: &[u8]) {
   rom[start..start + bytes.len()].copy_from_slice(bytes);
 }
 
-fn run(emu: &mut Emulator, chunks: u64) {
+fn run(emu: &mut Engine, chunks: u64) {
   for _ in 0..chunks {
     emu.tick_cycles(100_000);
   }
@@ -65,7 +65,7 @@ fn select_read_matrix() {
       I::Jr(-2),
     ]),
   );
-  let mut emu = Emulator::new(rom);
+  let mut emu = Engine::new(rom);
   emu.set_button_pressed(Button::Right, true);
   emu.set_button_pressed(Button::A, true);
   run(&mut emu, 2);
@@ -108,7 +108,7 @@ fn press_services_joypad_interrupt() {
       I::Jr(-2),
     ]),
   );
-  let mut emu = Emulator::new(rom);
+  let mut emu = Engine::new(rom);
   run(&mut emu, 1); // prologue runs, CPU halts (nothing pending yet)
   emu.set_button_pressed(Button::A, true);
   run(&mut emu, 2);
@@ -146,7 +146,7 @@ fn release_is_silent() {
       I::Jr(-2),
     ]),
   );
-  let mut emu = Emulator::new(rom);
+  let mut emu = Engine::new(rom);
   run(&mut emu, 1); // ROM reaches wait_press
   emu.set_button_pressed(Button::A, true);
   run(&mut emu, 2); // press observed, IF cleared, ROM reaches wait_release
@@ -157,9 +157,5 @@ fn release_is_silent() {
     0,
     "press edge did not request an interrupt"
   );
-  assert_eq!(
-    emu.read(0xC000) & 0x10,
-    0,
-    "release requested an interrupt"
-  );
+  assert_eq!(emu.read(0xC000) & 0x10, 0, "release requested an interrupt");
 }

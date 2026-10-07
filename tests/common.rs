@@ -62,7 +62,7 @@ macro_rules! blargg_tests {
 /// cartridge RAM ($A000 status / $A004 text with a $DE,$B0,$61 signature).
 /// Both channels are merged before looking for the verdict.
 pub fn run_rom(rom: &[u8], max_chunks: u64) -> RomResult {
-  let mut emu = spelpojk::Emulator::new(rom.to_vec());
+  let mut emu = spelpojk::Engine::new(rom.to_vec());
 
   let mut output: Vec<u8> = Vec::new();
 
@@ -89,12 +89,13 @@ pub fn run_rom(rom: &[u8], max_chunks: u64) -> RomResult {
 
   let mut text = String::from_utf8_lossy(&output).into_owned();
   if let Some(mem_text) = read_memory_result(&mut emu)
-    && !mem_text.is_empty() {
-      if !text.is_empty() {
-        text.push('\n');
-      }
-      text.push_str(&mem_text);
+    && !mem_text.is_empty()
+  {
+    if !text.is_empty() {
+      text.push('\n');
     }
+    text.push_str(&mem_text);
+  }
   RomResult::Timeout(text.trim().to_string())
 }
 
@@ -102,7 +103,7 @@ pub fn run_rom(rom: &[u8], max_chunks: u64) -> RomResult {
 ///
 /// Returns `None` if the signature at $A001-$A003 is not present (the test
 /// has not written its result yet, or does not use the memory output).
-pub fn read_memory_result(emu: &mut spelpojk::Emulator) -> Option<String> {
+pub fn read_memory_result(emu: &mut spelpojk::Engine) -> Option<String> {
   let sig: [u8; 3] = [emu.read(0xA001), emu.read(0xA002), emu.read(0xA003)];
   if sig != [0xDE, 0xB0, 0x61] {
     return None;

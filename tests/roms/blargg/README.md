@@ -11,7 +11,7 @@ APU emulation against real hardware behavior:
 
 ## Provenance
 
-Originally published by the author for emulator testing (2008-2013) at
+Originally published by the author for engine testing (2008-2013) at
 http://blargg.parodius.com/gb-tests/ (dead) and later
 http://blargg.8bitalley.com/parodius/gb-tests/ (dead). Mirrored at
 https://gbdev.gg8.se/files/roms/blargg-gb-tests/ and by community repos
@@ -24,7 +24,7 @@ No license is stated anywhere — not in the ROMs, not in the author's
 `readme.txt`, not in any mirror we checked. Strictly speaking that means
 all rights reserved (cf. Nix packaging, which marks these binaries
 `unfree`). They are kept here on the basis of evident author intent
-(published freely and expressly for emulator testing, with source
+(published freely and expressly for engine testing, with source
 included) plus 15+ years of uncontested ecosystem-wide mirroring by
-emulator projects. If you are the rights holder and want them removed,
+engine projects. If you are the rights holder and want them removed,
 they will be.

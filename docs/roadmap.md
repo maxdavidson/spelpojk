@@ -1,7 +1,7 @@
-# Game Boy Emulator Roadmap
+# Game Boy Engine Roadmap
 
 ## Overview
-Emulator core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opcode_reference, test_rom_read. Flat Bus architecture wired.
+Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opcode_reference, test_rom_read. Flat Bus architecture wired.
 
 ## Milestones
 
@@ -24,7 +24,7 @@ Emulator core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, op
 ### Stage 4: Audio synthesis + frontend ✅
 - DMG APU register/timing model (complete, Blargg 12/12 pass)
 - Synthesis: square duty oscillators, wave-RAM playback, noise LFSR,
-  NR50/NR51 mixing, 44.1 kHz mono drain (`Emulator::take_audio`)
+  NR50/NR51 mixing, 44.1 kHz mono drain (`Engine::take_audio`)
 - Structural tests: 440 Hz zero-crossing, envelope slope, LFSR
   determinism, wave ramp swing, silence gating
 - Playable minifb frontend (4x window, keyboard map, 60fps pacing,
@@ -71,15 +71,15 @@ Emulator core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, op
   `wasm32-unknown-unknown`. The core never touches platform I/O (no
   filesystem, wall clock, devices, or env): hosts cross the boundary
   as data (framebuffer/audio out, buttons in, battery bytes) or via
-  injected traits (`RealTimeClock` through `Emulator::set_clock`,
+  injected traits (`RealTimeClock` through `Engine::set_clock`,
   defaulting to `FrozenClock`).
 - `desktop/`: native frontends (`play`, `screenshot`, `disasm`) plus a
   `platform` library with the OS-backed wrappers the core defines but
   never implements (`SystemClock`, file-backed battery persistence).
   Owns all OS/UI dependencies (`minifb`, `cpal`).
-- `wasm/`: `wasm-bindgen` bridge (`Emulator`: frame step, BGR555/RGBA
+- `wasm/`: `wasm-bindgen` bridge (`Engine`: frame step, BGR555/RGBA
   video, buttons, 44.1 kHz audio drain, host-driven RTC, battery bytes,
-  rumble state). Fallible construction (`Emulator::try_new`).
+  rumble state). Fallible construction (`Engine::try_new`).
 
 ## Commands
 - `cargo run -p spelpojk-desktop --bin play <rom>` — playable frontend

@@ -9,7 +9,7 @@
 //!
 //! Subsystem internals keep whatever finer units they need (the APU's
 //! wave timer carries sub-T-cycle phase); only the handoff is typed.
-//! External drivers (`Emulator::tick_cycles`) still speak raw T-cycles.
+//! External drivers (`Engine::tick_cycles`) still speak raw T-cycles.
 
 /// Whole machine cycles. Returned by [`crate::cpu`] per instruction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

@@ -1,7 +1,7 @@
 //! Hardware mode selection: header-flag auto-detection plus the
 //! `with_mode` override (like the hardware boot choice).
 
-use spelpojk::{Emulator, SystemMode};
+use spelpojk::{Engine, SystemMode};
 
 /// 32 KiB ROM with a valid header and the given CGB flag.
 fn mode_rom(cgb_flag: u8) -> Vec<u8> {
@@ -19,21 +19,21 @@ fn mode_rom(cgb_flag: u8) -> Vec<u8> {
 
 #[test]
 fn auto_detects_mode_from_header() {
-  assert_eq!(Emulator::new(mode_rom(0x00)).mode(), SystemMode::Dmg);
-  assert_eq!(Emulator::new(mode_rom(0x80)).mode(), SystemMode::Cgb);
-  assert_eq!(Emulator::new(mode_rom(0xC0)).mode(), SystemMode::Cgb);
+  assert_eq!(Engine::new(mode_rom(0x00)).mode(), SystemMode::Dmg);
+  assert_eq!(Engine::new(mode_rom(0x80)).mode(), SystemMode::Cgb);
+  assert_eq!(Engine::new(mode_rom(0xC0)).mode(), SystemMode::Cgb);
 }
 
 #[test]
 fn override_selects_either_mode() {
   assert_eq!(
-    Emulator::with_mode(mode_rom(0x00), SystemMode::Cgb)
+    Engine::with_mode(mode_rom(0x00), SystemMode::Cgb)
       .expect("valid ROM")
       .mode(),
     SystemMode::Cgb
   );
   assert_eq!(
-    Emulator::with_mode(mode_rom(0xC0), SystemMode::Dmg)
+    Engine::with_mode(mode_rom(0xC0), SystemMode::Dmg)
       .expect("valid ROM")
       .mode(),
     SystemMode::Dmg
@@ -70,8 +70,8 @@ fn double_speed_doubles_execution_rate() {
   // master clocks; in double speed 2*(9 + 3 + 6m), where the switch
   // prologue is 2+3+1 = 6 M-cycles.
   let budget = 1000u64;
-  let mut normal = Emulator::new(cgb_counter_rom(&[]));
-  let mut double = Emulator::new(cgb_counter_rom(SWITCH_TO_DOUBLE));
+  let mut normal = Engine::new(cgb_counter_rom(&[]));
+  let mut double = Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE));
 
   // tick_cycles runs whole instructions, so it may overshoot the budget
   // by at most one instruction's worth of T-cycles.
@@ -84,8 +84,8 @@ fn double_speed_doubles_execution_rate() {
   // clocks) and `LD HL` 3 at double speed (6 clocks), so each iteration
   // is 12 clocks and iteration 81 crosses (30 + 81*12 = 1002).
   // Timer is on the CPU clock, so it must run twice as fast too.
-  let mut n2 = Emulator::new(cgb_counter_rom(&[]));
-  let mut d2 = Emulator::new(cgb_counter_rom(SWITCH_TO_DOUBLE));
+  let mut n2 = Engine::new(cgb_counter_rom(&[]));
+  let mut d2 = Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE));
   n2.write(0xFF07, 0x04);
   d2.write(0xFF07, 0x04);
   n2.tick_cycles(4096);
@@ -106,8 +106,8 @@ fn double_speed_doubles_the_timer_rate() {
   // (no speed switch) for exactly 4096 master clocks, then compare DIV.
   const NO_SWITCH: &[u8] = &[];
 
-  let mut normal = Emulator::new(cgb_counter_rom(NO_SWITCH));
-  let mut double = Emulator::new(cgb_counter_rom(SWITCH_TO_DOUBLE));
+  let mut normal = Engine::new(cgb_counter_rom(NO_SWITCH));
+  let mut double = Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE));
   normal.tick_cycles(4096);
   double.tick_cycles(4096);
 

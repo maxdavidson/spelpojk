@@ -3,11 +3,11 @@
 //!
 //! Programs are assembled from `Instruction` values (see `instr.rs`)
 //! instead of hand-written bytes; results are observed in WRAM through
-//! `Emulator::read`. Each vector handler is
+//! `Engine::read`. Each vector handler is
 //! `LD A,mark; LD (mem),A; RETI` (6 bytes; vectors are 8 apart).
 
-use spelpojk::Emulator;
-use spelpojk::instr::{Alu, Cond, Instruction, Reg16, Reg8};
+use spelpojk::Engine;
+use spelpojk::instr::{Alu, Cond, Instruction, Reg8, Reg16};
 
 /// Assemble a program into bytes.
 fn asm(program: &[Instruction]) -> Vec<u8> {
@@ -45,7 +45,7 @@ fn handler(vector: u16, val: u8, mem: u16) -> (u16, Vec<u8>) {
   )
 }
 
-fn run(emu: &mut Emulator, chunks: u64) {
+fn run(emu: &mut Engine, chunks: u64) {
   for _ in 0..chunks {
     emu.tick_cycles(100_000);
   }
@@ -83,7 +83,7 @@ fn dispatch_vectors() {
         Instruction::Jr(-2),
       ]),
     );
-    let mut emu = Emulator::new(rom);
+    let mut emu = Engine::new(rom);
     run(&mut emu, 2);
     assert_eq!(
       emu.read(0xC000),
@@ -129,7 +129,7 @@ fn priority_vblank_first() {
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Emulator::new(rom);
+  let mut emu = Engine::new(rom);
   run(&mut emu, 3);
   assert_eq!(
     emu.read(0xC000),
@@ -160,7 +160,7 @@ fn halt_wake_services_with_ime() {
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Emulator::new(rom);
+  let mut emu = Engine::new(rom);
   run(&mut emu, 3);
   assert_eq!(emu.read(0xC000), 0xAA, "VBLANK was not serviced on wake");
   assert_eq!(emu.read(0xC001), 0xBB, "did not resume past HALT");
@@ -189,7 +189,7 @@ fn halt_wake_ime0_does_not_service() {
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Emulator::new(rom);
+  let mut emu = Engine::new(rom);
   run(&mut emu, 3);
   assert_eq!(emu.read(0xC001), 0xBB, "did not wake and resume past HALT");
   assert_eq!(emu.read(0xC002), 0x00, "interrupt was serviced with IME=0");
@@ -209,12 +209,12 @@ fn halt_bug_double_executes() {
       Instruction::LdhStore(0x0F), // IF: VBLANK pending
       Instruction::LdR8N(Reg8::A, 0x01),
       Instruction::LdhStore(0xFF), // IE: VBLANK
-      Instruction::Halt, // IME=0, pending: triggers the bug, no halt
+      Instruction::Halt,           // IME=0, pending: triggers the bug, no halt
       Instruction::IncR8(Reg8::HL),
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Emulator::new(rom);
+  let mut emu = Engine::new(rom);
   run(&mut emu, 2);
   assert_eq!(
     emu.read(0xC010),
@@ -238,12 +238,12 @@ fn halt_bug_shifted_operand() {
       Instruction::LdhStore(0x0F), // IF: VBLANK pending
       Instruction::LdR8N(Reg8::A, 0x01),
       Instruction::LdhStore(0xFF), // IE: VBLANK
-      Instruction::Halt, // IME=0, pending: triggers the bug, no halt
+      Instruction::Halt,           // IME=0, pending: triggers the bug, no halt
       Instruction::LdR8N(Reg8::HL, 0x34),
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Emulator::new(rom);
+  let mut emu = Engine::new(rom);
   run(&mut emu, 2);
   assert_eq!(
     emu.read(0xC010),
@@ -282,7 +282,7 @@ fn ei_delay() {
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Emulator::new(rom);
+  let mut emu = Engine::new(rom);
   run(&mut emu, 3);
   assert_eq!(
     emu.read(0xC000),

@@ -11,7 +11,7 @@ beyond PCM regs (unless `cgb_sound` demands them).
 
 ## Key design decisions (made now, implemented in phases)
 
-- **Mode lives in one place.** New `SystemMode { Dmg, Cgb }`; `Emulator::new`
+- **Mode lives in one place.** New `SystemMode { Dmg, Cgb }`; `Engine::new`
   auto-detects from the header CGB flag (`0x80`/`0xC0` → CGB, else DMG),
   plus a `with_mode` override (matches hardware boot choice; needed for
   testing DMG-mode on CGB ROMs). DMG render/audio paths stay byte-for-byte

@@ -2,7 +2,7 @@
 //! from bus-readable sources (WRAM, ROM, HRAM), write-only register
 //! behavior, and restart-by-rewrite.
 
-use spelpojk::Emulator;
+use spelpojk::Engine;
 
 /// 32 KiB zeroed ROM with a valid header (mapper None). Logo area stays
 /// zeroed: logo enforcement was removed.
@@ -20,7 +20,7 @@ fn base_rom() -> Vec<u8> {
 
 #[test]
 fn wram_to_oam() {
-  let mut emu = Emulator::new(base_rom());
+  let mut emu = Engine::new(base_rom());
   for i in 0..0xA0u8 {
     emu.write(0xC000 + u16::from(i), i ^ 0x5A);
   }
@@ -36,7 +36,7 @@ fn rom_to_oam() {
   for i in 0..0xA0u8 {
     rom[0x0200 + usize::from(i)] = i.wrapping_mul(3).wrapping_add(7);
   }
-  let mut emu = Emulator::new(rom);
+  let mut emu = Engine::new(rom);
   emu.write(0xFF46, 0x02);
   for i in 0..0xA0u8 {
     let want = i.wrapping_mul(3).wrapping_add(7);
@@ -46,7 +46,7 @@ fn rom_to_oam() {
 
 #[test]
 fn hram_to_oam_tail() {
-  let mut emu = Emulator::new(base_rom());
+  let mut emu = Engine::new(base_rom());
   // DMA page $FF covers $FF00-$FF9F; the HRAM slice is $FF80-$FF9F.
   for i in 0..0x20u8 {
     emu.write(0xFF80 + u16::from(i), 0xE0 + i);
@@ -59,7 +59,7 @@ fn hram_to_oam_tail() {
 
 #[test]
 fn dma_register_reads_ff_and_restarts() {
-  let mut emu = Emulator::new(base_rom());
+  let mut emu = Engine::new(base_rom());
   for i in 0..0xA0u16 {
     emu.write(0xC000 + i, 0x11);
     emu.write(0xC100 + i, 0x22);

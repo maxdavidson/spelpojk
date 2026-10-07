@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use spelpojk::{Emulator, RealTimeClock};
+use spelpojk::{Engine, RealTimeClock};
 
 /// Wall clock from the OS. Not available on wasm32 (no OS clock there),
 /// which is exactly why it lives here and not in the core.
@@ -18,15 +18,15 @@ impl RealTimeClock for SystemClock {
   }
 }
 
-/// Build a ready-to-run emulator: host clock injected so MBC3 RTC
+/// Build a ready-to-run engine: host clock injected so MBC3 RTC
 /// games keep real time, battery RAM restored when a save file exists.
 ///
 /// # Panics
 ///
 /// Panics when the ROM file cannot be read or has an invalid header.
-pub fn boot(rom_path: &str) -> Emulator {
+pub fn boot(rom_path: &str) -> Engine {
   let rom = std::fs::read(rom_path).expect("failed to read ROM");
-  let mut emu = Emulator::new(rom);
+  let mut emu = Engine::new(rom);
   emu.set_clock(Box::new(SystemClock));
   load_battery(&mut emu, rom_path);
   emu
@@ -43,7 +43,7 @@ pub fn sav_path(rom_path: &str) -> PathBuf {
 ///
 /// Panics on I/O errors other than a missing file (a corrupt save
 /// dir is a setup problem worth surfacing).
-pub fn load_battery(emu: &mut Emulator, rom_path: &str) {
+pub fn load_battery(emu: &mut Engine, rom_path: &str) {
   let path = sav_path(rom_path);
   match std::fs::read(&path) {
     Ok(data) => emu.load_battery_bytes(&data),
@@ -54,7 +54,7 @@ pub fn load_battery(emu: &mut Emulator, rom_path: &str) {
 
 /// Persist battery RAM to the save file. Warns instead of failing:
 /// losing a save on quit must never crash the frontend.
-pub fn save_battery(emu: &Emulator, rom_path: &str) {
+pub fn save_battery(emu: &Engine, rom_path: &str) {
   let bytes = emu.save_battery_bytes();
   if bytes.is_empty() {
     return;

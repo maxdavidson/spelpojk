@@ -21,7 +21,7 @@ use crate::serial::Serial;
 use crate::timer::Timer;
 
 /// Borrowed view of every addressable device, threaded through CPU
-/// execution. Built fresh for each phase from the emulator's owned
+/// execution. Built fresh for each phase from the engine's owned
 /// devices; never stored.
 pub(crate) struct Bus<'a> {
   pub(crate) joypad: &'a mut Joypad,

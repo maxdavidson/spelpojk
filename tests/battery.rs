@@ -2,7 +2,7 @@
 //! travel as `Vec<u8>` with no filesystem involved (files are a
 //! frontend wrapper's job — see the desktop crate).
 
-use spelpojk::Emulator;
+use spelpojk::Engine;
 
 /// 32 KiB ROM with MBC1 + RAM + battery, 8 KiB RAM, valid checksum.
 fn battery_rom() -> Vec<u8> {
@@ -20,7 +20,7 @@ fn battery_rom() -> Vec<u8> {
 
 #[test]
 fn battery_round_trip() {
-  let mut emu = Emulator::new(battery_rom());
+  let mut emu = Engine::new(battery_rom());
   // Enable RAM, then write through the bus so gating applies.
   emu.write(0x0000, 0x0A);
   for i in 0..16u8 {
@@ -29,7 +29,7 @@ fn battery_round_trip() {
   let snapshot = emu.save_battery_bytes();
   assert_eq!(snapshot.len(), 0x2000);
 
-  let mut emu2 = Emulator::new(battery_rom());
+  let mut emu2 = Engine::new(battery_rom());
   emu2.write(0x0000, 0x0A);
   assert_eq!(emu2.read(0xA000), 0x00);
   emu2.load_battery_bytes(&snapshot);
@@ -40,7 +40,7 @@ fn battery_round_trip() {
 
 #[test]
 fn short_snapshot_zero_pads() {
-  let mut emu = Emulator::new(battery_rom());
+  let mut emu = Engine::new(battery_rom());
   emu.write(0x0000, 0x0A);
   emu.load_battery_bytes(&[0x11, 0x22]);
   assert_eq!(emu.read(0xA000), 0x11);
@@ -59,7 +59,7 @@ fn no_battery_is_empty_and_ignores_loads() {
     checksum = checksum.wrapping_sub(byte).wrapping_sub(1);
   }
   rom[0x014D] = checksum;
-  let mut emu = Emulator::new(rom);
+  let mut emu = Engine::new(rom);
   assert_eq!(emu.save_battery_bytes().len(), 0);
   emu.load_battery_bytes(&[0xFF; 16]); // no-op, must not panic
 }

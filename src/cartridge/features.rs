@@ -20,7 +20,7 @@ pub trait RealTimeClock {
 /// Clock that never advances: RTC time moves only via explicit register
 /// writes. The core default everywhere (including wasm32, which has no
 /// OS clock). Frontends with a real time source inject it through
-/// `Emulator::set_clock` — see the desktop crate's `SystemClock` and the
+/// `Engine::set_clock` — see the desktop crate's `SystemClock` and the
 /// wasm bridge's host-driven clock. Also the deterministic choice for
 /// tests.
 #[derive(Default)]
