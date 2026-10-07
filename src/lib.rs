@@ -122,7 +122,7 @@ impl Emulator {
       timer: Timer::new(),
       serial: Serial::new(),
       cartridge,
-      mem: Memory::new(),
+      mem: Memory::new_in_mode(mode),
       mode,
     }
   }

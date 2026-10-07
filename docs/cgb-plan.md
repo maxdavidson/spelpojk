@@ -36,7 +36,7 @@ register state (A=0x11 et al. per Gameboy Doctor reference). DMG boot
 bit-identical (full suite green as the gate). Tests: synthetic header
 modes + post-boot state asserts.
 
-### 1. WRAM/VRAM banking
+### 1. WRAM/VRAM banking ✅ done
 SVBK (`$FF70`, value 0 maps to bank 1) and VBK (`$FF4F` bit 0). Pure
 memory routing; bank-0-selected behavior identical to today. Tests:
 synthetic bank-switch read/write isolation per bank.
