@@ -90,10 +90,13 @@ fn main() {
   emu.load_battery(&sav_path).expect("failed to load battery RAM");
 
   // Audio: silent fallback when no output device is available.
-  let audio = AudioOut::try_new();
+  // Retried periodically so devices appearing later (wake/unlock,
+  // headphones plugged in) are picked up without a restart.
+  let mut audio = AudioOut::try_new();
   if audio.is_none() {
     eprintln!("(no audio output device; running silent)");
   }
+  let mut audio_retry = Instant::now();
 
   let mut window = Window::new(
     "spelpojk",
@@ -130,6 +133,13 @@ fn main() {
     let samples = emu.take_audio();
     if let Some(audio) = &audio {
       audio.push(&samples);
+    } else if audio_retry.elapsed() > Duration::from_secs(5) {
+      audio_retry = Instant::now();
+      if let Some(retry) = AudioOut::try_new() {
+        eprintln!("(audio output device found; sound on)");
+        retry.push(&samples);
+        audio = Some(retry);
+      }
     }
 
     for (i, pixel) in emu.framebuffer().pixels.iter().enumerate() {
