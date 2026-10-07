@@ -811,14 +811,6 @@ impl CPU {
         self.set_r16(rr, v.wrapping_sub(1));
         8
       }
-      Instruction::IncSp => {
-        self.sp = self.sp.wrapping_add(1);
-        8
-      }
-      Instruction::DecSp => {
-        self.sp = self.sp.wrapping_sub(1);
-        8
-      }
       Instruction::LdSpHl => {
         self.sp = self.hl();
         8
