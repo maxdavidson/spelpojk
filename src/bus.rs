@@ -96,7 +96,7 @@ impl Bus<'_> {
   /// trivially.
   fn oam_dma(&mut self, page: u8) {
     let base = u16::from(page) << 8;
-    for i in 0..0xA0u16 {
+    for i in 0..160 {
       let byte = self.read(base.wrapping_add(i));
       self.mem.oam[i as usize] = byte;
     }

@@ -41,12 +41,19 @@ SVBK (`$FF70`, value 0 maps to bank 1) and VBK (`$FF4F` bit 0). Pure
 memory routing; bank-0-selected behavior identical to today. Tests:
 synthetic bank-switch read/write isolation per bank.
 
-### 2. Palettes + color render path
+### 2. Palettes + color render path ✅ done
 Palette RAM + auto-increment regs; BG map attributes (palette, bank,
 flip, priority) and sprite attributes (palette, bank) threaded through
 `map_pixel`/sprite pass; framebuffer already BGR555 so no output change.
 DMG path preserved. Tests: synthetic attribute/palette unit tests, then
 `dmg-acid2` still green as the no-regression gate.
+
+Notes from implementation: the tile-map attribute bytes are a second map
+in **VRAM bank 1 at the same offset** as the map ($9800/$9C00), not past
+$2000 in bank 0 — the PPU reads them with `vram_at(1, map_off)`. Palette
+auto-increment advances on **writes only**. CGB sprite priority needs
+both flags: OAM bit 7 *or* the BG map's own priority attribute, gated on
+the LCDC bit 0 master-priority bit.
 
 ### 3. Double speed
 KEY1 (`$FF4D`) + STOP handshake in the `Stop` arm (currently a stub that

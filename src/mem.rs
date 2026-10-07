@@ -28,6 +28,16 @@ pub(crate) struct Memory {
   pub(crate) vbk: u8,
   pub(crate) svbk: u8,
 
+  /// CGB background palette RAM: 8 palettes x 4 colors x 2 bytes
+  /// (15-bit BGR, little-endian). Indexed by BCPS.
+  pub(crate) pal_bg: [u8; 64],
+  /// CGB object palette RAM, indexed by OCPS.
+  pub(crate) pal_obj: [u8; 64],
+  /// Stored palette-spec bytes (index bits 0-5 + auto-increment bit 7;
+  /// bit 6 reads 0). CGB only.
+  pub(crate) pal_bg_idx: u8,
+  pub(crate) pal_obj_idx: u8,
+
   /// Hardware mode: DMG ignores the banking registers (pure DMG
   /// behavior: single VRAM bank, fixed WRAM bank 1).
   pub(crate) mode: SystemMode,
@@ -62,12 +72,36 @@ impl Memory {
       wram_high: std::array::from_fn(|_| [0u8; 0x1000]),
       vbk: 0,
       svbk: 0,
+      pal_bg: [0u8; 64],
+      pal_obj: [0u8; 64],
+      pal_bg_idx: 0,
+      pal_obj_idx: 0,
       oam: [0u8; 0xA0],
       io: [0u8; 0x80],
       hram: [0u8; 0x7F],
       ie: 0,
       mode,
     }
+  }
+
+  /// One VRAM byte from an explicit bank (0 or 1), bypassing the
+  /// selected bank. The PPU uses this for CGB tile-bank attributes;
+  /// outside CGB mode every lookup collapses to bank 0.
+  pub(crate) fn vram_at(&self, bank: u8, offset: usize) -> u8 {
+    debug_assert!(offset < 0x2000);
+    if self.mode == SystemMode::Cgb && bank & 0x01 != 0 {
+      self.vram1[offset]
+    } else {
+      self.vram[offset]
+    }
+  }
+
+  /// One color from CGB palette RAM (BGR555) as `palette` selects and
+  /// `id` (0-3) picks within it. Outside CGB mode there is no palette
+  /// RAM, so callers must not reach here in DMG mode.
+  pub(crate) fn cgb_palette_color(ram: &[u8; 64], palette: u8, id: u8) -> u16 {
+    let base = (usize::from(palette & 0x07) * 8) + usize::from(id & 0x03) * 2;
+    u16::from(ram[base]) | u16::from(ram[base + 1]) << 8
   }
 
   /// Currently selected VRAM bank (VBK bit 0; bank 0 unless CGB mode
@@ -145,6 +179,31 @@ impl Memory {
           0xFF
         }
       }
+      // CGB palette specs: index + auto-increment flag; unmapped
+      // ($FF) on DMG hardware.
+      0xFF68 | 0xFF6A => {
+        if self.mode == SystemMode::Cgb {
+          if address == 0xFF68 {
+            self.pal_bg_idx
+          } else {
+            self.pal_obj_idx
+          }
+        } else {
+          0xFF
+        }
+      }
+      0xFF69 | 0xFF6B => {
+        if self.mode == SystemMode::Cgb {
+          let (ram, idx) = if address == 0xFF69 {
+            (&self.pal_bg, self.pal_bg_idx)
+          } else {
+            (&self.pal_obj, self.pal_obj_idx)
+          };
+          ram[usize::from(idx & 0x3F)]
+        } else {
+          0xFF
+        }
+      }
 
       // Miscellaneous I/O registers
       0xFF00..=0xFF7F => self.io[(address & 0x7F) as usize],
@@ -199,7 +258,32 @@ impl Memory {
           self.svbk = value & 0x07;
         }
       }
-
+      // CGB palette specs (index bits 0-5 kept, auto-increment bit 7
+      // kept, bit 6 reads 0) and data. The index auto-increments after
+      // data *writes* only. Ignored outside CGB mode.
+      0xFF68 | 0xFF6A => {
+        if self.mode == SystemMode::Cgb {
+          let slot = if address == 0xFF68 {
+            &mut self.pal_bg_idx
+          } else {
+            &mut self.pal_obj_idx
+          };
+          *slot = value & 0xBF;
+        }
+      }
+      0xFF69 | 0xFF6B => {
+        if self.mode == SystemMode::Cgb {
+          let (ram, idx) = if address == 0xFF69 {
+            (&mut self.pal_bg, &mut self.pal_bg_idx)
+          } else {
+            (&mut self.pal_obj, &mut self.pal_obj_idx)
+          };
+          ram[usize::from(*idx & 0x3F)] = value;
+          if *idx & 0x80 != 0 {
+            *idx = (*idx & 0x80) | ((*idx + 1) & 0x3F);
+          }
+        }
+      }
 
       // Miscellaneous I/O registers
       0xFF00..=0xFF7F => {
@@ -315,5 +399,45 @@ mod tests {
     assert_eq!(mem.read(0xF010), 0x5A); // echo of bank 3
     mem.write(0xFF70, 0x04);
     assert_eq!(mem.read(0xF010), 0x00); // bank 4 is separate
+  }
+
+  #[test]
+  fn palette_regs_ignored_in_dmg() {
+    let mut mem = Memory::new();
+    mem.write(0xFF68, 0x80);
+    mem.write(0xFF69, 0x1F);
+    assert_eq!(mem.read(0xFF68), 0xFF);
+    assert_eq!(mem.read(0xFF69), 0xFF);
+    assert_eq!(mem.read(0xFF6A), 0xFF);
+    assert_eq!(mem.read(0xFF6B), 0xFF);
+  }
+
+  #[test]
+  fn palette_spec_mask_and_data_round_trip() {
+    let mut mem = cgb();
+    mem.write(0xFF68, 0xFF); // index 0x3F, auto-inc on, bit 6 cleared
+    assert_eq!(mem.read(0xFF68), 0xBF);
+    mem.write(0xFF69, 0x1F);
+    mem.write(0xFF69, 0x03);
+    // Auto-incremented twice: index now 0x81.
+    assert_eq!(mem.read(0xFF68), 0x81);
+    // Disable auto-inc, rewind, read back the two bytes
+    // (written at 0x3F then, after wrap, 0x00).
+    mem.write(0xFF68, 0x3F);
+    assert_eq!(mem.read(0xFF69), 0x1F);
+    mem.write(0xFF68, 0x00);
+    assert_eq!(mem.read(0xFF69), 0x03);
+  }
+
+  #[test]
+  fn palette_reads_do_not_advance_index() {
+    let mut mem = cgb();
+    mem.write(0xFF68, 0x80); // auto-inc on, index 0
+    mem.write(0xFF69, 0xAA);
+    // Write advanced to 1; reads leave it there.
+    assert_eq!(mem.read(0xFF68), 0x81);
+    let _ = mem.read(0xFF69);
+    let _ = mem.read(0xFF69);
+    assert_eq!(mem.read(0xFF68), 0x81);
   }
 }
