@@ -129,6 +129,31 @@ impl Emulator {
     .write(address, value);
   }
 
+  /// Persist cartridge RAM to `path` when the game has a battery.
+  /// No battery: no file is written; still returns Ok.
+  pub fn save_battery(&self, path: &std::path::Path) -> std::io::Result<()> {
+    if !self.cartridge.has_battery() {
+      return Ok(());
+    }
+    std::fs::write(path, self.cartridge.ram_bytes())
+  }
+
+  /// Restore cartridge RAM from `path` when the game has a battery.
+  /// Missing file or no battery: no-op Ok.
+  pub fn load_battery(&mut self, path: &std::path::Path) -> std::io::Result<()> {
+    if !self.cartridge.has_battery() {
+      return Ok(());
+    }
+    match std::fs::read(path) {
+      Ok(data) => {
+        self.cartridge.load_ram(&data);
+        Ok(())
+      }
+      Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+      Err(e) => Err(e),
+    }
+  }
+
   pub fn read(&mut self, address: u16) -> u8 {
     let Self {
       joypad,

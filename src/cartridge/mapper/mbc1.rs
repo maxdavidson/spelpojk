@@ -4,71 +4,112 @@ use super::Mapper;
 pub struct Mbc1 {
   low_bank: u8,
   high_bank: u8,
-  eight_bit_mode: bool,
+  ram_bank: u8,
+  ram_mode: bool,
+  ram_enabled: bool,
 }
 
 impl Mbc1 {
-  fn rom_bank(&self) -> u32 {
-    let bank = if self.eight_bit_mode {
-      u32::from(self.high_bank) << 5 | u32::from(self.low_bank)
-    } else {
-      u32::from(self.low_bank)
-    };
-    // MBC1 quirk: bank 0 is unreachable in the switchable window. The
-    // power-on state (bank register = 0) shows bank 1 at 0x4000-0x7FFF.
-    if bank == 0 {
+  /// Low 5 bits with the unreachable-bank-0 quirk (0 behaves as 1).
+  fn low(&self) -> u32 {
+    let low = u32::from(self.low_bank);
+    if low == 0 {
       1
     } else {
-      bank
+      low
     }
+  }
+
+  /// Switchable-window bank: full bank number in ROM mode, low bits
+  /// only in RAM mode.
+  fn upper_bank(&self) -> u32 {
+    if self.ram_mode {
+      self.low()
+    } else {
+      (u32::from(self.high_bank) << 5) | self.low()
+    }
+  }
+
+  /// Fixed-window bank: bank 0 in ROM mode, `high << 5` in RAM mode
+  /// (matters for 1 MiB+ ROMs).
+  fn lower_bank(&self) -> u32 {
+    if self.ram_mode {
+      u32::from(self.high_bank) << 5
+    } else {
+      0
+    }
+  }
+
+  /// RAM byte index, or `None` when the RAM is disabled.
+  fn ram_index(&self, offset: u16) -> Option<usize> {
+    if !self.ram_enabled {
+      return None;
+    }
+    let bank = if self.ram_mode {
+      u32::from(self.ram_bank)
+    } else {
+      0
+    };
+    Some(((bank << 13) | u32::from(offset & 0x1FFF)) as usize)
   }
 }
 
-
 impl Mapper for Mbc1 {
   fn read_rom(&self, rom: &[u8], offset: u16) -> u8 {
-    let addr = offset as usize as u32;
+    let addr = u32::from(offset);
     // MBC1 memory map (16 KiB banks):
-    //   0x0000-0x3FFF -> ROM bank 0, fixed
-    //   0x4000-0x7FFF -> ROM bank N (switchable)
+    //   0x0000-0x3FFF -> lower bank (fixed 0, or high << 5 in RAM mode)
+    //   0x4000-0x7FFF -> upper bank (switchable)
     let index = if addr < 0x4000 {
-      addr as usize
+      (self.lower_bank() << 14) + addr
     } else {
-      ((self.rom_bank() << 14) + (addr - 0x4000)) as usize
+      (self.upper_bank() << 14) + (addr - 0x4000)
     };
     // Out-of-range bank: real hardware returns 0xFF.
-    rom.get(index).copied().unwrap_or(0xFF)
+    rom.get(index as usize).copied().unwrap_or(0xFF)
   }
 
   fn read_ram(&self, ram: &[u8], offset: u16) -> u8 {
-    ram.get(offset as usize).copied().unwrap_or(0xFF)
+    match self.ram_index(offset) {
+      Some(i) => ram.get(i).copied().unwrap_or(0xFF),
+      None => 0xFF,
+    }
   }
 
   fn write_rom(&mut self, offset: u16, value: u8) {
     let off = offset as usize;
     match off {
-      // Low 5 bits of the ROM bank number. (Writing 0 selects bank 1;
-      // handled by the clamp in `rom_bank`.)
+      // RAM enable: low nibble 0xA enables, anything else disables.
+      0x0000..=0x1FFF => {
+        self.ram_enabled = value & 0x0F == 0x0A;
+      }
+      // Low 5 bits of the ROM bank number.
       0x2000..=0x3FFF => {
         self.low_bank = value & 0x1F;
       }
-      // In 8-bit mode: high 3 bits of the ROM bank number.
-      // In 5-bit mode (default): bit 0 selects the mode; the remaining
-      // bits select the RAM bank and are not used for ROM banking here.
-      0x4000..=0x7FFF => {
-        if self.eight_bit_mode {
-          self.high_bank = value & 0x7;
+      // RAM mode: RAM bank (2 bits). ROM mode: high 2 bits of ROM bank.
+      // Interpreted under the mode latched at write time.
+      0x4000..=0x5FFF => {
+        if self.ram_mode {
+          self.ram_bank = value & 0x03;
         } else {
-          self.eight_bit_mode = value & 1 != 0;
+          self.high_bank = value & 0x03;
         }
       }
-      // 0x0000-0x1FFF is the ROM header; writes are ignored.
+      // Banking mode select: 0 = ROM mode, 1 = RAM mode.
+      0x6000..=0x7FFF => {
+        self.ram_mode = value & 0x01 != 0;
+      }
       _ => {}
     }
   }
 
   fn write_ram(&mut self, ram: &mut [u8], offset: u16, value: u8) {
-    ram[offset as usize] = value;
+    if let Some(i) = self.ram_index(offset)
+      && let Some(slot) = ram.get_mut(i)
+    {
+      *slot = value;
+    }
   }
 }
 
@@ -124,10 +165,59 @@ mod tests {
   }
 
   #[test]
+  fn zero_low_bits_bump_high_bank() {
+    // The quirk applies to the low 5 bits, not the whole number:
+    // high=1, low=0 must read bank 0x21, not 0x20.
+    let rom: Vec<u8> =
+      (0..0x88000u32).map(|i| (i.wrapping_mul(7) >> 3) as u8).collect();
+    let mut m = Mbc1::default();
+    m.write_rom(0x4000, 0x01); // high = 1 (ROM mode)
+    m.write_rom(0x2000, 0x00); // low = 0 -> behaves as 1
+    let file = (0x21u32 << 14) as usize;
+    assert_eq!(
+      m.read_rom(&rom, 0x4000),
+      rom[file],
+      "high=1 low=0 must map to bank 0x21"
+    );
+  }
+
+  #[test]
   fn out_of_range_bank_returns_ff() {
     let rom = test_rom();
     let mut m = Mbc1::default();
     m.write_rom(0x2000, 0x04); // bank 4: beyond 64 KiB
     assert_eq!(m.read_rom(&rom, 0x4000), 0xFF);
+  }
+
+  #[test]
+  fn ram_gated_by_enable() {
+    let mut ram = vec![0u8; 0x2000];
+    let mut m = Mbc1::default();
+    // Disabled out of reset: reads $FF, writes ignored.
+    assert_eq!(m.read_ram(&ram, 0x0000), 0xFF);
+    m.write_ram(&mut ram, 0x0000, 0x42);
+    assert_eq!(ram[0], 0);
+    // 0x0A enables; any other low nibble disables.
+    m.write_rom(0x0000, 0x0A);
+    m.write_ram(&mut ram, 0x0000, 0x42);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x42);
+    m.write_rom(0x0000, 0x00);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0xFF);
+  }
+
+  #[test]
+  fn ram_banking_mode_selects_banks() {
+    let mut ram = vec![0u8; 0x8000];
+    let mut m = Mbc1::default();
+    m.write_rom(0x0000, 0x0A); // enable RAM
+    m.write_rom(0x6000, 0x01); // RAM mode
+    m.write_rom(0x4000, 0x02); // RAM bank 2
+    m.write_ram(&mut ram, 0x0000, 0x77);
+    assert_eq!(ram[0x4000], 0x77);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x77);
+    // ROM mode ignores the RAM bank register: bank 0.
+    m.write_rom(0x6000, 0x00);
+    m.write_ram(&mut ram, 0x0000, 0x11);
+    assert_eq!(ram[0], 0x11);
   }
 }

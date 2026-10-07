@@ -2,9 +2,13 @@ use enum_dispatch::enum_dispatch;
 use thiserror::Error;
 
 mod mbc1;
+mod mbc3;
+mod mbc5;
 mod none;
 
 use mbc1::Mbc1;
+use mbc3::Mbc3;
+use mbc5::Mbc5;
 use none::NoneMapper;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,12 +40,20 @@ pub trait Mapper {
 
   /// Write to RAM at the given offset
   fn write_ram(&mut self, ram: &mut [u8], offset: u16, value: u8);
+
+  /// Rumble motor state (MBC5 bit 3 of the RAM-bank register).
+  /// Only meaningful on rumble carts; otherwise always false.
+  fn rumble(&self) -> bool {
+    false
+  }
 }
 
 #[enum_dispatch]
 pub enum AnyMapper {
   NoneMapper,
   Mbc1,
+  Mbc3,
+  Mbc5,
 }
 
 #[derive(Error, Debug)]
@@ -56,6 +68,8 @@ impl AnyMapper {
     match mapper_type {
       MapperType::None => Ok(NoneMapper.into()),
       MapperType::MBC1 => Ok(Mbc1::default().into()),
+      MapperType::MBC3 => Ok(Mbc3::default().into()),
+      MapperType::MBC5 => Ok(Mbc5::default().into()),
       mapper => Err(MapperError::NotImplemented { mapper }),
     }
   }

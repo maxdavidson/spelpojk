@@ -97,4 +97,35 @@ impl Cartridge<'_> {
     let offset = address & 0x1FFF;
     self.mapper.write_ram(&mut self.ram, offset, value);
   }
+
+  /// Whether the header declares battery-backed RAM.
+  pub fn has_battery(&self) -> bool {
+    self
+      .header()
+      .features()
+      .map(|f| f.contains(Features::BATTERY))
+      .unwrap_or(false)
+  }
+
+  /// Raw cartridge RAM contents (for battery persistence).
+  pub fn ram_bytes(&self) -> &[u8] {
+    &self.ram
+  }
+
+  /// Restore cartridge RAM contents (truncates or zero-pads to fit).
+  pub fn load_ram(&mut self, data: &[u8]) {
+    let n = data.len().min(self.ram.len());
+    self.ram[..n].copy_from_slice(&data[..n]);
+  }
+
+  /// Rumble motor state: true only on RUMBLE-header carts whose mapper
+  /// currently drives the motor bit. Frontends decide what to do with it.
+  pub fn rumble(&self) -> bool {
+    let rumble_cart = self
+      .header()
+      .features()
+      .map(|f| f.contains(Features::RUMBLE))
+      .unwrap_or(false);
+    rumble_cart && self.mapper.rumble()
+  }
 }

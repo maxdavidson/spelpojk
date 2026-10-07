@@ -1,0 +1,265 @@
+use std::time::Instant;
+
+use super::Mapper;
+
+/// RTC register indices: seconds, minutes, hours, day-low, day-high.
+const RTC_SIZE: usize = 5;
+
+/// Day-high register bits (Pan Docs): bit 0 = day counter high,
+/// bit 6 = halt (1 = stop timer), bit 7 = day carry.
+const RTC_DH_DAY_HIGH: u8 = 0x01;
+const RTC_DH_HALT: u8 = 0x40;
+const RTC_DH_CARRY: u8 = 0x80;
+/// Writable day-high bits: day high + halt. Carry is read-only here.
+const RTC_DH_WRITABLE: u8 = RTC_DH_DAY_HIGH | RTC_DH_HALT;
+
+pub struct Mbc3 {
+  rom_bank: u8,
+  ram_bank: u8,
+  /// Selected RTC register (0x08-0x0C) when `Some`; otherwise the RAM
+  /// bank above is selected.
+  rtc_select: Option<u8>,
+  ram_enabled: bool,
+  /// Live RTC registers; advanced from the wall clock on latch.
+  rtc: [u8; RTC_SIZE],
+  /// Latched snapshot; reads return these.
+  rtc_latched: [u8; RTC_SIZE],
+  /// Latch sequence state: set by writing 0x00 to 0x6000-0x7FFF.
+  latch_armed: bool,
+  /// Wall-clock time the live registers were last brought up to date.
+  rtc_base: Option<Instant>,
+}
+
+impl Default for Mbc3 {
+  fn default() -> Self {
+    Self {
+      rom_bank: 1,
+      ram_bank: 0,
+      rtc_select: None,
+      ram_enabled: false,
+      rtc: [0u8; RTC_SIZE],
+      rtc_latched: [0u8; RTC_SIZE],
+      latch_armed: false,
+      rtc_base: None,
+    }
+  }
+}
+
+impl Mbc3 {
+  /// ROM bank with the bank-0 quirk (0 behaves as 1).
+  fn bank(&self) -> u32 {
+    let bank = u32::from(self.rom_bank & 0x7F);
+    if bank == 0 {
+      1
+    } else {
+      bank
+    }
+  }
+
+  /// Bring the live RTC registers up to the current wall-clock time.
+  /// Halted or never-started timers do not advance.
+  fn tick_rtc(&mut self) {
+    if self.rtc[4] & RTC_DH_HALT != 0 {
+      return;
+    }
+    let Some(base) = self.rtc_base else {
+      return;
+    };
+    let elapsed = base.elapsed().as_secs();
+    if elapsed == 0 {
+      return;
+    }
+    self.rtc_base = Some(Instant::now());
+    let mut carry = elapsed;
+    for (i, modulus) in [(0, 60), (1, 60), (2, 24)].iter() {
+      let total = u64::from(self.rtc[*i]) + carry;
+      self.rtc[*i] = (total % modulus) as u8;
+      carry = total / modulus;
+    }
+    let mut day =
+      u64::from(self.rtc[3]) | (u64::from(self.rtc[4] & RTC_DH_DAY_HIGH) << 8);
+    day += carry;
+    if day > 0x1FF {
+      day -= 0x200;
+      self.rtc[4] |= RTC_DH_CARRY;
+    }
+    self.rtc[3] = (day & 0xFF) as u8;
+    let high = self.rtc[4] & (RTC_DH_HALT | RTC_DH_CARRY);
+    self.rtc[4] = high | ((day >> 8) as u8 & RTC_DH_DAY_HIGH);
+  }
+
+  /// RAM byte index, or `None` when RAM/RTC access is disabled.
+  fn ram_index(&self, offset: u16) -> Option<usize> {
+    if !self.ram_enabled || self.rtc_select.is_some() {
+      return None;
+    }
+    Some(((u32::from(self.ram_bank) << 13) | u32::from(offset & 0x1FFF)) as usize)
+  }
+}
+
+impl Mapper for Mbc3 {
+  fn read_rom(&self, rom: &[u8], offset: u16) -> u8 {
+    let addr = u32::from(offset);
+    let index = if addr < 0x4000 {
+      addr
+    } else {
+      (self.bank() << 14) + (addr - 0x4000)
+    };
+    rom.get(index as usize).copied().unwrap_or(0xFF)
+  }
+
+  fn read_ram(&self, ram: &[u8], offset: u16) -> u8 {
+    if !self.ram_enabled {
+      return 0xFF;
+    }
+    if let Some(reg) = self.rtc_select {
+      return self.rtc_latched[(reg - 0x08) as usize];
+    }
+    match self.ram_index(offset) {
+      Some(i) => ram.get(i).copied().unwrap_or(0xFF),
+      None => 0xFF,
+    }
+  }
+
+  fn write_rom(&mut self, offset: u16, value: u8) {
+    let off = offset as usize;
+    match off {
+      // RAM + RTC enable: low nibble 0xA enables, else disables.
+      0x0000..=0x1FFF => {
+        self.ram_enabled = value & 0x0F == 0x0A;
+      }
+      // ROM bank number, low 7 bits (0 behaves as 1).
+      0x2000..=0x3FFF => {
+        let bank = value & 0x7F;
+        self.rom_bank = if bank == 0 { 1 } else { bank };
+      }
+      // RAM bank (0-3) or RTC register select (0x08-0x0C).
+      0x4000..=0x5FFF => {
+        if value <= 0x03 {
+          self.ram_bank = value;
+          self.rtc_select = None;
+        } else if (0x08..=0x0C).contains(&value) {
+          self.rtc_select = Some(value);
+        }
+        // Other values: keep the previous selection.
+      }
+      // Latch clock data: 0x00 arms, 0x01 snapshots live -> latched.
+      0x6000..=0x7FFF => {
+        if value == 0x00 {
+          self.latch_armed = true;
+        } else if value == 0x01 && self.latch_armed {
+          self.tick_rtc();
+          self.rtc_latched = self.rtc;
+          self.latch_armed = false;
+        } else {
+          self.latch_armed = false;
+        }
+      }
+      _ => {}
+    }
+  }
+
+  fn write_ram(&mut self, ram: &mut [u8], offset: u16, value: u8) {
+    if !self.ram_enabled {
+      return;
+    }
+    if let Some(reg) = self.rtc_select {
+      // Writes land in the live registers (day-high: only day-high
+      // and halt bits are writable). Rebase the wall clock so the
+      // next tick advances from the written time.
+      let i = (reg - 0x08) as usize;
+      self.rtc[i] = if reg == 0x0C {
+        (self.rtc[i] & RTC_DH_CARRY) | (value & RTC_DH_WRITABLE)
+      } else {
+        value
+      };
+      self.rtc_base = Some(Instant::now());
+      return;
+    }
+    if let Some(i) = self.ram_index(offset)
+      && let Some(slot) = ram.get_mut(i)
+    {
+      *slot = value;
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  fn test_rom() -> Vec<u8> {
+    (0..0x10000u32).map(|i| (i.wrapping_mul(7) >> 3) as u8).collect()
+  }
+
+  #[test]
+  fn bank_switching_with_quirk() {
+    let rom = test_rom();
+    let mut m = Mbc3::default();
+    // Power-on state selects bank 1 in the upper window.
+    assert_eq!(m.read_rom(&rom, 0x4000), rom[0x4000]);
+    m.write_rom(0x2000, 0x02);
+    assert_eq!(m.read_rom(&rom, 0x4000), rom[0x8000]);
+    // Bank 0 behaves as bank 1.
+    m.write_rom(0x2000, 0x00);
+    assert_eq!(m.read_rom(&rom, 0x4000), rom[0x4000]);
+    // Only the low 7 bits count.
+    m.write_rom(0x2000, 0x82);
+    assert_eq!(m.read_rom(&rom, 0x4000), rom[0x8000]);
+    // Lower window is always bank 0.
+    assert_eq!(m.read_rom(&rom, 0x1234), rom[0x1234]);
+  }
+
+  #[test]
+  fn ram_gated_by_enable() {
+    let mut ram = vec![0u8; 0x2000];
+    let mut m = Mbc3::default();
+    assert_eq!(m.read_ram(&ram, 0x0000), 0xFF);
+    m.write_ram(&mut ram, 0x0000, 0x42);
+    assert_eq!(ram[0], 0);
+    m.write_rom(0x0000, 0x0A);
+    m.write_ram(&mut ram, 0x0000, 0x42);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x42);
+    m.write_rom(0x0000, 0x00);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0xFF);
+  }
+
+  #[test]
+  fn rtc_latch_snapshot() {
+    let mut ram = vec![0u8; 0x2000];
+    let mut m = Mbc3::default();
+    m.write_rom(0x0000, 0x0A); // enable
+    // Select seconds register, write 0x2A to the live counter.
+    m.write_rom(0x4000, 0x08);
+    m.write_ram(&mut ram, 0x0000, 0x2A);
+    // Not latched yet: reads return the old snapshot (0).
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x00);
+    // Latch sequence 0x00 -> 0x01 snapshots live -> latched.
+    m.write_rom(0x6000, 0x00);
+    m.write_rom(0x6000, 0x01);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x2A);
+    // Live writes after the latch do not move the snapshot.
+    m.write_ram(&mut ram, 0x0000, 0x10);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x2A);
+    m.write_rom(0x6000, 0x00);
+    m.write_rom(0x6000, 0x01);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x10);
+  }
+
+  #[test]
+  fn rtc_select_and_ram_bank_coexist() {
+    let mut ram = vec![0u8; 0x8000];
+    let mut m = Mbc3::default();
+    m.write_rom(0x0000, 0x0A);
+    m.write_rom(0x4000, 0x02); // RAM bank 2
+    m.write_ram(&mut ram, 0x0000, 0x77);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x77);
+    // Selecting an RTC register hides RAM; reselecting restores it.
+    m.write_rom(0x4000, 0x0B);
+    m.write_rom(0x6000, 0x00);
+    m.write_rom(0x6000, 0x01);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x00); // latched minutes
+    m.write_rom(0x4000, 0x02);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x77);
+  }
+}

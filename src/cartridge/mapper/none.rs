@@ -8,7 +8,8 @@ impl Mapper for NoneMapper {
   }
 
   fn read_ram(&self, ram: &[u8], offset: u16) -> u8 {
-    ram[offset as usize]
+    // No MBC: RAM (if any) is directly mapped. Missing RAM reads $FF.
+    ram.get(offset as usize).copied().unwrap_or(0xFF)
   }
 
   fn write_rom(&mut self, _offset: u16, _value: u8) {
@@ -16,6 +17,8 @@ impl Mapper for NoneMapper {
   }
 
   fn write_ram(&mut self, ram: &mut [u8], offset: u16, value: u8) {
-    ram[offset as usize] = value;
+    if let Some(slot) = ram.get_mut(offset as usize) {
+      *slot = value;
+    }
   }
 }

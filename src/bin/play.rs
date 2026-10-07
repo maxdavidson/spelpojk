@@ -5,6 +5,7 @@
 //! Space = Select, Esc = quit. Silent (no audio synthesis yet).
 //!
 //! The ROM stays outside the repo (see `roms-local/`, gitignored).
+//! Battery RAM (<rom>.sav) loads at boot and saves on exit.
 
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,11 @@ fn main() {
     .unwrap_or_else(|| panic!("Usage: play <rom>"));
   let rom = std::fs::read(&rom_path).expect("failed to read ROM");
   let mut emu = Emulator::new(rom);
+
+  // Battery-backed RAM: `<rom>.sav` next to the ROM. Load at boot
+  // (missing file is a no-op), save on exit.
+  let sav_path = std::path::Path::new(&rom_path).with_extension("sav");
+  emu.load_battery(&sav_path).expect("failed to load battery RAM");
 
   let mut window = Window::new(
     "spelpojk",
@@ -72,5 +78,9 @@ fn main() {
     if elapsed < FPS_INTERVAL {
       std::thread::sleep(FPS_INTERVAL - elapsed);
     }
+  }
+
+  if let Err(e) = emu.save_battery(&sav_path) {
+    eprintln!("warning: failed to save battery RAM: {e}");
   }
 }
