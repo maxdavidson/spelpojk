@@ -43,6 +43,10 @@ pub struct PPU {
   /// Background color IDs of the line being composed (window included).
   /// Sprites with the behind-BG flag lose to nonzero IDs here.
   line_ids: [u8; Framebuffer::WIDTH],
+
+  /// Whether the STAT interrupt line condition held at the last
+  /// sample (for rising-edge IF requests).
+  stat_irq_line: bool,
 }
 
 impl PPU {
@@ -52,6 +56,7 @@ impl PPU {
       scanline_cycles: 0,
       framebuffer: Framebuffer::new(),
       line_ids: [0u8; Framebuffer::WIDTH],
+      stat_irq_line: false,
       win_line: 0,
     }
   }
@@ -95,22 +100,45 @@ impl PPU {
     // Publish LY (0xFF44) so the ROM can poll it for VBL sync.
     mem.write(0xFF44, ly);
 
-    // STAT (0xFF41): hardware-managed bits (ROM owns bits 3-7):
-    //   bit 0 = line flag (visible lines)
-    //   bit 1 = VBLANK flag (lines 144-153)
-    //   bit 2 = LYC flag (LY == LYC, 0xFF45)
+    // STAT (0xFF41) mode machine: 1 T-cycle == 1 dot, 456 dots/line.
+    // Visible lines: mode 2 (OAM scan, dots 0-79), mode 3 (drawing,
+    // dots 80-251), mode 0 (HBlank, dots 252-455). VBL lines: mode 1.
+    // Mode 3 length is fixed at 172 dots (hardware varies it with
+    // sprites/scroll; follow-up).
+    let dot = self.scanline_cycles;
+    let mode = if in_vbl {
+      1
+    } else if dot < 80 {
+      2
+    } else if dot < 252 {
+      3
+    } else {
+      0
+    };
+
+    // STAT compose: ROM owns bits 3-6 (IRQ enables) and bit 7
+    // (passthrough); hardware drives the mode bits and the LYC flag.
     let lyc = mem.read(0xFF45);
-    let mut stat = mem.read(0xFF41) & 0b1110_0000;
-    if self.line >= 1 && self.line <= 143 {
-      stat |= 0x01;
-    }
-    if in_vbl {
-      stat |= 0x02;
-    }
-    if ly == lyc {
+    let lyc_eq = ly == lyc;
+    let mut stat = mem.read(0xFF41) & 0b1111_1000;
+    stat |= mode & 0x03;
+    if lyc_eq {
       stat |= 0x04;
     }
     mem.write(0xFF41, stat);
+
+    // STAT interrupt (IF bit 1): the level condition is latched on its
+    // rising edge. Sampling is instruction-granular (once per tick call),
+    // not per-dot; every mode window is far wider than one tick, so no
+    // window is missed entirely.
+    let cond = (lyc_eq && (stat & 0x40 != 0))
+      || (mode == 0 && (stat & 0x08 != 0))
+      || (mode == 1 && (stat & 0x10 != 0))
+      || (mode == 2 && (stat & 0x20 != 0));
+    if cond && !self.stat_irq_line {
+      mem.write(0xFF0F, mem.read(0xFF0F) | 0x02);
+    }
+    self.stat_irq_line = cond;
   }
 
   /// One background/window pixel: tile fetch, bit planes, and palette.
@@ -467,5 +495,78 @@ mod tests {
     put_sprite(&mut mem, 10, 8, 8, 1, 0x10);
     run_lines(&mut ppu, &mut mem, 16);
     assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], 0x0000);
+  }
+
+  #[test]
+  fn stat_modes_sequence() {
+    let mut ppu = PPU::new();
+    let mut mem = Memory::new();
+    // Line 0: mode 2 (dots 0-79), mode 3 (80-251), mode 0 (252-455).
+    ppu.tick(1, &mut mem);
+    assert_eq!(mem.io[0x41] & 0x03, 2);
+    ppu.tick(79, &mut mem);
+    assert_eq!(mem.io[0x41] & 0x03, 3);
+    ppu.tick(172, &mut mem);
+    assert_eq!(mem.io[0x41] & 0x03, 0);
+    ppu.tick(204, &mut mem);
+    assert_eq!(mem.io[0x41] & 0x03, 2); // line 1, dot 0
+    assert_eq!(mem.io[0x44], 1); // LY advanced
+    // VBL lines read mode 1.
+    run_lines(&mut ppu, &mut mem, 143);
+    assert_eq!(mem.io[0x44], 144);
+    assert_eq!(mem.io[0x41] & 0x03, 1);
+  }
+
+  #[test]
+  fn stat_enables_survive_ticks() {
+    let mut ppu = PPU::new();
+    let mut mem = Memory::new();
+    mem.io[0x41] = 0x78; // all four IRQ enables
+    ppu.tick(12, &mut mem);
+    assert_eq!(mem.io[0x41] & 0x78, 0x78);
+  }
+
+  #[test]
+  fn lyc_flag_and_irq() {
+    let mut ppu = PPU::new();
+    let mut mem = Memory::new();
+    mem.io[0x45] = 10; // LYC = 10
+    mem.io[0x41] = 0x40; // LYC IRQ enable only
+    mem.io[0x0F] = 0; // IF clear
+    run_lines(&mut ppu, &mut mem, 5);
+    assert_eq!(mem.io[0x41] & 0x04, 0); // LY=5 != 10
+    assert_eq!(mem.io[0x0F] & 0x02, 0); // no IRQ yet
+    run_lines(&mut ppu, &mut mem, 5);
+    assert_eq!(mem.io[0x44], 10);
+    assert_eq!(mem.io[0x41] & 0x04, 0x04); // coincidence flag
+    assert_eq!(mem.io[0x0F] & 0x02, 0x02); // rising edge requested IF
+  }
+
+  #[test]
+  fn hblank_irq_fires_once_per_line() {
+    let mut ppu = PPU::new();
+    let mut mem = Memory::new();
+    mem.io[0x41] = 0x08; // HBLANK IRQ enable only
+    mem.io[0x0F] = 0;
+    ppu.tick(1, &mut mem);
+    assert_eq!(mem.io[0x0F] & 0x02, 0); // mode 2: no HBLANK IRQ
+    ppu.tick(251, &mut mem); // dot 252: mode 0
+    assert_eq!(mem.io[0x41] & 0x03, 0);
+    assert_eq!(mem.io[0x0F] & 0x02, 0x02); // edge fired
+    // Level held, no new edge: clear IF, tick within mode 0, stays clear.
+    mem.io[0x0F] = 0;
+    ppu.tick(1, &mut mem);
+    assert_eq!(mem.io[0x0F] & 0x02, 0);
+  }
+
+  #[test]
+  fn oam_irq_at_line_start() {
+    let mut ppu = PPU::new();
+    let mut mem = Memory::new();
+    mem.io[0x41] = 0x20; // OAM IRQ enable only
+    mem.io[0x0F] = 0;
+    ppu.tick(1, &mut mem); // dot 1: mode 2
+    assert_eq!(mem.io[0x41] & 0x03, 2);
+    assert_eq!(mem.io[0x0F] & 0x02, 0x02);
   }
 }
