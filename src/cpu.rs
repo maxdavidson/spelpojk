@@ -302,21 +302,28 @@ impl CPU {
   /// One-bit barrel shift shared by the A-rotates (RLCA/RRCA/RLA/RRA)
   /// and the CB shifts (RLC/RRC/RL/RR/SLA/SRA/SRL): the value shifts one
   /// step toward `dir`, `carry_in` enters the vacated bit, and the
-  /// shifted-out bit leaves through C. `set_z` selects the Z policy —
-  /// A-rotates always clear Z, CB ops set it from the result. N and H
-  /// are always cleared. Returns the shifted value.
-  fn rot(
-    &mut self,
-    v: u8,
-    dir: RotDir,
-    carry_in: u8,
-    set_z: bool,
-  ) -> u8 {
-    let (result, carry) = match dir {
+  /// shifted-out bit is returned alongside the result. Pure bit math;
+  /// flag contracts live in [`CPU::rot_a`] and [`CPU::rot_cb`].
+  const fn barrel(v: u8, dir: RotDir, carry_in: u8) -> (u8, u8) {
+    match dir {
       RotDir::Left => ((v << 1) | (carry_in & 1), (v >> 7) & 1),
       RotDir::Right => ((v >> 1) | ((carry_in & 1) << 7), v & 1),
-    };
-    self.f.set(Flags::Z, set_z && result == 0);
+    }
+  }
+
+  /// A-rotate flags: Z/N/H cleared, C from the shifted-out bit.
+  fn rot_a(&mut self, v: u8, dir: RotDir, carry_in: u8) -> u8 {
+    let (result, carry) = Self::barrel(v, dir, carry_in);
+    self.f.remove(Flags::Z | Flags::N | Flags::H);
+    self.f.set(Flags::C, carry != 0);
+    result
+  }
+
+  /// CB shift flags: Z from the result, N/H cleared, C from the
+  /// shifted-out bit.
+  fn rot_cb(&mut self, v: u8, dir: RotDir, carry_in: u8) -> u8 {
+    let (result, carry) = Self::barrel(v, dir, carry_in);
+    self.f.set(Flags::Z, result == 0);
     self.f.remove(Flags::N | Flags::H);
     self.f.set(Flags::C, carry != 0);
     result
@@ -708,24 +715,24 @@ impl CPU {
       // rotated-out bit.
       Instruction::Rlca => {
         let v = self.a;
-        self.a = self.rot(v, RotDir::Left, (v >> 7) & 1, false);
+        self.a = self.rot_a(v, RotDir::Left, (v >> 7) & 1);
         4
       }
       Instruction::Rrca => {
         let v = self.a;
-        self.a = self.rot(v, RotDir::Right, v & 1, false);
+        self.a = self.rot_a(v, RotDir::Right, v & 1);
         4
       }
       Instruction::Rla => {
         let v = self.a;
         let carry = u8::from(self.f.contains(Flags::C));
-        self.a = self.rot(v, RotDir::Left, carry, false);
+        self.a = self.rot_a(v, RotDir::Left, carry);
         4
       }
       Instruction::Rra => {
         let v = self.a;
         let carry = u8::from(self.f.contains(Flags::C));
-        self.a = self.rot(v, RotDir::Right, carry, false);
+        self.a = self.rot_a(v, RotDir::Right, carry);
         4
       }
 
@@ -860,20 +867,20 @@ impl CPU {
           self.test_bit(v, b);
         } else {
           let out = match cb {
-            CbOp::Rlc => self.rot(v, RotDir::Left, (v >> 7) & 1, true),
-            CbOp::Rrc => self.rot(v, RotDir::Right, v & 1, true),
+            CbOp::Rlc => self.rot_cb(v, RotDir::Left, (v >> 7) & 1),
+            CbOp::Rrc => self.rot_cb(v, RotDir::Right, v & 1),
             CbOp::Rl => {
               let carry = u8::from(self.f.contains(Flags::C));
-              self.rot(v, RotDir::Left, carry, true)
+              self.rot_cb(v, RotDir::Left, carry)
             }
             CbOp::Rr => {
               let carry = u8::from(self.f.contains(Flags::C));
-              self.rot(v, RotDir::Right, carry, true)
+              self.rot_cb(v, RotDir::Right, carry)
             }
-            CbOp::Sla => self.rot(v, RotDir::Left, 0, true),
+            CbOp::Sla => self.rot_cb(v, RotDir::Left, 0),
             // C receives the shifted-out bit; bit 7 is preserved by
             // feeding it back in as the carry.
-            CbOp::Sra => self.rot(v, RotDir::Right, (v >> 7) & 1, true),
+            CbOp::Sra => self.rot_cb(v, RotDir::Right, (v >> 7) & 1),
             CbOp::Swap => {
               // SWAP clears C on the DMG (SM83-unique quirk).
               let r2 = v.rotate_left(4);
@@ -881,7 +888,7 @@ impl CPU {
               self.f.remove(Flags::N | Flags::H | Flags::C);
               r2
             }
-            CbOp::Srl => self.rot(v, RotDir::Right, 0, true),
+            CbOp::Srl => self.rot_cb(v, RotDir::Right, 0),
             // SET and RES affect no flags.
             CbOp::Set(b) => v | (1 << b),
             CbOp::Res(b) => v & !(1 << b),
