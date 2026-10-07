@@ -15,11 +15,11 @@ const DMG_GRAY: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000];
 
 /// Display framebuffer: one BGR555 pixel per screen dot, row-major.
 /// Written progressively, one scanline at a time, so mid-frame register
-/// changes only affect later lines (as on hardware). Heap-allocated:
-/// a 46 KiB inline array would eat stack on small-stack targets.
+/// changes only affect later lines (as on hardware). Boxed slice: the
+/// allocation is dynamic but the length never changes.
 #[derive(Default)]
 pub struct Framebuffer {
-  pub pixels: Vec<u16>,
+  pub pixels: Box<[u16]>,
 }
 
 impl Framebuffer {
@@ -27,7 +27,9 @@ impl Framebuffer {
   pub const HEIGHT: usize = 144;
 
   pub fn new() -> Self {
-    Self { pixels: vec![0u16; Framebuffer::WIDTH * Framebuffer::HEIGHT] }
+    Self {
+      pixels: vec![0u16; Framebuffer::WIDTH * Framebuffer::HEIGHT].into(),
+    }
   }
 }
 
@@ -163,20 +165,19 @@ impl PPU {
   }
 }
 
-  /// Tile-map coordinates for one background/window pixel fetch.
-  /// Bundles the five fetch parameters so the fetch helper stays
-  /// under the argument-count lint. Plain data: passed by value.
-  #[derive(Clone, Copy)]
-  struct TileFetch {
-    map_base: usize,
-    col: usize,
-    row: usize,
-    bit: usize,
-    prow: usize,
-  }
+/// Tile-map coordinates for one background/window pixel fetch.
+/// Bundles the five fetch parameters so the fetch helper stays
+/// under the argument-count lint. Plain data: passed by value.
+#[derive(Clone, Copy)]
+struct TileFetch {
+  map_base: usize,
+  col: usize,
+  row: usize,
+  bit: usize,
+  prow: usize,
+}
 
 impl PPU {
-
   /// One background/window pixel: tile fetch, bit planes, and palette.
   /// Returns the (color id, shade). Coordinates must already be wrapped
   /// so tile indices stay inside the 32x32 map.
@@ -186,8 +187,13 @@ impl PPU {
     bgp: u8,
     mem: &Memory,
   ) -> (u8, u8) {
-    let TileFetch { map_base, col, row, bit: pixel_bit, prow: pixel_row } =
-      fetch;
+    let TileFetch {
+      map_base,
+      col,
+      row,
+      bit: pixel_bit,
+      prow: pixel_row,
+    } = fetch;
     debug_assert!(col < 32 && row < 32);
     let tile = mem.vram[map_base + row * 32 + col];
     // Tile data: unsigned $8000-bank, or signed $9000-bank.
@@ -216,8 +222,11 @@ impl PPU {
     let scy = usize::from(mem.io[0x42]);
     let scx = usize::from(mem.io[0x43]);
     let bgp = mem.io[0x47];
-    let map_base: usize =
-      if lcdc.contains(Lcdc::BG_MAP) { 0x1C00 } else { 0x1800 };
+    let map_base: usize = if lcdc.contains(Lcdc::BG_MAP) {
+      0x1C00
+    } else {
+      0x1800
+    };
     let y = (usize::from(ly) + scy) % 256;
     for x in 0..Framebuffer::WIDTH {
       let (id, shade) = if lcdc.contains(Lcdc::BG_ON) {
@@ -258,8 +267,11 @@ impl PPU {
       return;
     }
     let bgp = mem.io[0x47];
-    let map_base: usize =
-      if lcdc.contains(Lcdc::WINDOW_MAP) { 0x1C00 } else { 0x1800 };
+    let map_base: usize = if lcdc.contains(Lcdc::WINDOW_MAP) {
+      0x1C00
+    } else {
+      0x1800
+    };
     let tile_row = usize::from(self.win_line) / 8;
     let pixel_row = usize::from(self.win_line) % 8;
     for x in start_x..Framebuffer::WIDTH {
@@ -340,8 +352,7 @@ impl PPU {
       let col = x.wrapping_sub(mem.oam[i * 4 + 1].wrapping_sub(8));
       let bit = if flags & 0x20 != 0 { col } else { 7 - col };
       let byte = mem.vram[usize::from(tile) * 16 + usize::from(row) * 2];
-      let sample =
-        mem.vram[usize::from(tile) * 16 + usize::from(row) * 2 + 1];
+      let sample = mem.vram[usize::from(tile) * 16 + usize::from(row) * 2 + 1];
       let color = ((sample >> bit) & 1) << 1 | ((byte >> bit) & 1);
       if color == 0 {
         continue; // transparent
@@ -392,7 +403,11 @@ mod tests {
     mem.io[0x40] = 0x91;
     mem.io[0x47] = 0xE4;
     run_lines(&mut ppu, &mut mem, 10);
-    assert!(ppu.framebuffer.pixels[..10 * 160].iter().all(|&p| p == 0x7FFF));
+    assert!(
+      ppu.framebuffer.pixels[..10 * 160]
+        .iter()
+        .all(|&p| p == 0x7FFF)
+    );
   }
 
   #[test]
