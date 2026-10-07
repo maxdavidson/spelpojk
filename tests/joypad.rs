@@ -6,7 +6,7 @@
 
 use spelpojk::Emulator;
 use spelpojk::instr::{Alu, Cond, Instruction as I, Reg16, Reg8};
-use spelpojk::{Button, instr};
+use spelpojk::Button;
 
 /// Assemble a program into bytes.
 fn asm(program: &[I]) -> Vec<u8> {

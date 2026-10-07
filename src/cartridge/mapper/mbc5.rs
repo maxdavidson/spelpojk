@@ -90,6 +90,8 @@ impl Mapper for Mbc5 {
 mod tests {
   use super::*;
 
+  // Deliberately wraps: position-dependent test pattern.
+  #[allow(clippy::cast_possible_truncation)]
   fn test_rom() -> Vec<u8> {
     (0..0x10000u32).map(|i| (i.wrapping_mul(7) >> 3) as u8).collect()
   }

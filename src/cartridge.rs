@@ -100,11 +100,7 @@ impl Cartridge<'_> {
 
   /// Whether the header declares battery-backed RAM.
   pub fn has_battery(&self) -> bool {
-    self
-      .header()
-      .features()
-      .map(|f| f.contains(Features::BATTERY))
-      .unwrap_or(false)
+    self.header().features().is_ok_and(|f| f.contains(Features::BATTERY))
   }
 
   /// Raw cartridge RAM contents (for battery persistence).
@@ -124,8 +120,7 @@ impl Cartridge<'_> {
     let rumble_cart = self
       .header()
       .features()
-      .map(|f| f.contains(Features::RUMBLE))
-      .unwrap_or(false);
+      .is_ok_and(|f| f.contains(Features::RUMBLE));
     rumble_cart && self.mapper.rumble()
   }
 

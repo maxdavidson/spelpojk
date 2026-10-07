@@ -14,12 +14,10 @@ use std::io::{BufWriter, Write};
 /// blocks). Dev tooling only; not optimized.
 fn write_png(
   path: &str,
-  width: u32,
-  height: u32,
+  width: usize,
+  height: usize,
   rgb: &[u8],
 ) -> std::io::Result<()> {
-  assert_eq!(rgb.len(), (width * height * 3) as usize);
-
   // CRC-32 (ISO 3309, bitwise; fine at this size).
   fn crc32(data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
@@ -32,20 +30,22 @@ fn write_png(
     !crc
   }
 
-  fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    out.extend_from_slice(kind);
+  fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
+    out.extend_from_slice(&u32::try_from(data.len()).expect("chunk too big").to_be_bytes());
+    out.extend_from_slice(&kind);
     out.extend_from_slice(data);
     let mut tagged = Vec::with_capacity(4 + data.len());
-    tagged.extend_from_slice(kind);
+    tagged.extend_from_slice(&kind);
     tagged.extend_from_slice(data);
     out.extend_from_slice(&crc32(&tagged).to_be_bytes());
   }
 
+  assert_eq!(rgb.len(), width * height * 3);
+
   // Raw scanlines: filter byte 0 + RGB triplets.
-  let stride = (width * 3) as usize;
-  let mut raw = Vec::with_capacity((stride + 1) * height as usize);
-  for y in 0..height as usize {
+  let stride = width * 3;
+  let mut raw = Vec::with_capacity((stride + 1) * height);
+  for y in 0..height {
     raw.push(0);
     raw.extend_from_slice(&rgb[y * stride..(y + 1) * stride]);
   }
@@ -54,9 +54,11 @@ fn write_png(
   let mut zlib = vec![0x78, 0x01];
   let blocks: Vec<&[u8]> = raw.chunks(65535).collect();
   for (i, block) in blocks.iter().enumerate() {
-    zlib.push(if i + 1 == blocks.len() { 0x01 } else { 0x00 });
-    zlib.extend_from_slice(&(block.len() as u16).to_le_bytes());
-    zlib.extend_from_slice(&(!block.len() as u16).to_le_bytes());
+    zlib.push(u8::from(i + 1 == blocks.len()));
+    // Chunks are capped at 65535 above, so the length always fits.
+    let len = u16::try_from(block.len()).expect("stored block too big");
+    zlib.extend_from_slice(&len.to_le_bytes());
+    zlib.extend_from_slice(&(!len).to_le_bytes());
     zlib.extend_from_slice(block);
   }
   let mut adler = (1u32, 0u32);
@@ -72,9 +74,9 @@ fn write_png(
   ihdr.extend_from_slice(&width.to_be_bytes());
   ihdr.extend_from_slice(&height.to_be_bytes());
   ihdr.extend_from_slice(&[8, 2, 0, 0, 0]); // 8-bit, RGB, deflate, no filter/interlace
-  chunk(&mut png, b"IHDR", &ihdr);
-  chunk(&mut png, b"IDAT", &zlib);
-  chunk(&mut png, b"IEND", &[]);
+  chunk(&mut png, *b"IHDR", &ihdr);
+  chunk(&mut png, *b"IDAT", &zlib);
+  chunk(&mut png, *b"IEND", &[]);
 
   let file = File::create(path)?;
   BufWriter::new(file).write_all(&png)?;
@@ -91,7 +93,7 @@ fn to_rgb(pixel: u16) -> [u8; 3] {
 }
 
 fn button(name: &str) -> spelpojk::Button {
-  use spelpojk::Button::*;
+  use spelpojk::Button::{A, B, Down, Left, Right, Select, Start, Up};
   match name {
     "Right" => Right,
     "Left" => Left,
@@ -106,6 +108,8 @@ fn button(name: &str) -> spelpojk::Button {
 }
 
 fn main() {
+  // One frame = 154 lines x 456 T-cycles.
+  const FRAME_CYCLES: u64 = 154 * 456;
   let args: Vec<String> = env::args().collect();
   if args.len() < 5 {
     eprintln!(
@@ -131,8 +135,6 @@ fn main() {
   let rom = std::fs::read(&args[1]).expect("failed to read ROM");
   let mut emu = spelpojk::Emulator::new(rom);
 
-  // One frame = 154 lines x 456 T-cycles.
-  const FRAME_CYCLES: u64 = 154 * 456;
   for frame in 0..frames {
     for (button, from, to) in &presses {
       emu.set_button_pressed(*button, *from <= frame && frame < *to);

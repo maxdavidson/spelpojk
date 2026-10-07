@@ -200,31 +200,32 @@ impl CPU {
   // ============================================================
   fn alu_add(&mut self, v: u8) {
     let a = self.a;
-    let sum = u16::from(a) + u16::from(v);
-    self.a = (sum & 0xFF) as u8;
+    let (sum, carry) = a.overflowing_add(v);
+    self.a = sum;
     self.f.set(Flags::Z, self.a == 0);
     self.f.remove(Flags::N);
     self.f.set(Flags::H, (a & 0x0F) + (v & 0x0F) > 0x0F);
-    self.f.set(Flags::C, sum > 0xFF);
+    self.f.set(Flags::C, carry);
   }
 
   fn alu_adc(&mut self, v: u8) {
     let a = self.a;
-    let carry = u16::from(self.f.contains(Flags::C));
-    let sum = u16::from(a) + u16::from(v) + carry;
-    self.a = sum as u8;
+    let carry_in = u8::from(self.f.contains(Flags::C));
+    let (partial, carry1) = a.overflowing_add(v);
+    let (sum, carry2) = partial.overflowing_add(carry_in);
+    self.a = sum;
     self.f.set(Flags::Z, self.a == 0);
     self.f.remove(Flags::N);
     self.f.set(
       Flags::H,
-      u16::from(a & 0x0F) + u16::from(v & 0x0F) + carry > 0x0F,
+      (a & 0x0F) + (v & 0x0F) + carry_in > 0x0F,
     );
-    self.f.set(Flags::C, sum > 0xFF);
+    self.f.set(Flags::C, carry1 || carry2);
   }
 
   fn alu_sub(&mut self, v: u8) {
     let a = self.a;
-    self.a = u16::from(a).wrapping_sub(u16::from(v)) as u8;
+    self.a = a.wrapping_sub(v);
     self.f.set(Flags::Z, self.a == 0);
     self.f.insert(Flags::N);
     self.f.set(Flags::H, (a & 0x0F) < (v & 0x0F));
@@ -233,14 +234,16 @@ impl CPU {
 
   fn alu_sbc(&mut self, v: u8) {
     let a = self.a;
-    let borrow = u16::from(self.f.contains(Flags::C));
-    self.a = u16::from(a).wrapping_sub(u16::from(v) + borrow) as u8;
+    let borrow_in = u8::from(self.f.contains(Flags::C));
+    let (partial, borrow1) = a.overflowing_sub(v);
+    let (diff, borrow2) = partial.overflowing_sub(borrow_in);
+    self.a = diff;
     self.f.set(Flags::Z, self.a == 0);
     self.f.insert(Flags::N);
     self
       .f
-      .set(Flags::H, u16::from(a & 0x0F) < (u16::from(v & 0x0F) + borrow));
-    self.f.set(Flags::C, u16::from(a) < (u16::from(v) + borrow));
+      .set(Flags::H, (a & 0x0F) < (v & 0x0F) + borrow_in);
+    self.f.set(Flags::C, borrow1 || borrow2);
   }
 
   fn alu_and(&mut self, v: u8) {
@@ -581,8 +584,9 @@ impl CPU {
         if d == Reg8::Hl || s == Reg8::Hl { 8 } else { 4 }
       }
       Instruction::LdA16Sp(addr) => {
-        bus.write(addr, self.sp as u8);
-        bus.write(addr.wrapping_add(1), (self.sp >> 8) as u8);
+        let [lo, hi] = self.sp.to_le_bytes();
+        bus.write(addr, lo);
+        bus.write(addr.wrapping_add(1), hi);
         20
       }
       Instruction::LdRA16(addr) => {
@@ -828,6 +832,9 @@ impl CPU {
         let r2 = v.wrapping_sub(1);
         self.f.set(Flags::Z, r2 == 0);
         self.f.insert(Flags::N);
+        // Half-borrow reads clearer as a nibble test than as
+        // `trailing_zeros`; the mask is the specification here.
+        #[allow(clippy::verbose_bit_mask)]
         self.f.set(Flags::H, (v & 0x0F) == 0);
         // C is untouched.
         self.set_r8(bus, r, r2);
@@ -1031,7 +1038,8 @@ mod flags {
         [op, o1, o2]
       };
       for (i, b) in bytes.iter().enumerate() {
-        bus.write(0xC000 + i as u16, *b);
+        let i = u16::try_from(i).expect("test writes fit in WRAM");
+        bus.write(0xC000 + i, *b);
       }
       bus.write(0xC100, 0x5A); // (HL)
       bus.write(0xC200, 0x34); // stack lo (RET pops 0x1234)
@@ -1047,7 +1055,8 @@ mod flags {
         (Flags::C, "C"),
       ];
       for (i, (flag, name)) in checks.iter().enumerate() {
-        let s = slot(spec, i as u32);
+        let i = u32::try_from(i).expect("flag index fits");
+        let s = slot(spec, i);
         let is_set = cpu.f.contains(*flag);
         match s {
           UNCHANGED => assert_eq!(

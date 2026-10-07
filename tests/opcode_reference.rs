@@ -529,9 +529,9 @@ fn opcode_reference_table() {
     }
     let instr = Instruction::decode(*op, operands);
     assert_eq!(instr.size(), *size,
-      "size mismatch for op={:#04x} sub={:#04x}", op, sub);
+      "size mismatch for op={op:#04x} sub={sub:#04x}");
     assert_eq!(instr.to_string(), *expected,
-      "display mismatch for op={:#04x} sub={:#04x}: got {instr}", op, sub);
+      "display mismatch for op={op:#04x} sub={sub:#04x}: got {instr}");
     let encoded: Vec<u8> = instr.encoding().collect();
     let mut expected_bytes = vec![*op];
     expected_bytes.extend_from_slice(&operands[..*size as usize - 1]);

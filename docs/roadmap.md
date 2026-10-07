@@ -92,3 +92,20 @@ Emulator core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, op
 - OAM DMA ($FF46) — instant 160-byte copy via the bus
 - PPU STAT mode machine + LYC/STAT interrupts
 - MBC3 RTC + MBC5 (banking gaps first, then persistence)
+
+## Clippy triage (91 -> 18 warnings, all remaining accepted)
+
+Fixed: all sign/truncation casts (explicit conversions, `overflowing_*`
+ALU, `to_le_bytes` splits, `try_from` in tests/tools), `TileFetch`
+params struct, heap `Framebuffer`, `Default`, `map_or`/`is_ok_and`,
+inline format args, wildcard/unused imports, nested-item placement,
+`let-else`, reference iteration, doc sections.
+Deliberate allows with justification comments: wrapping test-ROM
+patterns, licensee-table duplicate arms (every code listed explicitly),
+half-borrow nibble test (clearer than `trailing_zeros`), float→int
+audio sample scaling (range-checked by construction).
+Accepted as warnings (fixing costs more than it buys): `APU`/`CPU`/`PPU`
+renames (public API churn), `too_many_lines` on opcode dispatch and
+lookup tables (splitting risks behavior), `excessive_bools` bitflags
+refactors, dead header/metadata types (future ROM-info API), guarded
+`Duration` subtraction, `Iterator`-on-`Copy` encoding helper.

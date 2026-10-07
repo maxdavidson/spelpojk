@@ -12,9 +12,11 @@ const DMG_GRAY: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000];
 
 /// Display framebuffer: one BGR555 pixel per screen dot, row-major.
 /// Written progressively, one scanline at a time, so mid-frame register
-/// changes only affect later lines (as on hardware).
+/// changes only affect later lines (as on hardware). Heap-allocated:
+/// a 46 KiB inline array would eat stack on small-stack targets.
+#[derive(Default)]
 pub struct Framebuffer {
-  pub pixels: [u16; Framebuffer::WIDTH * Framebuffer::HEIGHT],
+  pub pixels: Vec<u16>,
 }
 
 impl Framebuffer {
@@ -22,7 +24,7 @@ impl Framebuffer {
   pub const HEIGHT: usize = 144;
 
   pub fn new() -> Self {
-    Self { pixels: [0u16; Framebuffer::WIDTH * Framebuffer::HEIGHT] }
+    Self { pixels: vec![0u16; Framebuffer::WIDTH * Framebuffer::HEIGHT] }
   }
 }
 
@@ -140,22 +142,35 @@ impl PPU {
     }
     self.stat_irq_line = cond;
   }
+}
+
+  /// Tile-map coordinates for one background/window pixel fetch.
+  /// Bundles the five fetch parameters so the fetch helper stays
+  /// under the argument-count lint. Plain data: passed by value.
+  #[derive(Clone, Copy)]
+  struct TileFetch {
+    map_base: usize,
+    col: usize,
+    row: usize,
+    bit: usize,
+    prow: usize,
+  }
+
+impl PPU {
 
   /// One background/window pixel: tile fetch, bit planes, and palette.
   /// Returns the (color id, shade). Coordinates must already be wrapped
   /// so tile indices stay inside the 32x32 map.
   fn map_pixel(
-    map_base: usize,
-    tile_col: usize,
-    tile_row: usize,
-    pixel_bit: usize,
-    pixel_row: usize,
+    fetch: TileFetch,
     lcdc: u8,
     bgp: u8,
     mem: &Memory,
   ) -> (u8, u8) {
-    debug_assert!(tile_col < 32 && tile_row < 32);
-    let tile = mem.vram[map_base + tile_row * 32 + tile_col];
+    let TileFetch { map_base, col, row, bit: pixel_bit, prow: pixel_row } =
+      fetch;
+    debug_assert!(col < 32 && row < 32);
+    let tile = mem.vram[map_base + row * 32 + col];
     // Tile data: unsigned $8000-bank, or signed $9000-bank.
     let tile_off = if lcdc & 0x10 != 0 {
       usize::from(tile) * 16
@@ -191,11 +206,13 @@ impl PPU {
       } else {
         let sx = (x + scx) % 256;
         Self::map_pixel(
-          map_base,
-          sx / 8,
-          y / 8,
-          7 - sx % 8,
-          y % 8,
+          TileFetch {
+            map_base,
+            col: sx / 8,
+            row: y / 8,
+            bit: 7 - sx % 8,
+            prow: y % 8,
+          },
           lcdc,
           bgp,
           mem,
@@ -229,11 +246,13 @@ impl PPU {
       // sit left of the screen when WX < 7).
       let wx_px = x + 7 - usize::from(wx);
       let (id, shade) = Self::map_pixel(
-        map_base,
-        wx_px / 8,
-        tile_row,
-        7 - wx_px % 8,
-        pixel_row,
+        TileFetch {
+          map_base,
+          col: wx_px / 8,
+          row: tile_row,
+          bit: 7 - wx_px % 8,
+          prow: pixel_row,
+        },
         lcdc,
         bgp,
         mem,
@@ -275,17 +294,16 @@ impl PPU {
       // Lowest X wins; earlier OAM index breaks ties (strict compare).
       let mut winner: Option<usize> = None;
       let mut winner_x = 0u8;
-      for k in 0..count {
-        let i = usize::from(selected[k]);
+      for &sel in selected.iter().take(count) {
+        let i = usize::from(sel);
         let sx = mem.oam[i * 4 + 1].wrapping_sub(8);
         if x.wrapping_sub(sx) < 8 && (winner.is_none() || sx < winner_x) {
           winner = Some(i);
           winner_x = sx;
         }
       }
-      let i = match winner {
-        Some(i) => i,
-        None => continue,
+      let Some(i) = winner else {
+        continue;
       };
       let flags = mem.oam[i * 4 + 3];
       let mut row = ly.wrapping_sub(mem.oam[i * 4].wrapping_sub(16));

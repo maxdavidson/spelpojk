@@ -75,21 +75,24 @@ impl Mbc3 {
     }
     self.rtc_base_secs = Some(self.clock.current_seconds());
     let mut carry = elapsed;
-    for (i, modulus) in [(0, 60), (1, 60), (2, 24)].iter() {
-      let total = u64::from(self.rtc[*i]) + carry;
-      self.rtc[*i] = (total % modulus) as u8;
+    for (i, modulus) in [(0, 60), (1, 60), (2, 24)] {
+      let total = u64::from(self.rtc[i]) + carry;
+      // Remainder always fits: remainders are below `modulus` (<= 60).
+      self.rtc[i] = u8::try_from(total % modulus).unwrap_or(0xFF);
       carry = total / modulus;
     }
     let mut day =
       u64::from(self.rtc[3]) | (u64::from(self.rtc[4] & RTC_DH_DAY_HIGH) << 8);
     day += carry;
     if day > 0x1FF {
-      day -= 0x200;
       self.rtc[4] |= RTC_DH_CARRY;
     }
-    self.rtc[3] = (day & 0xFF) as u8;
+    // Modulo 512: multi-wrap collapses, which is fine — latches land
+    // seconds apart in practice, and both remainders fit a byte.
+    let day = day % 0x200;
+    self.rtc[3] = u8::try_from(day & 0xFF).unwrap_or(0xFF);
     let high = self.rtc[4] & (RTC_DH_HALT | RTC_DH_CARRY);
-    self.rtc[4] = high | ((day >> 8) as u8 & RTC_DH_DAY_HIGH);
+    self.rtc[4] = high | u8::try_from((day >> 8) & 1).unwrap_or(0);
   }
 
   /// RAM byte index, or `None` when RAM/RTC access is disabled.
@@ -198,6 +201,8 @@ impl Mapper for Mbc3 {
 mod tests {
   use super::*;
 
+  // Deliberately wraps: position-dependent test pattern.
+  #[allow(clippy::cast_possible_truncation)]
   fn test_rom() -> Vec<u8> {
     (0..0x10000u32).map(|i| (i.wrapping_mul(7) >> 3) as u8).collect()
   }

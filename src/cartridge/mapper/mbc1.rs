@@ -119,6 +119,8 @@ mod tests {
 
   /// 64 KiB (4 x 16 KiB banks) ROM with a position-dependent pattern,
   /// so any mapping error surfaces as a wrong byte.
+  // Deliberately wraps: position-dependent test pattern.
+  #[allow(clippy::cast_possible_truncation)]
   fn test_rom() -> Vec<u8> {
     (0..0x10000u32).map(|i| (i.wrapping_mul(7) >> 3) as u8).collect()
   }
@@ -165,9 +167,11 @@ mod tests {
   }
 
   #[test]
+  #[allow(clippy::cast_possible_truncation)]
   fn zero_low_bits_bump_high_bank() {
     // The quirk applies to the low 5 bits, not the whole number:
     // high=1, low=0 must read bank 0x21, not 0x20.
+    // (The ROM pattern below deliberately wraps.)
     let rom: Vec<u8> =
       (0..0x88000u32).map(|i| (i.wrapping_mul(7) >> 3) as u8).collect();
     let mut m = Mbc1::default();

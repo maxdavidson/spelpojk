@@ -23,6 +23,10 @@ pub enum RomResult {
 pub const ROM_BUDGET_CHUNKS: u64 = 2_000;
 
 /// Run a Blargg ROM and panic with a descriptive message on failure/timeout.
+///
+/// # Panics
+///
+/// Panics when the ROM reports failure or exhausts the cycle budget.
 pub fn assert_rom_passes(name: &str, rom: &[u8]) {
   match run_rom(rom, ROM_BUDGET_CHUNKS) {
     RomResult::Pass => {}
