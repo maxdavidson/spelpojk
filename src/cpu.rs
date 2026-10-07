@@ -3,6 +3,7 @@ use bitflags::bitflags;
 use crate::bus::Bus;
 use crate::instr::{Alu, CbOp, Cond, Instruction, Reg8, Reg16};
 use crate::time::MCycles;
+use crate::SystemMode;
 use crate::interrupts::Interrupts;
 
 bitflags! {
@@ -63,18 +64,70 @@ enum RotDir {
   Right,
 }
 
+#[cfg(test)]
+mod post_boot {
+  use super::*;
+
+  #[test]
+  fn dmg_registers() {
+    let cpu = CPU::new_in_mode(SystemMode::Dmg);
+    assert_eq!(
+      (cpu.a, cpu.f.bits(), cpu.b, cpu.c, cpu.d, cpu.e, cpu.h, cpu.l),
+      (0x01, 0xB0, 0x00, 0x13, 0x00, 0xD8, 0x01, 0x4D)
+    );
+    assert_eq!((cpu.sp, cpu.pc), (0xFFFE, 0x0100));
+  }
+
+  #[test]
+  fn cgb_registers() {
+    let cpu = CPU::new_in_mode(SystemMode::Cgb);
+    assert_eq!(
+      (cpu.a, cpu.f.bits(), cpu.b, cpu.c, cpu.d, cpu.e, cpu.h, cpu.l),
+      (0x11, 0x80, 0x00, 0x00, 0xFF, 0x56, 0x00, 0x0D)
+    );
+    assert_eq!((cpu.sp, cpu.pc), (0xFFFE, 0x0100));
+  }
+}
+
 impl CPU {
-  pub fn new() -> Self {
+  /// Post-boot register state, which differs by hardware mode
+  /// (Gameboy Doctor reference for both; SP/PC are $FFFE/$0100 either
+  /// way). Register names are single letters because the hardware
+  /// names them that way.
+  #[allow(clippy::many_single_char_names)]
+  pub fn new_in_mode(mode: SystemMode) -> Self {
     // Post-boot-ROM register state (matches the Gameboy Doctor reference).
+    let (a, f, b, c, d, e, h, l) = match mode {
+      SystemMode::Dmg => (
+        0x01,
+        Flags::Z | Flags::H | Flags::C, // post-boot: Z=1, H=1, C=1
+        0x00,
+        0x13,
+        0x00,
+        0xD8,
+        0x01,
+        0x4D,
+      ),
+      SystemMode::Cgb => (
+        0x11,
+        Flags::Z, // post-boot: Z=1
+        0x00,
+        0x00,
+        0xFF,
+        0x56,
+        0x00,
+        0x0D,
+      ),
+    };
     Self {
-      a: 0x01,
-      f: Flags::Z | Flags::H | Flags::C, // post-boot: Z=1, H=1, C=1
-      b: 0x00,
-      c: 0x13,
-      d: 0x00,
-      e: 0xD8,
-      h: 0x01,
-      l: 0x4D,
+      a,
+      f,
+      b,
+      c,
+      d,
+      e,
+      h,
+      l,
       sp: 0xFFFE,
       pc: 0x0100,
       ime: false,
@@ -1012,7 +1065,7 @@ mod flags {
       let initial = initial_flags(spec);
 
       // A fresh CPU with a fixed, distinctive register state.
-      let mut cpu = CPU::new();
+      let mut cpu = CPU::new_in_mode(SystemMode::Dmg);
       cpu.a = 0x13;
       cpu.b = 0x24;
       cpu.c = 0x35;

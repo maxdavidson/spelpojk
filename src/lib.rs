@@ -38,7 +38,7 @@ use std::borrow::Cow;
 use apu::APU;
 use bus::Bus;
 use cartridge::Cartridge;
-pub use cartridge::{CartridgeError, FrozenClock, RealTimeClock};
+pub use cartridge::{CartridgeError, ColorGameBoy, FrozenClock, RealTimeClock};
 use cpu::CPU;
 use joypad::Joypad;
 pub use joypad::Button;
@@ -57,6 +57,18 @@ pub struct Emulator {
   serial: Serial,
   cartridge: Cartridge<'static>,
   mem: Memory,
+  mode: SystemMode,
+}
+
+/// Which hardware the emulator behaves as. Auto-detected from the ROM
+/// header's CGB flag (`Emulator::new`); `with_mode` overrides it, like
+/// the hardware boot choice. Later CGB phases branch render, memory
+/// banking and speed on this; DMG behavior is identical either way for
+/// DMG paths.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemMode {
+  Dmg,
+  Cgb,
 }
 
 impl Emulator {
@@ -80,8 +92,30 @@ impl Emulator {
     rom: impl Into<Cow<'static, [u8]>>,
   ) -> Result<Self, CartridgeError> {
     let cartridge = Cartridge::try_new(rom)?;
-    Ok(Self {
-      cpu: CPU::new(),
+    let mode = match cartridge.header().cgb() {
+      ColorGameBoy::NotSupported => SystemMode::Dmg,
+      ColorGameBoy::Supported | ColorGameBoy::Required => SystemMode::Cgb,
+    };
+    Ok(Self::with_mode_raw(cartridge, mode))
+  }
+
+  /// Fallible constructor with an explicit hardware mode, like the
+  /// hardware boot choice (e.g. forcing DMG mode on a CGB ROM).
+  ///
+  /// # Errors
+  ///
+  /// Returns [`CartridgeError`] when the ROM has no valid header.
+  pub fn with_mode(
+    rom: impl Into<Cow<'static, [u8]>>,
+    mode: SystemMode,
+  ) -> Result<Self, CartridgeError> {
+    let cartridge = Cartridge::try_new(rom)?;
+    Ok(Self::with_mode_raw(cartridge, mode))
+  }
+
+  fn with_mode_raw(cartridge: Cartridge<'static>, mode: SystemMode) -> Self {
+    Self {
+      cpu: CPU::new_in_mode(mode),
       ppu: PPU::new(),
       joypad: Joypad::new(),
       apu: APU::new(),
@@ -89,7 +123,13 @@ impl Emulator {
       serial: Serial::new(),
       cartridge,
       mem: Memory::new(),
-    })
+      mode,
+    }
+  }
+
+  /// The hardware mode this emulator behaves as.
+  pub fn mode(&self) -> SystemMode {
+    self.mode
   }
 
   /// Install the wall clock driving MBC3's RTC (hosts with their own
@@ -108,6 +148,7 @@ impl Emulator {
       serial,
       cartridge,
       mem,
+      ..
     } = self;
 
     let mut cycles_advanced = 0;

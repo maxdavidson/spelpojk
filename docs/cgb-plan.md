@@ -30,7 +30,7 @@ beyond PCM regs (unless `cgb_sound` demands them).
 
 ## Phases (dependency order)
 
-### 0. Mode plumbing (no behavior change)
+### 0. Mode plumbing (no behavior change) ✅ done
 `SystemMode`, header-flag detection, `with_mode` override, CGB post-boot
 register state (A=0x11 et al. per Gameboy Doctor reference). DMG boot
 bit-identical (full suite green as the gate). Tests: synthetic header
