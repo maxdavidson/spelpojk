@@ -78,8 +78,28 @@ impl Bus<'_> {
       // APU registers and wave RAM
       0xFF10..=0xFF3F => self.apu.write(address, value),
 
+      // OAM DMA ($FF46): 160-byte transfer into OAM.
+      0xFF46 => self.oam_dma(value),
+
       // Plain memory
       _ => self.mem.write(address, value),
     }
+  }
+
+  /// OAM DMA transfer: copy 160 bytes from `page << 8` into OAM, reading
+  /// the source through the bus so ROM, VRAM, WRAM, and HRAM all work as
+  /// sources. The register is write-only; reads return $FF.
+  ///
+  /// Hardware blocks the CPU for 160 M-cycles and restricts access to
+  /// HRAM mid-transfer; this model copies instantly (timing follow-up).
+  /// A write mid-transfer restarts it, which the instant model satisfies
+  /// trivially.
+  fn oam_dma(&mut self, page: u8) {
+    let base = u16::from(page) << 8;
+    for i in 0..0xA0u16 {
+      let byte = self.read(base.wrapping_add(i));
+      self.mem.oam[i as usize] = byte;
+    }
+    self.mem.io[0x46] = 0xFF;
   }
 }

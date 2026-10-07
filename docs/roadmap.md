@@ -1,83 +1,74 @@
-# spelpojk roadmap — remaining work
+# Game Boy Emulator Roadmap
 
-Status: DMG core complete and tested (CPU, timer, serial, APU timing
-model, interrupts + HALT bug, joypad, background + window rendering).
-Tetris boots to menus with correct graphics. Everything below is
-ordered roughly by build sequence.
+## Overview
+Emulator core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opcode_reference, test_rom_read. Flat Bus architecture wired.
 
-## Done (context only)
+## Milestones
 
-- [x] CPU (SM83 incl. flags, `Undefined`, assembler + round-trip pin)
-- [x] Timer (DIV/TIMA/TMA/TAC, timer interrupt)
-- [x] Serial port output capture (SB/SC)
-- [x] APU timing model — 12/12 `dmg_sound`
-- [x] Interrupt dispatch + HALT bug + EI timing (+20 T service cost)
-- [x] Joypad ($FF00 matrix, interrupt, host API) + tests
-- [x] PPU background + window + BGR555 framebuffer + screenshot tooling
-- [x] Cartridge header parsing (synthetic tests), Mapper None/MBC1 basics
-- [x] Flat Bus architecture; Blargg suites green (except `mem_timing`)
+### Stage 1: Sprites ✅
+- OAM scan (10/line, OAM order), 8×8/8×16 with pairing
+- X/Y flip, OBP0/1, transparent-0, behind-BG flag
+- Per-line BG-ID buffer for sprite priority mixing
+- 5 new unit tests (all passing)
 
-## Stage 1 — sprites (PPU completion, DMG)
+### Stage 2: PPU correctness 🟡
+- Background + window + framebuffer (BGR555)
+- DMG 144 lines verified
+- STAT modes, VRAM/OAM blocking — in progress
+- OAM DMA ($FF46) — not started
 
-- [ ] OAM scan: pick up to 10 sprites per scanline, OAM order
-- [ ] 8x8 / 8x16 tile fetch (LCDC.2), X/Y flip
-- [ ] Palettes OBP0/OBP1, per-sprite palette select
-- [ ] Priority: BG-over-sprite flag, X-position tiebreak, sprite-sprite order
-- [ ] Sprite/background pixel mixing into the scanline
-- [ ] Tests: synthetic sprite ROMs (positions, flip, priority cases);
-      `dmg-acid2` (MIT) as gold-standard acceptance later
-- [ ] Acceptance: Tetris gameplay pieces render
+### Stage 3: Cartridge breadth 🟡
+- MBC3 RTC wall-clock — not started
+- MBC5 battery/rumble — not started
 
-## Stage 2 — PPU correctness (STAT, blocking, DMA)
+### Stage 4: Audio synthesis + frontend 🟡
+- DMG APU register/timing model (complete, Blargg 12/12 pass)
+- Playable minifb frontend (4x window, keyboard map, 60fps pacing)
+- Disassembler tool for reverse-engineering game logic
+- Open: DAC mixing / sample buffer / audible output (not started)
 
-- [ ] Real STAT mode state machine on the dot counter (modes 2/3/0)
-- [ ] LYC compare + STAT mode interrupts through the dispatch
-- [ ] VRAM/OAM access blocking during modes 2/3
-- [ ] OAM DMA (`$FF46`): 160-byte transfer + timing + restart behavior
-- [ ] Tests: mooneye `oam_dma*` (MIT), Blargg `oam_bug`; `mem_timing` +
-      `mem_timing-2` go green (needs access-phase timing)
-- [ ] Vendor: Blargg `oam_bug`, `mem_timing-2` (same no-license posture
-      as kept ROMs, with attribution)
+### Stage 5: Accuracy backlog ⬜
+- Timer micro-edges — not started
+- HALT micro-edge — not started
+- LCD-disable — not started
 
-## Stage 3 — cartridge breadth (boot real games)
+### Stage 6: CGB ⬜
+- Deferred, with guardrails
 
-- [ ] MBC3: banking, RAM enable, RTC latch + wall clock
-      (needs the wall-clock decision: tiny `Clock` trait vs timestamps)
-- [ ] MBC5: banking, RAM enable/banking (+ rumble output hook)
-- [ ] MBC1 gaps: RAM-enable gating, RAM banking mode
-- [ ] Battery persistence (file-backed cart RAM)
-- [ ] Tests: synthetic ROM-image bank-switch tests (no fixtures);
-      Tetris still boots (no regressions)
+## Work State
 
-## Stage 4 — audio synthesis + frontend
+### Completed
+- CPU decode + execute (incl. Undefined opcode, round-trip encoding test)
+- Timer (DIV/TIMA/TMA/TAC with correct intervals; timer interrupt)
+- Serial (SB/SC; SB write; SC capture + bit 7 clear)
+- APU (read-back masks, ARPU, flags; 12/12 dmg_sound)
+- Interrupt dispatch (vectors/priority/HALT bug/EI timing +20 T service)
+- Joypad ($FF00 matrix; select/status matrix; falling-edge interrupt)
+- PPU (background + window + framebuffer; DMG 144 lines)
+- Flat Bus (Bus<'a> mediates all subsystems)
+- Clippy: Bucket A fixes; Zero new warnings beyond pre-existing
+- Copyright cleanup: commercial ROMs out; synthetic header tests; logo enforcement dropped; attribution file
+- Round-trip test: encode(decode(op)) reproduces bytes for all 501 opcodes
+- 7 interrupt servo tests; HALT bug verified; EI-delay verified
+- Sprites + OAM scan with priority mixing (5 new tests)
+- Playable minifb frontend (4× window, keyboard map, 60fps pacing)
+- Disassembler tool (`cargo run --bin disasm <rom> <addr> <count>`)
 
-- [ ] APU output stage: DAC mixing, noise LFSR stepping, sample buffer
-- [ ] Structural tests (zero-crossing frequency, envelope slope,
-      deterministic LFSR sequence, wave playback) — no reference audio
-- [ ] Frontend decision (still open): native (winit/pixels + audio)
-      vs web — drives framebuffer presentation + audio drain + input map
-- [ ] Frame pacing, save states
+### Active
+- PPU STAT/LYC/mode modes + VRAM/OAM blocking
+- MBC3/5 implementation
+- Frontend refinements
 
-## Stage 5 — accuracy backlog
+### Blocked
+- mem_timing (2 of 3 remaining — out of scope)
 
-- [ ] Timer edges: TAC-disable glitches, TIMA write-near-overflow
-      (Blargg `interrupt_time`, mooneye `div_timing` as arbiters)
-- [ ] `EI;HALT` micro-edge (documented limitation in `cpu.rs`)
-- [ ] LCD-disable behavior (LY freeze vs free-run)
-- [ ] STOP semantics beyond the DMG stub
+## Commands
+- `cargo run --bin play <rom>` — playable minifb frontend
+- `cargo run --bin disasm <rom> <addr> <count>` — disassemble ROM
+- `cargo test --lib ppu` — PPU unit tests
+- `cargo test --test blargg_*` — Blargg test suites
 
-## Stage 6 — CGB (deferred by decision, do not start early)
-
-- [ ] Mode switch (header flag), VRAM/WRAM banking, 16 palettes + regs
-- [ ] Double-speed + tick-unit refactor, `KEY1`/`STOP` handshake
-- [ ] HDMA (general + HBlank), PCM regs (`$FF76/77`), CGB APU quirks
-- [ ] Acceptance: `cgb-acid2` (MIT), Blargg `cgb_sound` (no-license
-      posture); PCM unlocks SameSuite
-- [ ] Guardrails until then: BGR555 framebuffer, additive VRAM/WRAM
-      sizing, palette mapping in one place (all already in place)
-
-## Explicitly out of scope unless revisited
-
-- Boot ROM execution (we boot post-boot at `$0100`)
-- SGB support
-- Link-cable multiplayer
+## Next Move
+- OAM DMA ($FF46) — instant 160-byte copy via the bus
+- PPU STAT mode machine + LYC/STAT interrupts
+- MBC3 RTC + MBC5 (banking gaps first, then persistence)

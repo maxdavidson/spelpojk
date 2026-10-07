@@ -105,6 +105,30 @@ impl Emulator {
     self.joypad.set_pressed(button, pressed, &mut self.mem);
   }
 
+  /// Host write to any address: routed through the bus so device
+  /// side effects (mapper regs, APU, timer, joypad select) apply,
+  /// exactly as for CPU writes.
+  pub fn write(&mut self, address: u16, value: u8) {
+    let Self {
+      joypad,
+      apu,
+      timer,
+      serial,
+      cartridge,
+      mem,
+      ..
+    } = self;
+    Bus {
+      joypad,
+      apu,
+      timer,
+      serial,
+      cartridge,
+      mem,
+    }
+    .write(address, value);
+  }
+
   pub fn read(&mut self, address: u16) -> u8 {
     let Self {
       joypad,
