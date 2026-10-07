@@ -38,7 +38,11 @@ impl Button {
 
 impl Joypad {
   pub fn new() -> Self {
-    Self { pressed: 0, select: 0x30, last_output: 0x0F }
+    Self {
+      pressed: 0,
+      select: 0x30,
+      last_output: 0x0F,
+    }
   }
 
   /// Currently selected status nibble (active low). With both groups
@@ -62,7 +66,7 @@ impl Joypad {
   fn poll(&mut self, mem: &mut crate::mem::Memory) {
     let output = self.output();
     if (self.last_output & !output) != 0 {
-      mem.io[0x0F] |= Interrupts::JOYPAD.bits();
+      mem.request_interrupt(Interrupts::JOYPAD);
     }
     self.last_output = output;
   }
@@ -119,7 +123,7 @@ mod tests {
       let want = 0xC0 | select | 0x0F;
       assert_eq!(joy.read(0xFF00), want, "select {select:#04X}");
     }
-    assert_eq!(mem.io[0x0F] & 0x10, 0, "no interrupt while idle");
+    assert_eq!(mem.interrupt_flags() & 0x10, 0, "no interrupt while idle");
   }
 
   #[test]
@@ -152,14 +156,14 @@ mod tests {
     let (mut joy, mut mem) = joypad();
     joy.write(0x10, &mut mem); // select buttons
     joy.set_pressed(Button::A, true, &mut mem);
-    assert_eq!(mem.io[0x0F] & 0x10, 0x10);
+    assert_eq!(mem.interrupt_flags() & 0x10, 0x10);
     // Re-pressing without release fires nothing new.
-    mem.io[0x0F] = 0;
+    mem.clear_interrupts();
     joy.set_pressed(Button::A, true, &mut mem);
-    assert_eq!(mem.io[0x0F] & 0x10, 0);
+    assert_eq!(mem.interrupt_flags() & 0x10, 0);
     // Release is a rising edge: no interrupt.
     joy.set_pressed(Button::A, false, &mut mem);
-    assert_eq!(mem.io[0x0F] & 0x10, 0);
+    assert_eq!(mem.interrupt_flags() & 0x10, 0);
   }
 
   #[test]
@@ -167,15 +171,15 @@ mod tests {
     let (mut joy, mut mem) = joypad();
     joy.write(0x20, &mut mem); // directions only
     joy.set_pressed(Button::Start, true, &mut mem);
-    assert_eq!(mem.io[0x0F] & 0x10, 0);
+    assert_eq!(mem.interrupt_flags() & 0x10, 0);
   }
 
   #[test]
   fn select_write_edge_requests_interrupt() {
     let (mut joy, mut mem) = joypad();
     joy.set_pressed(Button::A, true, &mut mem); // nothing selected: silent
-    assert_eq!(mem.io[0x0F] & 0x10, 0);
+    assert_eq!(mem.interrupt_flags() & 0x10, 0);
     joy.write(0x10, &mut mem); // selecting the held button's group falls
-    assert_eq!(mem.io[0x0F] & 0x10, 0x10);
+    assert_eq!(mem.interrupt_flags() & 0x10, 0x10);
   }
 }

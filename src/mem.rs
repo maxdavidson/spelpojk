@@ -1,64 +1,113 @@
-use crate::time::Speed;
 /// Plain memory: VRAM, WRAM, OAM, HRAM, miscellaneous I/O, and the
 /// interrupt registers.
 ///
 /// Address ranges owned by devices (cartridge, APU, timer, serial) are
 /// routed by the bus and never reach here.
+///
+/// Every field is private. Other modules go through [`Memory::read`] /
+/// [`Memory::write`] for the memory map, or the named accessors below
+/// for the handful of operations that are not plain addressable state
+/// (explicit VRAM bank, OAM as sprite records, palette lookup, IF).
+use crate::interrupts::Interrupts;
+use crate::time::Speed;
 use crate::SystemMode;
+
+/// Register addresses that more than one module needs to name. Kept
+/// here so no caller carries a bare magic index across a module edge.
+pub(crate) mod reg {
+  /// LCD Control.
+  pub(crate) const LCDC: u16 = 0xFF40;
+  /// LCD Status.
+  pub(crate) const STAT: u16 = 0xFF41;
+  /// Background Scroll Y.
+  pub(crate) const SCY: u16 = 0xFF42;
+  /// Background Scroll X.
+  pub(crate) const SCX: u16 = 0xFF43;
+  /// Current LY.
+  pub(crate) const LY: u16 = 0xFF44;
+  /// LY Compare.
+  pub(crate) const LYC: u16 = 0xFF45;
+  /// Background Palette.
+  pub(crate) const BGP: u16 = 0xFF47;
+  /// Object Palette 0.
+  pub(crate) const OBP0: u16 = 0xFF48;
+  /// Object Palette 1.
+  pub(crate) const OBP1: u16 = 0xFF49;
+  /// Window Y position.
+  pub(crate) const WY: u16 = 0xFF4A;
+  /// Window X position.
+  pub(crate) const WX: u16 = 0xFF4B;
+  /// OAM DMA source page.
+  pub(crate) const OAM_DMA: u16 = 0xFF46;
+  /// VRAM bank select. Test fixtures only; production reaches VRAM
+  /// through [`Memory::vram_at`] and the CPU through `write`.
+  #[cfg(test)]
+  pub(crate) const VBK: u16 = 0xFF4F;
+  /// Background palette index. Test fixtures only.
+  #[cfg(test)]
+  pub(crate) const BCPS: u16 = 0xFF68;
+  /// Background palette data. Test fixtures only.
+  #[cfg(test)]
+  pub(crate) const BCPD: u16 = 0xFF69;
+  /// Object palette index. Test fixtures only.
+  #[cfg(test)]
+  pub(crate) const OCPS: u16 = 0xFF6A;
+  /// Object palette data. Test fixtures only.
+  #[cfg(test)]
+  pub(crate) const OCPD: u16 = 0xFF6B;
+}
 
 pub(crate) struct Memory {
   /// Video RAM bank 0 (8 KiB).
-  pub(crate) vram: [u8; 0x2000],
+  vram: [u8; 0x2000],
 
   /// Video RAM bank 1 (8 KiB, CGB only, selected by VBK).
-  /// The PPU keeps reading bank 0 until the phase-2 render path
-  /// learns the tile bank bit.
-  pub(crate) vram1: [u8; 0x2000],
+  vram1: [u8; 0x2000],
 
   /// Work RAM Bank 0 (4 KiB) - always accessible
-  pub(crate) wram_bank_0: [u8; 0x1000],
+  wram_bank_0: [u8; 0x1000],
 
   /// Work RAM bank 1 (4 KiB): the fixed $D000 bank on DMG, and the
   /// SVBK default (banks 0 and 1 both select it) on CGB.
-  pub(crate) wram_bank_1: [u8; 0x1000],
+  wram_bank_1: [u8; 0x1000],
 
   /// Work RAM banks 2-7 (4 KiB each, CGB only, SVBK-selected).
-  pub(crate) wram_high: [[u8; 0x1000]; 6],
+  wram_high: [[u8; 0x1000]; 6],
 
   /// Stored VBK bit 0 / SVBK bits 0-2 (writes are masked; CGB only).
-  pub(crate) vbk: u8,
-  pub(crate) svbk: u8,
+  vbk: u8,
+  svbk: u8,
 
   /// CGB background palette RAM: 8 palettes x 4 colors x 2 bytes
   /// (15-bit BGR, little-endian). Indexed by BCPS.
-  pub(crate) pal_bg: [u8; 64],
+  pal_bg: [u8; 64],
   /// CGB object palette RAM, indexed by OCPS.
-  pub(crate) pal_obj: [u8; 64],
+  pal_obj: [u8; 64],
   /// Stored palette-spec bytes (index bits 0-5 + auto-increment bit 7;
   /// bit 6 reads 0). CGB only.
-  pub(crate) pal_bg_idx: u8,
-  pub(crate) pal_obj_idx: u8,
+  pal_bg_idx: u8,
+  pal_obj_idx: u8,
 
   /// KEY1 ($FF4D) switch-armed bit, and the CPU clock speed it
   /// selects once STOP runs the handshake. CGB only; DMG reads $FF.
-  pub(crate) key1_armed: bool,
-  pub(crate) speed: Speed,
+  key1_armed: bool,
+  speed: Speed,
 
   /// Hardware mode: DMG ignores the banking registers (pure DMG
   /// behavior: single VRAM bank, fixed WRAM bank 1).
-  pub(crate) mode: SystemMode,
+  mode: SystemMode,
 
   /// Object Attribute Memory (160 bytes for 40 sprites)
-  pub(crate) oam: [u8; 0xA0],
+  oam: [u8; 0xA0],
 
   /// Miscellaneous I/O registers ($FF00-$FF7F except device ranges).
-  pub(crate) io: [u8; 0x80],
+  io: [u8; 0x80],
 
   /// High RAM (127 bytes, fast internal RAM)
-  pub(crate) hram: [u8; 0x7F],
+  hram: [u8; 0x7F],
 
   /// Interrupt Enable register (0xFFFF)
-  pub(crate) ie: u8,
+  ie: u8,
 }
 
 impl Memory {
@@ -92,6 +141,11 @@ impl Memory {
     }
   }
 
+  /// Hardware mode this memory behaves as.
+  pub(crate) fn mode(&self) -> SystemMode {
+    self.mode
+  }
+
   /// One VRAM byte from an explicit bank (0 or 1), bypassing the
   /// selected bank. The PPU uses this for CGB tile-bank attributes;
   /// outside CGB mode every lookup collapses to bank 0.
@@ -102,6 +156,45 @@ impl Memory {
     } else {
       self.vram[offset]
     }
+  }
+
+  /// OAM entry `i` (0-39) as `(y, x, tile, attributes)`.
+  pub(crate) fn sprite(&self, i: usize) -> (u8, u8, u8, u8) {
+    debug_assert!(i < 40);
+    let o = i * 4;
+    (
+      self.oam[o],
+      self.oam[o + 1],
+      self.oam[o + 2],
+      self.oam[o + 3],
+    )
+  }
+
+  /// Write one OAM byte, by absolute OAM offset. Only OAM DMA (which
+  /// copies 160 bytes verbatim) and its tests need this; everything
+  /// else reaches OAM through the memory map.
+  pub(crate) fn set_oam(&mut self, offset: usize, value: u8) {
+    debug_assert!(offset < self.oam.len());
+    self.oam[offset] = value;
+  }
+
+  /// Raise the given interrupts in IF. The single place IF is mutated,
+  /// so no device needs to know where IF lives.
+  pub(crate) fn request_interrupt(&mut self, interrupts: Interrupts) {
+    self.io[0x0F] |= interrupts.bits();
+  }
+
+  /// IF as the CPU sees it. Tests only; production reaches IF through
+  /// the memory map or [`Memory::request_interrupt`].
+  #[cfg(test)]
+  pub(crate) fn interrupt_flags(&self) -> u8 {
+    self.io[0x0F]
+  }
+
+  /// Clear IF. Tests only; the HALT path observes IF through the map.
+  #[cfg(test)]
+  pub(crate) fn clear_interrupts(&mut self) {
+    self.io[0x0F] = 0;
   }
 
   /// Run the KEY1/STOP speed-switch handshake: if the switch is armed,
@@ -123,12 +216,60 @@ impl Memory {
     self.speed
   }
 
-  /// One color from CGB palette RAM (BGR555) as `palette` selects and
-  /// `id` (0-3) picks within it. Outside CGB mode there is no palette
-  /// RAM, so callers must not reach here in DMG mode.
-  pub(crate) fn cgb_palette_color(ram: &[u8; 64], palette: u8, id: u8) -> u16 {
+  /// One color from the CGB background palette RAM (BGR555), where
+  /// `palette` selects and `id` (0-3) picks within it. Outside CGB
+  /// mode there is no palette RAM, so callers must not reach here.
+  pub(crate) fn bg_palette_color(&self, palette: u8, id: u8) -> u16 {
+    Self::palette_color(&self.pal_bg, palette, id)
+  }
+
+  /// One color from the CGB object palette RAM. See
+  /// [`Memory::bg_palette_color`].
+  pub(crate) fn obj_palette_color(&self, palette: u8, id: u8) -> u16 {
+    Self::palette_color(&self.pal_obj, palette, id)
+  }
+
+  fn palette_color(ram: &[u8; 64], palette: u8, id: u8) -> u16 {
     let base = (usize::from(palette & 0x07) * 8) + usize::from(id & 0x03) * 2;
     u16::from(ram[base]) | u16::from(ram[base + 1]) << 8
+  }
+
+  /// Test fixture: write one VRAM byte at `bank`/`offset`, selecting
+  /// the bank through VBK so the fixture goes through the real memory
+  /// map (and therefore exercises banking) instead of reaching past
+  /// [`Memory::read`] / [`Memory::write`]. Test builds only.
+  #[cfg(test)]
+  pub(crate) fn poke_vram(&mut self, bank: u8, offset: usize, value: u8) {
+    let offset =
+      u16::try_from(offset).expect("VRAM offset fits 16 bits (0-8191)");
+    debug_assert!(offset < 0x2000);
+    let previous = self.read(reg::VBK);
+    self.write(reg::VBK, bank);
+    self.write(0x8000 + offset, value);
+    self.write(reg::VBK, previous);
+  }
+
+  /// Test fixture: set one CGB palette color (BGR555), background or
+  /// object, through BCPS/BCPD rather than the palette array.
+  #[cfg(test)]
+  pub(crate) fn poke_palette(
+    &mut self,
+    background: bool,
+    palette: u8,
+    id: u8,
+    color: u16,
+  ) {
+    let (spec, data) = if background {
+      (reg::BCPS, reg::BCPD)
+    } else {
+      (reg::OCPS, reg::OCPD)
+    };
+    // Bit 7 arms auto-increment so the two data writes land on
+    // consecutive bytes, as a game would do it.
+    self.write(spec, (palette * 8 + id * 2) | 0x80);
+    let bytes = color.to_le_bytes();
+    self.write(data, bytes[0]);
+    self.write(data, bytes[1]);
   }
 
   /// Currently selected VRAM bank (VBK bit 0; bank 0 unless CGB mode

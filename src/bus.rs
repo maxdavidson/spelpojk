@@ -16,7 +16,7 @@
 use crate::apu::APU;
 use crate::cartridge::Cartridge;
 use crate::joypad::Joypad;
-use crate::mem::Memory;
+use crate::mem::{reg, Memory};
 use crate::serial::Serial;
 use crate::timer::Timer;
 
@@ -96,10 +96,10 @@ impl Bus<'_> {
   /// trivially.
   fn oam_dma(&mut self, page: u8) {
     let base = u16::from(page) << 8;
-    for i in 0..160 {
+    for i in 0..160u16 {
       let byte = self.read(base.wrapping_add(i));
-      self.mem.oam[i as usize] = byte;
+      self.mem.set_oam(usize::from(i), byte);
     }
-    self.mem.io[0x46] = 0xFF;
+    self.mem.write(reg::OAM_DMA, 0xFF);
   }
 }

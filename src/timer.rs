@@ -37,7 +37,10 @@ impl Timer {
   }
 
   pub fn read(&self, address: u16) -> u8 {
-    debug_assert!(matches!(address, 0xFF04..=0xFF07), "timer read out of range: {address:#06X}");
+    debug_assert!(
+      matches!(address, 0xFF04..=0xFF07),
+      "timer read out of range: {address:#06X}"
+    );
     match address {
       0xFF04 => self.div,
       0xFF05 => self.tima,
@@ -48,7 +51,10 @@ impl Timer {
   }
 
   pub fn write(&mut self, address: u16, value: u8) {
-    debug_assert!(matches!(address, 0xFF04..=0xFF07), "timer write out of range: {address:#06X}");
+    debug_assert!(
+      matches!(address, 0xFF04..=0xFF07),
+      "timer write out of range: {address:#06X}"
+    );
     match address {
       // DIV: any write resets it (and its fractional counter).
       0xFF04 => {
@@ -88,7 +94,7 @@ impl Timer {
       self.tima_cycles -= interval;
       if self.tima == 0xFF {
         self.tima = self.tma; // reload TMA
-        mem.io[0x0F] |= Interrupts::TIMER.bits();
+        mem.request_interrupt(Interrupts::TIMER);
       } else {
         self.tima += 1;
       }
