@@ -165,10 +165,15 @@ impl Emulator {
         cartridge,
         mem,
       });
-      let t = cycles.as_t();
+      // Double speed halves the T-cycles an M-cycle occupies, so the
+      // master-clock subsystems see less time per instruction while
+      // the CPU executes twice as many. The timer hangs off the CPU
+      // clock, so it takes the scaled count.
+      let speed = mem.speed();
+      let t = cycles.as_t(speed);
 
       apu.tick(t);
-      timer.tick(t, mem);
+      timer.tick(t.cpu_scaled(speed), mem);
       ppu.tick(t, mem);
 
       cycles_advanced += u64::from(t.0);

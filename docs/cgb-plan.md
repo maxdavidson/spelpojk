@@ -55,11 +55,19 @@ auto-increment advances on **writes only**. CGB sprite priority needs
 both flags: OAM bit 7 *or* the BG map's own priority attribute, gated on
 the LCDC bit 0 master-priority bit.
 
-### 3. Double speed
+### 3. Double speed ✅ done
 KEY1 (`$FF4D`) + STOP handshake in the `Stop` arm (currently a stub that
 only clears IME); speed factor into `as_t`. Timer/DIV/APU need no changes
 (master-clock domain). Tests: STOP-handshake unit tests (armed/disarmed,
 IME interaction), _ DMG timing suites green in both speeds.
+
+Implementation: `Speed` lives in the time module; `MCycles::as_t` takes
+it (2 T-cycles per M-cycle when doubled) and `TCycles::cpu_scaled` feeds
+the CPU-clock timer. KEY1 bit 0 is the writable arm flag, bit 7 the
+read-only speed; `Memory::perform_speed_switch` runs the handshake and
+the `Stop` arm calls it. The 2050-M-cycle CPU freeze after a switching
+STOP is not modeled (DIV does not tick, VRAM/OAM lock during it) —
+a follow-up.
 
 ### 4. HDMA (general + HBlank)
 HDMA1-5 (`$FF51`-`$FF55`): GDMA stalls the CPU, HDMA drips 16 bytes per

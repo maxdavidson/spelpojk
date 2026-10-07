@@ -1,3 +1,4 @@
+use crate::time::Speed;
 /// Plain memory: VRAM, WRAM, OAM, HRAM, miscellaneous I/O, and the
 /// interrupt registers.
 ///
@@ -38,6 +39,11 @@ pub(crate) struct Memory {
   pub(crate) pal_bg_idx: u8,
   pub(crate) pal_obj_idx: u8,
 
+  /// KEY1 ($FF4D) switch-armed bit, and the CPU clock speed it
+  /// selects once STOP runs the handshake. CGB only; DMG reads $FF.
+  pub(crate) key1_armed: bool,
+  pub(crate) speed: Speed,
+
   /// Hardware mode: DMG ignores the banking registers (pure DMG
   /// behavior: single VRAM bank, fixed WRAM bank 1).
   pub(crate) mode: SystemMode,
@@ -76,6 +82,8 @@ impl Memory {
       pal_obj: [0u8; 64],
       pal_bg_idx: 0,
       pal_obj_idx: 0,
+      key1_armed: false,
+      speed: Speed::Normal,
       oam: [0u8; 0xA0],
       io: [0u8; 0x80],
       hram: [0u8; 0x7F],
@@ -94,6 +102,25 @@ impl Memory {
     } else {
       self.vram[offset]
     }
+  }
+
+  /// Run the KEY1/STOP speed-switch handshake: if the switch is armed,
+  /// flip the CPU clock and disarm. Returns the resulting speed.
+  pub(crate) fn perform_speed_switch(&mut self) -> Speed {
+    if self.key1_armed {
+      self.speed = match self.speed {
+        Speed::Normal => Speed::Double,
+        Speed::Double => Speed::Normal,
+      };
+      self.key1_armed = false;
+    }
+    self.speed
+  }
+
+  /// Current CPU clock speed. Normal speed on DMG hardware, where the
+  /// banking registers that drive the switch don't exist.
+  pub(crate) fn speed(&self) -> Speed {
+    self.speed
   }
 
   /// One color from CGB palette RAM (BGR555) as `palette` selects and
@@ -162,6 +189,17 @@ impl Memory {
 
       // OAM (Object Attribute Memory)
       0xFE00..=0xFE9F => self.oam[(address & 0xFF) as usize],
+
+      // KEY1 ($FF4D): bit 7 is the read-only current speed, bit 0 the
+      // read/write armed flag, bits 1-6 read 1. Unmapped ($FF) on DMG.
+      0xFF4D => {
+        if self.mode == SystemMode::Cgb {
+          let speed = u8::from(self.speed == Speed::Double) << 7;
+          0x7E | speed | u8::from(self.key1_armed)
+        } else {
+          0xFF
+        }
+      }
 
       // CGB banking registers: unread high bits read 1; unmapped
       // ($FF) on DMG hardware.
@@ -245,6 +283,14 @@ impl Memory {
       // OAM (Object Attribute Memory)
       0xFE00..=0xFE9F => {
         self.oam[(address & 0xFF) as usize] = value;
+      }
+
+      // KEY1: only bit 0 (arm) is writable; the speed bit is hardware-owned
+      // and changes on the STOP handshake, not on a write.
+      0xFF4D => {
+        if self.mode == SystemMode::Cgb {
+          self.key1_armed = value & 0x01 != 0;
+        }
       }
 
       // CGB banking registers (masked; ignored outside CGB mode).
@@ -439,5 +485,38 @@ mod tests {
     let _ = mem.read(0xFF69);
     let _ = mem.read(0xFF69);
     assert_eq!(mem.read(0xFF68), 0x81);
+  }
+
+  #[test]
+  fn key1_unmapped_in_dmg() {
+    let mut mem = Memory::new();
+    mem.write(0xFF4D, 0x01);
+    assert_eq!(mem.read(0xFF4D), 0xFF);
+    // The handshake can never fire without an armed KEY1.
+    assert_eq!(mem.perform_speed_switch(), Speed::Normal);
+  }
+
+  #[test]
+  fn key1_arm_and_switch() {
+    let mut mem = cgb();
+    // Bits 1-6 read 1; speed bit 7 clear while normal; bit 0 = armed.
+    assert_eq!(mem.read(0xFF4D), 0x7E);
+    mem.write(0xFF4D, 0xFF); // only bit 0 is writable
+    assert_eq!(mem.read(0xFF4D), 0x7F);
+    // Handshake flips the clock and disarms automatically.
+    assert_eq!(mem.perform_speed_switch(), Speed::Double);
+    assert_eq!(mem.read(0xFF4D), 0xFE);
+    // Disarmed now: another handshake is a no-op.
+    assert_eq!(mem.perform_speed_switch(), Speed::Double);
+  }
+
+  #[test]
+  fn key1_switches_back_to_normal() {
+    let mut mem = cgb();
+    mem.write(0xFF4D, 0x01);
+    mem.perform_speed_switch();
+    mem.write(0xFF4D, 0x01);
+    assert_eq!(mem.perform_speed_switch(), Speed::Normal);
+    assert_eq!(mem.read(0xFF4D), 0x7E);
   }
 }
