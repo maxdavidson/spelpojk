@@ -20,51 +20,134 @@ use spelpojk::{Button, Emulator};
 const FRAME_CYCLES: u64 = 154 * 456;
 const FPS_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
-/// Host audio output: a 44.1 kHz mono stream fed from the APU's
-/// per-frame sample drain. Construction never fails the frontend:
-/// no device (or an unsupported format) yields `None` and the game
-/// runs silent. Underruns play zeros.
+/// Host audio output fed from the APU's per-frame sample drain.
+/// Construction never fails the frontend: no device yields `None` and
+/// the game runs silent. Otherwise the stream adapts to the device's
+/// own channel count, sample rate (linear resample from the APU's
+/// 44.1 kHz mono), and sample format. Underruns hold the last value.
 struct AudioOut {
-  queue: Arc<Mutex<VecDeque<i16>>>,
+  state: Arc<Mutex<AudioState>>,
   _stream: Stream,
+}
+
+/// Resampler state: 44.1 kHz mono source samples plus the fractional
+/// position between the last consumed sample (`prev`) and the queue.
+struct AudioState {
+  samples: VecDeque<i16>,
+  prev: i16,
+  frac: f64,
+  /// Source samples per output frame: `44_100` / device rate.
+  step: f64,
+  channels: usize,
+}
+
+/// Next mono frame in [-1, 1]: linear interpolation between `prev`
+/// and the queue head, holding on underrun. The `f64` position reads
+/// as `f32` here; sub-ULP precision there is inaudible.
+#[allow(clippy::cast_possible_truncation)]
+fn next_mono(state: &mut AudioState) -> f32 {
+  while state.frac >= 1.0 {
+    state.prev = state.samples.pop_front().unwrap_or(state.prev);
+    state.frac -= 1.0;
+  }
+  let cur = state.samples.front().copied().unwrap_or(state.prev);
+  let v = f32::from(state.prev)
+    + (f32::from(cur) - f32::from(state.prev)) * state.frac as f32;
+  state.frac += state.step;
+  v / 32_768.0
 }
 
 impl AudioOut {
   fn try_new() -> Option<Self> {
     let device = cpal::default_host().default_output_device()?;
+    let supported = match device.default_output_config() {
+      Ok(c) => c,
+      Err(e) => {
+        eprintln!("(audio config unavailable: {e})");
+        return None;
+      }
+    };
+    let rate = supported.sample_rate().0;
+    let channels = usize::from(supported.channels());
     let config = StreamConfig {
-      channels: 1,
-      sample_rate: SampleRate(44_100),
+      channels: supported.channels(),
+      sample_rate: SampleRate(rate),
       buffer_size: BufferSize::Default,
     };
-    let queue = Arc::new(Mutex::new(VecDeque::new()));
-    let producer = queue.clone();
-    let stream = device
-      .build_output_stream(
-        &config,
-        move |data: &mut [i16], _| {
-          let mut q =
-            producer.lock().expect("audio queue lock must not fail");
-          for s in data.iter_mut() {
-            *s = q.pop_front().unwrap_or(0);
-          }
-        },
-        |e| eprintln!("audio error: {e}"),
-        None,
-      )
-      .ok()?;
+    let state = Arc::new(Mutex::new(AudioState {
+      samples: VecDeque::new(),
+      prev: 0,
+      frac: 0.0,
+      step: 44_100.0 / f64::from(rate),
+      channels,
+    }));
+    let producer = state.clone();
+    let build = |config: &StreamConfig| -> Option<Stream> {
+      use cpal::SampleFormat::{F32, I16, U16};
+      /// f32 [-1, 1] to a device sample. In range by construction;
+      /// the truncation lint cannot see that, hence the allows.
+      #[allow(clippy::cast_possible_truncation)]
+      fn to_i16(v: f32) -> i16 {
+        (v * 32_767.0).round() as i16
+      }
+      #[allow(clippy::cast_possible_truncation)]
+      #[allow(clippy::cast_sign_loss)]
+      fn to_u16(v: f32) -> u16 {
+        (v * 32_767.0 + 32_768.0).round() as u16
+      }
+      fn run<T, F>(
+        device: &cpal::Device,
+        config: &StreamConfig,
+        producer: Arc<Mutex<AudioState>>,
+        conv: F,
+      ) -> Option<Stream>
+      where
+        T: cpal::SizedSample,
+        F: Fn(f32) -> T + Send + 'static,
+      {
+        let channels = producer
+          .lock()
+          .expect("audio queue lock must not fail")
+          .channels;
+        device
+          .build_output_stream(
+            config,
+            move |data: &mut [T], _| {
+              let mut st =
+                producer.lock().expect("audio queue lock must not fail");
+              for frame in data.chunks_mut(channels) {
+                let v = conv(next_mono(&mut st));
+                for s in frame.iter_mut() {
+                  *s = v;
+                }
+              }
+            },
+            |e| eprintln!("audio error: {e}"),
+            None,
+          )
+          .ok()
+      }
+      match supported.sample_format() {
+        F32 => run::<f32, _>(&device, config, producer.clone(), |v| v),
+        I16 => run::<i16, _>(&device, config, producer.clone(), to_i16),
+        U16 => run::<u16, _>(&device, config, producer.clone(), to_u16),
+        _ => None,
+      }
+    };
+    let stream = build(&config)?;
     stream.play().ok()?;
-    Some(Self { queue, _stream: stream })
+    eprintln!("(audio on: {channels}ch {rate}Hz)");
+    Some(Self { state, _stream: stream })
   }
 
   /// Queue a frame's samples; drops the oldest past ~1 s of backlog so
   /// a stalled consumer cannot grow memory without bound.
   fn push(&self, samples: &[i16]) {
-    let mut q = self.queue.lock().expect("audio queue lock must not fail");
-    while q.len() > 44_100 {
-      q.pop_front();
+    let mut st = self.state.lock().expect("audio queue lock must not fail");
+    while st.samples.len() > 44_100 {
+      st.samples.pop_front();
     }
-    q.extend(samples);
+    st.samples.extend(samples);
   }
 }
 
