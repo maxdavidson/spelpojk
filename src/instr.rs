@@ -207,7 +207,7 @@ impl Instruction {
   /// sub-opcode. Exhaustive: every one of the 256 opcodes has an arm.
   pub fn decode(op: u8, operands: [u8; 2]) -> Instruction {
     let n8 = operands[0];
-    let n16 = u16::from_le_bytes(operands);
+    let n16: u16 = u16::from_le_bytes(operands);
 
     match op {
       // ---- 0x00-0x0F ----
@@ -379,9 +379,8 @@ impl Instruction {
       0xFF => Instruction::Rst(0x38),
 
       // The eleven opcodes undefined on the Game Boy.
-      0xD3 | 0xDB | 0xDD | 0xE3 | 0xE4 | 0xEB | 0xEC | 0xED | 0xF4 | 0xFC | 0xFD => {
-        Instruction::Undefined(op)
-      }
+      0xD3 | 0xDB | 0xDD | 0xE3 | 0xE4 | 0xEB | 0xEC | 0xED | 0xF4 | 0xFC
+      | 0xFD => Instruction::Undefined(op),
     }
   }
 
@@ -517,8 +516,12 @@ impl fmt::Display for Instruction {
       Instruction::LdAHlInc => f.write_str("LD A,(HL+)"),
       Instruction::LdHlDecA => f.write_str("LD (HL-),A"),
       Instruction::LdAHlDec => f.write_str("LD A,(HL-)"),
-      Instruction::LdhStore(n) => write!(f, "LD ({:04x}),A", 0xFF00u16 + u16::from(*n)),
-      Instruction::LdhLoad(n) => write!(f, "LD A,({:04x})", 0xFF00u16 + u16::from(*n)),
+      Instruction::LdhStore(n) => {
+        write!(f, "LD ({:04x}),A", 0xFF00u16 + u16::from(*n))
+      }
+      Instruction::LdhLoad(n) => {
+        write!(f, "LD A,({:04x})", 0xFF00u16 + u16::from(*n))
+      }
       Instruction::LdhCStore => f.write_str("LD (C),A"),
       Instruction::LdhCLoad => f.write_str("LD A,(C)"),
 
@@ -577,19 +580,31 @@ pub struct Encoding {
 
 impl From<[u8; 1]> for Encoding {
   fn from(bytes: [u8; 1]) -> Self {
-    Self { bytes: [bytes[0], 0, 0], len: 1, pos: 0 }
+    Self {
+      bytes: [bytes[0], 0, 0],
+      len: 1,
+      pos: 0,
+    }
   }
 }
 
 impl From<[u8; 2]> for Encoding {
   fn from(bytes: [u8; 2]) -> Self {
-    Self { bytes: [bytes[0], bytes[1], 0], len: 2, pos: 0 }
+    Self {
+      bytes: [bytes[0], bytes[1], 0],
+      len: 2,
+      pos: 0,
+    }
   }
 }
 
 impl From<[u8; 3]> for Encoding {
   fn from(bytes: [u8; 3]) -> Self {
-    Self { bytes, len: 3, pos: 0 }
+    Self {
+      bytes,
+      len: 3,
+      pos: 0,
+    }
   }
 }
 
@@ -734,7 +749,9 @@ impl Instruction {
       Instruction::LdhCStore => [0xE2].into(),
       Instruction::LdhCLoad => [0xF2].into(),
 
-      Instruction::AluR8(a, r) => [0x80 | alu_code(*a) << 3 | reg_code(*r)].into(),
+      Instruction::AluR8(a, r) => {
+        [0x80 | alu_code(*a) << 3 | reg_code(*r)].into()
+      }
       Instruction::AluN(a, v) => [0xC6 | alu_code(*a) << 3, *v].into(),
 
       Instruction::Rlca => [0x07].into(),
