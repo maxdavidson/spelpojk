@@ -1,5 +1,26 @@
 use std::debug_assert_matches;
 
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// Drain-into appends to (and reuses) the caller's buffer.
+  #[test]
+  fn drain_into_reuses_caller_buffer() {
+    let mut s = Serial::new();
+    s.write(0xFF01, 0x42);
+    s.write(0xFF02, 0x81); // start transfer: captures SB
+    let mut buf = Vec::with_capacity(16);
+    s.take_output_into(&mut buf);
+    assert_eq!(buf, [0x42]);
+    s.write(0xFF01, 0x07);
+    s.write(0xFF02, 0x81);
+    s.take_output_into(&mut buf);
+    assert_eq!(buf, [0x42, 0x07]);
+    assert_eq!(buf.capacity(), 16, "repeat drains must not reallocate");
+  }
+}
+
 /// Game Boy serial link: SB ($FF01) and SC ($FF02), plus the captured
 /// output bytes used for test-ROM reporting.
 pub(crate) struct Serial {
@@ -59,5 +80,13 @@ impl Serial {
 
   pub fn take_output(&mut self) -> Vec<u8> {
     std::mem::take(&mut self.output)
+  }
+
+  /// Append pending output bytes into a caller-owned buffer, reusing
+  /// its capacity across polls (no per-call allocation for repeat
+  /// callers that keep their buffer alive).
+  pub fn take_output_into(&mut self, out: &mut Vec<u8>) {
+    out.extend_from_slice(&self.output);
+    self.output.clear();
   }
 }

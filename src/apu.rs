@@ -39,6 +39,11 @@ const MAX_LEN: [u16; 4] = [64, 64, 256, 64];
 /// T-cycles per DIV-APU frame-sequencer step (512 Hz).
 const FRAME_STEP_CYCLES: u32 = 8192;
 
+/// Ceiling on pending mixed audio (2 s of stereo `i16`): a stalled
+/// consumer cannot grow APU memory without bound. Overflow drops the
+/// oldest frames first (audio-appropriate: glitch, don't balloon).
+const MAX_PENDING_SAMPLES: usize = 2 * 44_100 * 2;
+
 pub(crate) struct APU {
   /// NR52 bit 7: APU powered.
   power: bool,
@@ -777,6 +782,13 @@ impl APU {
       self.samples.push(l);
       self.samples.push(r);
     }
+    // Bound stalled-consumer growth; drop oldest whole frames first.
+    // `MAX_PENDING_SAMPLES` is even and pushes/consumes stay paired,
+    // so draining exactly the excess preserves frame alignment.
+    if self.samples.len() > MAX_PENDING_SAMPLES {
+      let excess = self.samples.len() - MAX_PENDING_SAMPLES;
+      self.samples.drain(..excess);
+    }
   }
 
   /// Run oscillators and mixer for `cycles` T-cycles. Gated on power:
@@ -797,6 +809,21 @@ impl APU {
   /// (~735 frames).
   pub fn take_samples(&mut self) -> Vec<i16> {
     std::mem::take(&mut self.samples)
+  }
+
+  /// Borrow pending stereo frames (L,R interleaved) without draining.
+  /// Hosts that copy on their own schedule (e.g. a browser worklet feed)
+  /// read from here and release with [`APU::consume_samples`]: one host
+  /// copy, zero core-side allocation after warmup.
+  pub fn audio_buffer(&self) -> &[i16] {
+    &self.samples
+  }
+
+  /// Drop the first `frames` pending stereo frames (saturates at the
+  /// buffered amount). Pairs with [`APU::audio_buffer`].
+  pub fn consume_samples(&mut self, frames: usize) {
+    let n = frames.saturating_mul(2).min(self.samples.len());
+    self.samples.drain(..n);
   }
 
   // ============================================================
@@ -1126,6 +1153,45 @@ mod tests {
     let right: Vec<i16> = s.iter().skip(1).step_by(2).copied().collect();
     assert!(right.iter().all(|v| *v == 0), "right side must be silent");
     assert!(left.iter().any(|v| *v != 0), "left side must carry signal");
+  }
+
+  #[test]
+  fn audio_buffer_consume_roundtrip() {
+    let mut h = harness();
+    let mut bus = h.bus();
+    power(&mut bus);
+    bus.write(0xFF16, 0x80);
+    bus.write(0xFF17, 0xF0);
+    bus.write(0xFF18, 0xD6);
+    bus.write(0xFF19, 0x86); // trigger, both sides (NR51=$FF)
+    for _ in 0..16 {
+      bus.apu.tick(TCycles(4096));
+    }
+    let frames = bus.apu.audio_buffer().len() / 2;
+    assert!(frames > 0, "must have buffered frames");
+    // Borrowed view matches an owned drain of the same prefix.
+    let head: Vec<i16> = bus.apu.audio_buffer()[..4].to_vec();
+    bus.apu.consume_samples(2);
+    assert_eq!(bus.apu.audio_buffer().len() / 2, frames - 2);
+    let rest = bus.apu.take_samples();
+    assert_eq!(&rest[..2], &head[2..]);
+    // Over-consume saturates instead of panicking.
+    bus.apu.consume_samples(usize::MAX);
+    assert!(bus.apu.audio_buffer().is_empty());
+  }
+
+  #[test]
+  fn audio_pending_is_bounded_when_stalled() {
+    let mut h = harness();
+    let mut bus = h.bus();
+    power(&mut bus);
+    bus.apu.samples = vec![0x1234; MAX_PENDING_SAMPLES + 100];
+    bus.apu.tick(TCycles(95)); // a few mixer steps enforce the cap
+    let n = bus.apu.audio_buffer().len();
+    assert!(
+      n <= MAX_PENDING_SAMPLES && n % 2 == 0,
+      "capped and frame-aligned, got {n}"
+    );
   }
 
   #[test]

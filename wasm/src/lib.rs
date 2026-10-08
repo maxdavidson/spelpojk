@@ -6,9 +6,12 @@
 //! - Video is BGR555 words; use [`Engine::copy_frame_bgr555`] into a
 //!   `Uint16Array` over wasm memory, or [`Engine::frame_rgba`] for a
 //!   freshly allocated RGBA copy.
-//! - Audio is 44.1 kHz mono `i16` via [`Engine::take_audio`]; drain it
-//!   once per emulated frame (~735 samples) into a `ScriptProcessor` or
-//!   `AudioWorklet`.
+//! - Audio is 44.1 kHz stereo `i16` (L,R interleaved) via
+//!   [`Engine::take_audio`]; drain it once per emulated frame (~735
+//!   frames) into a `ScriptProcessor` or `AudioWorklet`. For steady-state
+//!   playback without per-frame allocation, use
+//!   [`Engine::audio_frames_available`] + [`Engine::copy_audio_stereo`]
+//!   + [`Engine::consume_audio`] instead: one host copy, zero core churn.
 //! - Time: the MBC3 RTC defaults to a frozen clock on wasm32 (no OS
 //!   clock). Drive it from `performance.now()` with
 //!   [`Engine::set_time_seconds`].
@@ -108,9 +111,35 @@ impl Engine {
     }
   }
 
-  /// Drain mixed mono audio (44.1 kHz `i16`) since the last call.
+  /// Drain mixed stereo audio (44.1 kHz `i16`, L,R interleaved)
+  /// since the last call. Convenience copy; per-frame callers that want
+  /// zero core-side churn should use [`Engine::audio_frames_available`]
+  /// + [`Engine::copy_audio_stereo`] + [`Engine::consume_audio`].
   pub fn take_audio(&mut self) -> Box<[i16]> {
     self.inner.take_audio()
+  }
+
+  /// Pending stereo frames (L,R pairs) not yet consumed.
+  pub fn audio_frames_available(&self) -> usize {
+    self.inner.audio_frames_available()
+  }
+
+  /// Copy up to `out.len() / 2` pending stereo frames (L,R interleaved)
+  /// into `out`. Returns frames written. Pair with
+  /// [`Engine::consume_audio`]: the JS side copies once (e.g. into an
+  /// `AudioWorklet` ring) with no per-call core allocation.
+  pub fn copy_audio_stereo(&self, out: &mut [i16]) -> usize {
+    let frames = out.len() / 2;
+    let buf = self.inner.audio_buffer();
+    let n = frames.min(buf.len() / 2);
+    out[..n * 2].copy_from_slice(&buf[..n * 2]);
+    n
+  }
+
+  /// Drop the first `frames` pending stereo frames (saturates).
+  /// Call after [`Engine::copy_audio_stereo`] once the host owns the data.
+  pub fn consume_audio(&mut self, frames: usize) {
+    self.inner.consume_audio(frames);
   }
 
   /// Advance the host-driven RTC clock (e.g. from `performance.now`).

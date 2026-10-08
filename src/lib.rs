@@ -8,7 +8,8 @@
 //!
 //! - video: [`Engine::framebuffer`] (BGR555 words, read out)
 //! - audio: [`Engine::take_audio`] (44.1 kHz stereo `i16`, L,R
-//!   interleaved, drained)
+//!   interleaved, drained), or [`Engine::audio_buffer`] +
+//!   [`Engine::consume_audio`] for allocation-free host-paced reads
 //! - input: [`Engine::set_button_pressed`] (pushed in)
 //! - time: [`RealTimeClock`] (injected via [`Engine::set_clock`];
 //!   the core default is [`FrozenClock`])
@@ -220,7 +221,16 @@ impl Engine {
   }
 
   pub fn take_serial(&mut self) -> Box<[u8]> {
-    self.serial.take_output().into()
+    let mut out = Vec::new();
+    self.drain_serial_into(&mut out);
+    out.into()
+  }
+
+  /// Append pending serial bytes into a caller-owned buffer, reusing
+  /// its capacity across polls. Prefer this over [`Engine::take_serial`]
+  /// in steady-state loops (e.g. per-frame polling).
+  pub fn drain_serial_into(&mut self, out: &mut Vec<u8>) {
+    self.serial.take_output_into(out);
   }
 
   /// Drain mixed stereo audio (44.1 kHz `i16`, L,R interleaved)
@@ -228,6 +238,25 @@ impl Engine {
   /// (~735 frames).
   pub fn take_audio(&mut self) -> Box<[i16]> {
     self.apu.take_samples().into()
+  }
+
+  /// Borrow pending stereo audio (L,R interleaved) without draining.
+  /// Copy out what is needed, then release with
+  /// [`Engine::consume_audio`]. Steady-state cost is one host copy and
+  /// no core allocation (the APU buffer persists and is bounded).
+  pub fn audio_buffer(&self) -> &[i16] {
+    self.apu.audio_buffer()
+  }
+
+  /// Pending stereo frames (pairs) in [`Engine::audio_buffer`].
+  pub fn audio_frames_available(&self) -> usize {
+    self.apu.audio_buffer().len() / 2
+  }
+
+  /// Drop the first `frames` pending stereo frames (saturates).
+  /// Pairs with [`Engine::audio_buffer`].
+  pub fn consume_audio(&mut self, frames: usize) {
+    self.apu.consume_samples(frames);
   }
 
   pub fn framebuffer(&self) -> &Framebuffer {
