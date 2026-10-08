@@ -793,13 +793,18 @@ impl APU {
 
   /// Run oscillators and mixer for `cycles` T-cycles. Gated on power:
   /// unpowered output is silence and accumulates nothing.
+  /// Oscillators + mixer, one mixer step per T-cycle. The channels only
+  /// advance while powered, but the mixer always does: the DAC keeps
+  /// emitting samples at 44.1 kHz while off (as silence), and hosts
+  /// pace emulation off that sample rate. Starving it would make the
+  /// emulator's speed a function of how fast the host drains its queue
+  /// instead of real time.
   fn run_synth(&mut self, cycles: u32) {
-    if !self.power {
-      return;
-    }
     for _ in 0..cycles {
-      self.step_squares();
-      self.step_noise();
+      if self.power {
+        self.step_squares();
+        self.step_noise();
+      }
       self.mix_one();
     }
   }
@@ -851,25 +856,20 @@ impl APU {
     }
 
     // ---- Frame sequencer ----
-    if !self.power {
-      // DIV-APU keeps running while powered off, but nothing is clocked.
-      // Still advance the step so phase keeps flowing like hardware.
-      self.frame_cycles += cycles;
-      while self.frame_cycles >= FRAME_STEP_CYCLES {
-        self.frame_cycles -= FRAME_STEP_CYCLES;
-        self.frame_step = (self.frame_step + 1) & 7;
-      }
-      return;
-    }
+    // The step index advances regardless of power so the DIV-APU phase
+    // keeps flowing like hardware; the steps themselves (length
+    // counters, envelopes, sweep) only run while powered.
     self.frame_cycles += cycles;
     while self.frame_cycles >= FRAME_STEP_CYCLES {
       self.frame_cycles -= FRAME_STEP_CYCLES;
-      let step = self.frame_step;
+      if self.power {
+        let step = self.frame_step;
+        self.clock_frame_step(step);
+      }
       self.frame_step = (self.frame_step + 1) & 7;
-      self.clock_frame_step(step);
     }
 
-    // Oscillators + mixer run on the same T-cycles (no-op unpowered).
+    // Oscillators + mixer run on the same T-cycles.
     self.run_synth(cycles);
   }
 
@@ -1269,7 +1269,13 @@ mod tests {
     let mut h = harness();
     let mut bus = h.bus();
     bus.apu.tick(TCycles(1000));
-    assert_eq!(bus.apu.take_samples().len(), 0);
+    // Unpowered still emits samples: the DAC runs at 44.1 kHz whatever
+    // the power flag, and hosts pace emulation off that rate. It just
+    // carries silence rather than signal.
+    let s = bus.apu.take_samples();
+    // 1000 T-cycles at 4194304 Hz / 44100 Hz = ~10 stereo frames.
+    assert_eq!(s.len(), 20, "still emitting while unpowered");
+    assert!(s.iter().all(|v| *v == 0), "unpowered is silent");
     power(&mut bus);
     bus.apu.tick(TCycles(10_000));
     assert!(bus.apu.take_samples().iter().all(|s| *s == 0));
