@@ -86,7 +86,19 @@ fn render(frame: &mut Frame, shared: &Shared) {
     None => left.push(Line::from("...")),
   }
   left.push(Line::from(""));
-  left.extend(snap.disasm.iter().cloned().map(Line::from));
+  // Disassembly fills the column: 2 border rows, 2 register rows,
+  // 1 blank row above; the rest is code, first line being PC.
+  let inner = usize::from(area.height).saturating_sub(2 + 1 + 2 + 1);
+  let (first, rest) = snap.disasm.split_at(1.min(snap.disasm.len()));
+  for line in first {
+    left.push(Line::from(format!("> {line}")));
+  }
+  left.extend(
+    rest
+      .iter()
+      .take(inner.saturating_sub(1))
+      .map(|line| Line::from(format!("  {line}"))),
+  );
 
   let mut right: Vec<Line> = Vec::new();
   let p = snap.ppu;
@@ -160,9 +172,12 @@ fn tui_thread(shared: Arc<Shared>) {
       if let Ok(Event::Key(key)) = event::read() {
         let mut ctl: std::sync::MutexGuard<Control> =
           shared.ctl.lock().expect("control lock must not fail");
-        if key.kind == KeyEventKind::Press {
+        // Steps act on press and on held-key repeat, so holding the
+        // key walks forward; toggles act on press only.
+        if key.kind == KeyEventKind::Press || key.kind == KeyEventKind::Repeat {
+          let repeat = key.kind == KeyEventKind::Repeat;
           match key.code {
-            KeyCode::Char('p' | 'P') => ctl.paused = !ctl.paused,
+            KeyCode::Char('p' | 'P') if !repeat => ctl.paused = !ctl.paused,
             KeyCode::Char('n' | 'N') => {
               ctl.paused = true;
               ctl.step_frames += 1;
@@ -171,8 +186,8 @@ fn tui_thread(shared: Arc<Shared>) {
               ctl.paused = true;
               ctl.step_instrs += 1;
             }
-            KeyCode::F(12) => ctl.screenshot = true,
-            KeyCode::Char('q' | 'Q') => ctl.quit = true,
+            KeyCode::F(12) if !repeat => ctl.screenshot = true,
+            KeyCode::Char('q' | 'Q') if !repeat => ctl.quit = true,
             _ => {}
           }
         }
@@ -297,6 +312,37 @@ impl ApplicationHandler for DbgApp {
       }
       WindowEvent::KeyboardInput { event, .. } => {
         let pressed = event.state == ElementState::Pressed;
+        // Debugger keys work here too: stepping must not depend on
+        // which of the two windows holds keyboard focus.
+        if pressed || event.repeat {
+          let mut ctl =
+            self.shared.ctl.lock().expect("control lock must not fail");
+          let repeat = event.repeat;
+          match event.physical_key {
+            PhysicalKey::Code(WKey::KeyP) if !repeat => {
+              ctl.paused = !ctl.paused;
+            }
+            PhysicalKey::Code(WKey::KeyN) => {
+              ctl.paused = true;
+              ctl.step_frames += 1;
+            }
+            PhysicalKey::Code(WKey::KeyS) => {
+              ctl.paused = true;
+              ctl.step_instrs += 1;
+            }
+            PhysicalKey::Code(WKey::F12) if !repeat => {
+              ctl.screenshot = true;
+            }
+            PhysicalKey::Code(WKey::KeyQ) if !repeat => {
+              ctl.quit = true;
+            }
+            _ => {}
+          }
+          if ctl.quit {
+            elwt.exit();
+            return;
+          }
+        }
         match event.physical_key {
           PhysicalKey::Code(WKey::Escape) if pressed => elwt.exit(),
           _ => {

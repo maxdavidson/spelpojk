@@ -53,7 +53,9 @@ pub struct DebugSnapshot {
   /// CPU registers (`None` before the first publish).
   pub regs: Option<CpuRegs>,
   /// Disassembly at PC (bank-correct bus reads).
-  pub disasm: [String; 10],
+  /// Disassembly at PC (bank-correct bus reads). Sized generously;
+  /// the TUI shows as many lines as fit its height.
+  pub disasm: Vec<String>,
   /// PPU and interrupt registers.
   pub ppu: PpuRegs,
   /// BG / OBJ palettes as BGR555 words.
@@ -131,18 +133,28 @@ fn read_palettes(
   out
 }
 
+/// Decoded instructions per snapshot: covers tall terminals with
+/// headroom (the TUI takes what fits its height).
+pub const MAX_DISASM: usize = 48;
+
 /// Fill a snapshot from the live engine. Only bus reads plus the
 /// register snapshot: no writes except the palette-index save/restore.
 pub fn snapshot(emu: &mut Engine, frame: u64) -> DebugSnapshot {
   let regs = emu.cpu_regs();
   let mut pc = regs.pc;
-  let mut disasm: [String; 10] = Default::default();
-  for line in disasm.iter_mut() {
+  let mut disasm = Vec::with_capacity(MAX_DISASM);
+  for _ in 0..MAX_DISASM {
     let op = emu.read(pc);
     let o1 = emu.read(pc.wrapping_add(1));
     let o2 = emu.read(pc.wrapping_add(2));
     let instr = Instruction::decode(op, [o1, o2]);
-    *line = format!("{pc:04X} {op:02X} {o1:02X} {o2:02X}  {instr}");
+    // Only the bytes this instruction actually occupies.
+    let bytes = match instr.size() {
+      1 => format!("{op:02X}"),
+      2 => format!("{op:02X} {o1:02X}"),
+      _ => format!("{op:02X} {o1:02X} {o2:02X}"),
+    };
+    disasm.push(format!("{pc:04X} {bytes:<8} {instr}"));
     pc = pc.wrapping_add(u16::from(instr.size()));
   }
   let mut stack = [0u8; 32];
@@ -205,7 +217,7 @@ mod tests {
     let regs = snap.regs.expect("regs publish");
     assert_eq!(regs.pc, emu.cpu_regs().pc);
     assert_eq!(snap.sp, regs.sp);
-    assert_eq!(snap.disasm.len(), 10);
+    assert_eq!(snap.disasm.len(), MAX_DISASM);
     assert!(!snap.disasm[0].is_empty());
     // Palette index regs survive the dump untouched.
     assert_eq!(emu.read(0xFF68) & 0xBF, 0);
