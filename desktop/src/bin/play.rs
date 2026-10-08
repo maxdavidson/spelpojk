@@ -19,7 +19,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use spelpojk::Button;
-use spelpojk_desktop::{audio::AudioOut, platform, png, video};
+use spelpojk_desktop::{
+  audio::{AudioOut, MAX_FRAMES_PER_WAKE, TARGET_FRAMES},
+  platform, png, video,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
@@ -29,13 +32,6 @@ use winit::window::{Window, WindowId};
 
 /// One frame = 154 lines x 456 T-cycles.
 const FRAME_CYCLES: u64 = 154 * 456;
-
-/// Audio backlog target (~2 GB frames of source samples): produce
-/// while below it, so output tracks the device clock on any display.
-/// Per-frame production cap: spiral-of-death guard for slow hosts.
-const AUDIO_TARGET_FRAMES: usize = 2 * 740;
-/// Per-wake production cap: spiral-of-death guard for slow hosts.
-const MAX_FRAMES_PER_WAKE: u32 = 4;
 
 /// Physical-key game mapping (layout-independent).
 fn game_button(key: PhysicalKey) -> Option<Button> {
@@ -70,10 +66,18 @@ struct Play {
 impl Play {
   /// Push held buttons, run one GB frame, feed audio.
   fn tick_frame(&mut self) {
-    for (i, b) in
-      [Button::Right, Button::Left, Button::Up, Button::Down, Button::A, Button::B, Button::Select, Button::Start]
-        .iter()
-        .enumerate()
+    for (i, b) in [
+      Button::Right,
+      Button::Left,
+      Button::Up,
+      Button::Down,
+      Button::A,
+      Button::B,
+      Button::Select,
+      Button::Start,
+    ]
+    .iter()
+    .enumerate()
     {
       self.emu.set_button_pressed(*b, self.held[i]);
     }
@@ -171,7 +175,9 @@ impl ApplicationHandler for Play {
   fn about_to_wait(&mut self, elwt: &ActiveEventLoop) {
     // Device appearing later (wake/unlock, headphones) is picked up
     // without a restart.
-    if self.audio.is_none() && self.audio_retry.elapsed() > Duration::from_secs(5) {
+    if self.audio.is_none()
+      && self.audio_retry.elapsed() > Duration::from_secs(5)
+    {
       self.audio_retry = Instant::now();
       if let Some(retry) = AudioOut::try_new() {
         eprintln!("(audio output device found; sound on)");
@@ -183,7 +189,7 @@ impl ApplicationHandler for Play {
     if self.audio.is_some() {
       // Audio clock: keep the resampler fed; the device sets the pace.
       while self.audio.as_ref().expect("audio checked").queued_frames()
-        < AUDIO_TARGET_FRAMES
+        < TARGET_FRAMES
         && produced < MAX_FRAMES_PER_WAKE
       {
         self.tick_frame();
@@ -250,7 +256,9 @@ fn main() {
     wall_acc: Duration::ZERO,
     wall_last: Instant::now(),
   };
-  eprintln!("arrows=directions Z=A X=B Enter=Start Space=Select F12=shot Esc=quit");
+  eprintln!(
+    "arrows=directions Z=A X=B Enter=Start Space=Select F12=shot Esc=quit"
+  );
   EventLoop::new()
     .expect("event loop must start")
     .run_app(&mut app)

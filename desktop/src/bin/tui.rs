@@ -8,7 +8,8 @@
 //! 80-column window is plenty. Terminal keys: P = run/pause, N = step
 //! one frame, S = step one instruction, F12 = screenshot
 //! (`screenshots/tui-NNNN.png`), Q = quit.
-//! Silent (debuggers run muted); battery saves on exit.
+//! Audio plays while running and mutes while paused; battery saves on
+//! exit.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,6 +21,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 use spelpojk::Button;
+use spelpojk_desktop::audio::{AudioOut, MAX_FRAMES_PER_WAKE, TARGET_FRAMES};
 use spelpojk_desktop::dbg::{self, Control, Shared};
 use spelpojk_desktop::{platform, png, video};
 use winit::application::ApplicationHandler;
@@ -188,6 +190,7 @@ struct DbgApp {
   emu: spelpojk::Engine,
   rom_path: String,
   shared: Arc<Shared>,
+  audio: Option<AudioOut>,
   window: Option<Arc<Window>>,
   pixels: Option<pixels::Pixels<'static>>,
   held: [bool; 8],
@@ -217,7 +220,11 @@ impl DbgApp {
       self.emu.set_button_pressed(*b, self.held[i]);
     }
     self.emu.tick_cycles(FRAME_CYCLES);
-    let _ = self.emu.take_audio(); // silent: drain to bound memory
+    if let Some(audio) = &self.audio {
+      audio.push(&self.emu.take_audio());
+    } else {
+      let _ = self.emu.take_audio(); // silent: drain to bound memory
+    }
     self.frame += 1;
   }
 
@@ -323,25 +330,43 @@ impl ApplicationHandler for DbgApp {
       return;
     }
     let mut produced = false;
+    // Mute while paused (no pending steps): holding the last value
+    // would buzz, and stale backlog would burst on resume.
+    if let Some(audio) = &self.audio {
+      audio.set_muted(paused && step_f == 0 && step_i == 0);
+    }
     if step_f > 0 {
-      // Single-stepping is immediate, never wall-gated.
+      // Single-stepping is immediate, never clock-gated.
       for _ in 0..step_f.min(600) {
         self.tick_frame();
         produced = true;
       }
       self.wall_acc = Duration::ZERO;
     } else if !paused {
-      // Silent debugger: exact-GB-rate wall accumulator (no audio clock).
-      let now = Instant::now();
-      self.wall_acc += now - self.wall_last;
-      self.wall_last = now;
-      while self.wall_acc >= video::FRAME_PERIOD {
-        self.tick_frame();
-        produced = true;
-        self.wall_acc -= video::FRAME_PERIOD;
-      }
-      if self.wall_acc > 4 * video::FRAME_PERIOD {
-        self.wall_acc = Duration::ZERO;
+      if self.audio.is_some() {
+        // Audio clock: keep the resampler fed; the device sets the pace.
+        let mut n = 0u32;
+        while self.audio.as_ref().expect("audio checked").queued_frames()
+          < TARGET_FRAMES
+          && n < MAX_FRAMES_PER_WAKE
+        {
+          self.tick_frame();
+          produced = true;
+          n += 1;
+        }
+      } else {
+        // No audio clock: exact-GB-rate wall accumulator.
+        let now = Instant::now();
+        self.wall_acc += now - self.wall_last;
+        self.wall_last = now;
+        while self.wall_acc >= video::FRAME_PERIOD {
+          self.tick_frame();
+          produced = true;
+          self.wall_acc -= video::FRAME_PERIOD;
+        }
+        if self.wall_acc > 4 * video::FRAME_PERIOD {
+          self.wall_acc = Duration::ZERO;
+        }
       }
     } else if step_i > 0 {
       for _ in 0..step_i {
@@ -362,7 +387,11 @@ impl ApplicationHandler for DbgApp {
           self.emu.set_button_pressed(*b, self.held[i]);
         }
         self.emu.tick_cycles(1);
-        let _ = self.emu.take_audio();
+        if let Some(audio) = &self.audio {
+          audio.push(&self.emu.take_audio());
+        } else {
+          let _ = self.emu.take_audio();
+        }
       }
     }
 
@@ -414,6 +443,7 @@ fn main() {
     emu: platform::boot(&rom_path),
     rom_path,
     shared: shared.clone(),
+    audio: AudioOut::try_new(),
     window: None,
     pixels: None,
     held: [false; 8],
@@ -423,6 +453,9 @@ fn main() {
     wall_acc: Duration::ZERO,
     wall_last: Instant::now(),
   };
+  if app.audio.is_none() {
+    eprintln!("(no audio output device; running silent)");
+  }
   EventLoop::new()
     .expect("event loop must start")
     .run_app(&mut app)
