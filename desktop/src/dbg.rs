@@ -165,7 +165,7 @@ pub fn snapshot(
       2 => format!("{op:02X} {o1:02X}"),
       _ => format!("{op:02X} {o1:02X} {o2:02X}"),
     };
-    disasm.push(format!("{pc:04X} {bytes:<8} {instr}"));
+    disasm.push(format!("#{pc:04X} {bytes:<8}  {instr}"));
     pc = pc.wrapping_add(u16::from(instr.size()));
   }
   let mut stack = [0u8; 32];

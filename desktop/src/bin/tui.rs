@@ -72,7 +72,7 @@ fn render(frame: &mut Frame, shared: &Shared) {
   match snap.regs {
     Some(r) => {
       left.push(Line::from(format!(
-        "PC {:04X} SP {:04X} {} {}",
+        "PC #{:04X} SP #{:04X} {} {}",
         r.pc,
         r.sp,
         if r.ime { "IME" } else { "---" },
@@ -113,18 +113,22 @@ fn render(frame: &mut Frame, shared: &Shared) {
 
   let mut right: Vec<Line> = Vec::new();
   let p = snap.ppu;
+  // Labels padded to one width so values read down columns.
   right.push(Line::from(format!(
-    "LCDC {:02X} STAT {:02X} LY {:02X}",
-    p.lcdc, p.stat, p.ly,
+    "LCDC {:02X}  STAT {:02X}  LY   {:02X}  LYC  {:02X}",
+    p.lcdc, p.stat, p.ly, p.lyc,
   )));
   right.push(Line::from(format!(
-    "SCY {:02X} SCX {:02X} WY {:02X} WX {:02X}",
+    "SCY  {:02X}  SCX  {:02X}  WY   {:02X}  WX   {:02X}",
     p.scy, p.scx, p.wy, p.wx,
   )));
   right.push(Line::from(format!(
-    "BGP {:02X} O0 {:02X} O1 {:02X}",
-    p.bgp, p.obp0, p.obp1,
+    "BGP  {:02X}  OBP0 {:02X}  OBP1 {:02X}  VBK  {:02X}",
+    p.bgp, p.obp0, p.obp1, p.vbk,
   )));
+  right.push(Line::from(
+    format!("IE   {:02X}  IF   {:02X}", p.ie, p.iff,),
+  ));
   right.push(Line::from(""));
   for i in 0..8 {
     let mut spans = vec![Span::from(format!("B{i}"))];
@@ -138,7 +142,7 @@ fn render(frame: &mut Frame, shared: &Shared) {
     right.push(Line::from(spans));
   }
   right.push(Line::from(""));
-  right.push(Line::from(format!("SP {:04X}:", snap.sp)));
+  right.push(Line::from(format!("SP #{:04X}:", snap.sp)));
   for row in 0..2 {
     right.push(Line::from(
       snap.stack[row * 8..row * 8 + 8]
