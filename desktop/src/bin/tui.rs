@@ -137,10 +137,16 @@ fn render(frame: &mut Frame, shared: &Shared) {
     ));
   }
 
-  let state = if ctl.paused { "PAUSED" } else { "RUN" };
+  let state = if ctl.paused {
+    "PAUSED"
+  } else if ctl.turbo {
+    "TURBO"
+  } else {
+    "RUN"
+  };
   let status = Line::from(format!(
-    "{state} f{} | P pause N frame S instr F12 shot Q quit | {msg}",
-    snap.frame,
+    "{state} f{} {:.0}fps | P pause N frame S instr V turbo F12 shot Q quit | {msg}",
+    snap.frame, snap.fps,
   ));
   let rows = Layout::default()
     .direction(Direction::Vertical)
@@ -187,6 +193,9 @@ fn tui_thread(shared: Arc<Shared>) {
               ctl.step_instrs += 1;
             }
             KeyCode::F(12) if !repeat => ctl.screenshot = true,
+            KeyCode::Char('v' | 'V') if !repeat => {
+              ctl.turbo = !ctl.turbo;
+            }
             KeyCode::Char('q' | 'Q') if !repeat => ctl.quit = true,
             _ => {}
           }
@@ -212,7 +221,10 @@ struct DbgApp {
   frame: u64,
   shots: u32,
   shot: Vec<u8>,
-  /// Silent-debugger pacing: exact-GB-rate wall accumulator.
+  turbo_applied: bool,
+  fps_frames: u32,
+  fps_mark: Instant,
+  fps: f32,
   wall_acc: Duration,
   wall_last: Instant,
 }
@@ -330,6 +342,9 @@ impl ApplicationHandler for DbgApp {
               ctl.paused = true;
               ctl.step_instrs += 1;
             }
+            PhysicalKey::Code(WKey::KeyV) if !repeat => {
+              ctl.turbo = !ctl.turbo;
+            }
             PhysicalKey::Code(WKey::F12) if !repeat => {
               ctl.screenshot = true;
             }
@@ -357,13 +372,14 @@ impl ApplicationHandler for DbgApp {
   }
 
   fn about_to_wait(&mut self, elwt: &ActiveEventLoop) {
-    let (paused, step_f, step_i, shot, quit) = {
+    let (paused, step_f, step_i, shot, turbo, quit) = {
       let mut ctl = self.shared.ctl.lock().expect("control lock must not fail");
       let out = (
         ctl.paused,
         ctl.step_frames,
         ctl.step_instrs,
         ctl.screenshot,
+        ctl.turbo,
         ctl.quit,
       );
       ctl.step_frames = 0;
@@ -375,13 +391,38 @@ impl ApplicationHandler for DbgApp {
       elwt.exit();
       return;
     }
+    // Apply present-mode switches (V key, either window).
+    if turbo != self.turbo_applied {
+      self.turbo_applied = turbo;
+      if let Some(pixels) = &mut self.pixels {
+        use pixels::wgpu::PresentMode;
+        pixels.set_present_mode(if turbo {
+          PresentMode::AutoNoVsync
+        } else {
+          PresentMode::AutoVsync
+        });
+        let mut msg =
+          self.shared.msg.lock().expect("status lock must not fail");
+        *msg = format!(
+          "turbo {}: {} present",
+          if turbo { "on" } else { "off" },
+          video::present_name(pixels.present_mode())
+        );
+      }
+    }
     let mut produced = false;
     // Mute while paused (no pending steps): holding the last value
     // would buzz, and stale backlog would burst on resume.
     if let Some(audio) = &self.audio {
       audio.set_muted(paused && step_f == 0 && step_i == 0);
     }
-    if step_f > 0 {
+    if turbo {
+      // Turbo: no clock at all, as many frames as fit per wake.
+      for _ in 0..4 * MAX_FRAMES_PER_WAKE {
+        self.tick_frame();
+        produced = true;
+      }
+    } else if step_f > 0 {
       // Single-stepping is immediate, never clock-gated.
       for _ in 0..step_f.min(600) {
         self.tick_frame();
@@ -446,8 +487,23 @@ impl ApplicationHandler for DbgApp {
     }
 
     // Publish for the TUI; skip (don't block) if it is mid-render.
+    // The fps counter rides along: per-second frame count, zeroed
+    // while paused.
+    if produced {
+      self.fps_frames += 1;
+    }
+    let mark_elapsed = self.fps_mark.elapsed();
+    if mark_elapsed >= Duration::from_secs(1) {
+      self.fps = self.fps_frames as f32 / mark_elapsed.as_secs_f32();
+      self.fps_frames = 0;
+      self.fps_mark = Instant::now();
+    }
+    if paused && step_f == 0 && step_i == 0 {
+      self.fps = 0.0;
+    }
     if let Ok(mut snap) = self.shared.snap.try_lock() {
       *snap = dbg::snapshot(&mut self.emu, self.frame);
+      snap.fps = self.fps;
     }
 
     if produced {
@@ -455,11 +511,12 @@ impl ApplicationHandler for DbgApp {
         video::blit_bgr555(pixels.frame_mut(), &self.emu.framebuffer().pixels);
         window.request_redraw();
       }
-    } else {
+    } else if !turbo {
       // Nothing produced (paused / frame not due): yield briefly
       // instead of spinning. Self-driven: never wait on the OS for
       // the next wakeup (with ControlFlow::Wait the loop only
       // advances on window events).
+      // (Turbo never sleeps: it always produces above.)
       std::thread::sleep(Duration::from_millis(1));
     }
     elwt.set_control_flow(winit::event_loop::ControlFlow::Poll);
@@ -496,6 +553,10 @@ fn main() {
     frame: 0,
     shots: 0,
     shot: vec![0u8; 160 * 144 * 3],
+    turbo_applied: false,
+    fps_frames: 0,
+    fps_mark: Instant::now(),
+    fps: 0.0,
     wall_acc: Duration::ZERO,
     wall_last: Instant::now(),
   };

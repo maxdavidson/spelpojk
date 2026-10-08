@@ -50,6 +50,8 @@ pub struct PpuRegs {
 pub struct DebugSnapshot {
   /// Emulated frames since boot.
   pub frame: u64,
+  /// Measured emulation rate (frames/sec, per-second counter).
+  pub fps: f32,
   /// CPU registers (`None` before the first publish).
   pub regs: Option<CpuRegs>,
   /// Disassembly at PC (bank-correct bus reads).
@@ -79,6 +81,8 @@ pub struct Control {
   pub step_instrs: u32,
   /// TUI asked the emu thread to dump a screenshot.
   pub screenshot: bool,
+  /// Turbo: uncapped emulation plus no-vsync present (fast as possible).
+  pub turbo: bool,
   /// Either side wants out; both threads break their loops.
   pub quit: bool,
 }
@@ -163,6 +167,7 @@ pub fn snapshot(emu: &mut Engine, frame: u64) -> DebugSnapshot {
   }
   DebugSnapshot {
     frame,
+    fps: 0.0,
     regs: Some(regs),
     disasm,
     ppu: PpuRegs {

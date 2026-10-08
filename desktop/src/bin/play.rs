@@ -3,7 +3,7 @@
 //! Usage: play <rom>
 //! Keys: arrows = directions, Z = A, X = B, Enter = Start,
 //! Space = Select, F12 = screenshot (`screenshots/play-NNNN.png`),
-//! Esc = quit.
+//! V = turbo (uncapped plus no-vsync), Esc = quit.
 //!
 //! Video is `pixels` (winit + wgpu): mailbox present mode where the
 //! driver offers it (tear-free, VRR-friendly), vsync fallback
@@ -58,6 +58,8 @@ struct Play {
   shots: u32,
   shot: Vec<u8>,
   audio_retry: Instant,
+  /// Turbo: uncapped emulation plus no-vsync present (V key).
+  turbo: bool,
   /// Wall-clock fallback pacing (no audio device only).
   wall_acc: Duration,
   wall_last: Instant,
@@ -105,6 +107,28 @@ impl Play {
       Err(e) => eprintln!("screenshot failed: {e}"),
     }
     self.shots += 1;
+  }
+  /// V toggles turbo: uncapped emulation plus no-vsync present.
+  fn set_turbo(&mut self, turbo: bool) {
+    if turbo == self.turbo {
+      return;
+    }
+    self.turbo = turbo;
+    if let Some(pixels) = &mut self.pixels {
+      use pixels::wgpu::PresentMode;
+      pixels.set_present_mode(if turbo {
+        PresentMode::AutoNoVsync
+      } else {
+        PresentMode::AutoVsync
+      });
+      eprintln!(
+        "(turbo {}: {} present)",
+        if turbo { "on" } else { "off" },
+        video::present_name(pixels.present_mode())
+      );
+    } else {
+      eprintln!("(turbo {})", if turbo { "on" } else { "off" });
+    }
   }
 }
 
@@ -161,6 +185,10 @@ impl ApplicationHandler for Play {
           PhysicalKey::Code(KeyCode::F12) if pressed && !event.repeat => {
             self.screenshot();
           }
+          PhysicalKey::Code(KeyCode::KeyV) if pressed && !event.repeat => {
+            let turbo = !self.turbo;
+            self.set_turbo(turbo);
+          }
           _ => {
             if let Some(b) = game_button(event.physical_key) {
               self.held[b as usize] = pressed;
@@ -186,7 +214,14 @@ impl ApplicationHandler for Play {
     }
 
     let mut produced = 0u32;
-    if self.audio.is_some() {
+    if self.turbo {
+      // Turbo: no clock at all, as many frames as fit per wake. The
+      // audio backlog cap drops the oldest, so memory stays bounded.
+      while produced < 4 * MAX_FRAMES_PER_WAKE {
+        self.tick_frame();
+        produced += 1;
+      }
+    } else if self.audio.is_some() {
       // Audio clock: keep the resampler fed; the device sets the pace.
       while self.audio.as_ref().expect("audio checked").queued_frames()
         < TARGET_FRAMES
@@ -253,11 +288,12 @@ fn main() {
     shots: 0,
     shot: vec![0u8; 160 * 144 * 3],
     audio_retry: Instant::now(),
+    turbo: false,
     wall_acc: Duration::ZERO,
     wall_last: Instant::now(),
   };
   eprintln!(
-    "arrows=directions Z=A X=B Enter=Start Space=Select F12=shot Esc=quit"
+    "arrows=directions Z=A X=B Enter=Start Space=Select F12=shot V=turbo Esc=quit"
   );
   EventLoop::new()
     .expect("event loop must start")

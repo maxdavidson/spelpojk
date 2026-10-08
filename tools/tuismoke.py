@@ -51,6 +51,9 @@ send('n')  # step one frame
 send('s')  # step one instruction
 send('\x1b[24~')  # F12 screenshot
 send('p')  # resume
+send('v')  # turbo on
+drain(1.5)
+send('v')  # turbo off
 drain(1.0)
 send('q')  # quit
 drain(1.0)
