@@ -7,7 +7,8 @@
 //! crosses the boundary as data or as an injected trait:
 //!
 //! - video: [`Engine::framebuffer`] (BGR555 words, read out)
-//! - audio: [`Engine::take_audio`] (44.1 kHz mono `i16`, drained)
+//! - audio: [`Engine::take_audio`] (44.1 kHz stereo `i16`, L,R
+//!   interleaved, drained)
 //! - input: [`Engine::set_button_pressed`] (pushed in)
 //! - time: [`RealTimeClock`] (injected via [`Engine::set_clock`];
 //!   the core default is [`FrozenClock`])
@@ -222,8 +223,9 @@ impl Engine {
     self.serial.take_output().into()
   }
 
-  /// Drain mixed mono audio (44.1 kHz i16) accumulated since the last
-  /// call. Frontends call this once per frame (~735 samples).
+  /// Drain mixed stereo audio (44.1 kHz `i16`, L,R interleaved)
+  /// accumulated since the last call. Frontends call this once per frame
+  /// (~735 frames).
   pub fn take_audio(&mut self) -> Box<[i16]> {
     self.apu.take_samples().into()
   }

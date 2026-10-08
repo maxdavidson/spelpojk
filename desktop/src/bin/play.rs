@@ -25,37 +25,45 @@ const FPS_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// Construction never fails the frontend: no device yields `None` and
 /// the game runs silent. Otherwise the stream adapts to the device's
 /// own channel count, sample rate (linear resample from the APU's
-/// 44.1 kHz mono), and sample format. Underruns hold the last value.
+/// 44.1 kHz stereo), and sample format. Underruns hold the last value.
 struct AudioOut {
   state: Arc<Mutex<AudioState>>,
   _stream: Stream,
 }
 
-/// Resampler state: 44.1 kHz mono source samples plus the fractional
-/// position between the last consumed sample (`prev`) and the queue.
+/// Resampler state: 44.1 kHz stereo source frames (L,R interleaved)
+/// plus the fractional position between the last consumed frame (`prev`)
+/// and the queue.
 struct AudioState {
   samples: VecDeque<i16>,
-  prev: i16,
+  prev: [i16; 2],
   frac: f64,
-  /// Source samples per output frame: `44_100` / device rate.
+  /// Source frames per output frame: `44_100` / device rate.
   step: f64,
   channels: usize,
 }
 
-/// Next mono frame in [-1, 1]: linear interpolation between `prev`
+/// Next stereo frame in [-1, 1]: linear interpolation between `prev`
 /// and the queue head, holding on underrun. The `f64` position reads
 /// as `f32` here; sub-ULP precision there is inaudible.
-#[allow(clippy::cast_possible_truncation)]
-fn next_mono(state: &mut AudioState) -> f32 {
+fn next_frame(state: &mut AudioState) -> [f32; 2] {
   while state.frac >= 1.0 {
-    state.prev = state.samples.pop_front().unwrap_or(state.prev);
+    state.prev[0] = state.samples.pop_front().unwrap_or(state.prev[0]);
+    state.prev[1] = state.samples.pop_front().unwrap_or(state.prev[1]);
     state.frac -= 1.0;
   }
-  let cur = state.samples.front().copied().unwrap_or(state.prev);
-  let v = f32::from(state.prev)
-    + (f32::from(cur) - f32::from(state.prev)) * state.frac as f32;
+  let cur = [
+    state.samples.get(0).copied().unwrap_or(state.prev[0]),
+    state.samples.get(1).copied().unwrap_or(state.prev[1]),
+  ];
+  let prev = state.prev;
+  let mix = |i: usize| {
+    f32::from(prev[i])
+      + (f32::from(cur[i]) - f32::from(prev[i])) * state.frac as f32
+  };
+  let out = [mix(0) / 32_768.0, mix(1) / 32_768.0];
   state.frac += state.step;
-  v / 32_768.0
+  out
 }
 
 impl AudioOut {
@@ -77,7 +85,7 @@ impl AudioOut {
     };
     let state = Arc::new(Mutex::new(AudioState {
       samples: VecDeque::new(),
-      prev: 0,
+      prev: [0, 0],
       frac: 0.0,
       step: 44_100.0 / f64::from(rate),
       channels,
@@ -117,9 +125,17 @@ impl AudioOut {
               let mut st =
                 producer.lock().expect("audio queue lock must not fail");
               for frame in data.chunks_mut(channels) {
-                let v = conv(next_mono(&mut st));
-                for s in frame.iter_mut() {
-                  *s = v;
+                let [l, r] = next_frame(&mut st);
+                for (i, s) in frame.iter_mut().enumerate() {
+                  // Stereo device: L,R. Mono or extra channels get the
+                  // downmixed average.
+                  let v = match (channels, i) {
+                    (1, _) => (l + r) * 0.5,
+                    (_, 0) => l,
+                    (_, 1) => r,
+                    _ => (l + r) * 0.5,
+                  };
+                  *s = conv(v);
                 }
               }
             },
@@ -138,16 +154,17 @@ impl AudioOut {
     let stream = build(&config)?;
     stream.play().ok()?;
     eprintln!(
-      "(audio on: device {channels}ch {rate}Hz <- core 44.1kHz mono)"
+      "(audio on: device {channels}ch {rate}Hz <- core 44.1kHz stereo)"
     );
     Some(Self { state, _stream: stream })
   }
 
-  /// Queue a frame's samples; drops the oldest past ~1 s of backlog so
-  /// a stalled consumer cannot grow memory without bound.
+  /// Queue a frame's samples (L,R interleaved); drops the oldest past
+  /// ~1 s of backlog so a stalled consumer cannot grow memory without
+  /// bound.
   fn push(&self, samples: &[i16]) {
     let mut st = self.state.lock().expect("audio queue lock must not fail");
-    while st.samples.len() > 44_100 {
+    while st.samples.len() > 2 * 44_100 {
       st.samples.pop_front();
     }
     st.samples.extend(samples);

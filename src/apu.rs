@@ -99,12 +99,15 @@ pub(crate) struct APU {
   /// Noise LFSR (15-bit) and master-clock accumulator toward the next step.
   lfsr: u16,
   noise_m_acc: u32,
-  /// Mixerhos: running sum/count for the current output sample window.
-  mix_sum: u32,
+  /// Mixer: running sums/count for the current output sample window,
+  /// kept per side (no downmixing: frontends receive true stereo).
+  mix_sum_l: u32,
+  mix_sum_r: u32,
   mix_count: u32,
   /// Resample accumulator: `44_100` Hz out of `4_194_304` T-cycles.
   res_acc: u32,
-  /// Mixed mono samples (44.1 kHz i16) since the last drain.
+  /// Mixed stereo frames (44.1 kHz `i16` L,R interleaved) since the
+  /// last drain.
   samples: Vec<i16>,
 }
 
@@ -154,7 +157,8 @@ impl APU {
       sq_timer: [0u32; 2],
       lfsr: 0x7FFF,
       noise_m_acc: 0,
-      mix_sum: 0,
+      mix_sum_l: 0,
+      mix_sum_r: 0,
       mix_count: 0,
       res_acc: 0,
       samples: Vec::new(),
@@ -312,7 +316,8 @@ impl APU {
           self.wave_buf = 0;
           // Drop any unsent mixed audio; the mixer restarts from silence.
           self.samples.clear();
-          self.mix_sum = 0;
+          self.mix_sum_l = 0;
+          self.mix_sum_r = 0;
           self.mix_count = 0;
           self.res_acc = 0;
         }
@@ -737,9 +742,9 @@ impl APU {
   }
 
   /// Mix one T-cycle into the resampler: NR51 routes each channel to
-  /// left/right, NR50 scales each side 0-7. Mono is the sum of both
-  /// sides, normalized so full-scale (2 x 4ch x 15 x 7 = 1680) maps
-  /// to i16 full-scale.
+  /// left/right, NR50 scales each side 0-7. Each side is emitted
+  /// discretely (stereo, no downmix), normalized so per-side full-scale
+  /// (4ch x 15 x 7 = 420) maps to i16 full-scale.
   fn mix_one(&mut self) {
     let nr50 = self.regs[Self::idx(0xFF24)];
     let nr51 = self.regs[Self::idx(0xFF25)];
@@ -754,18 +759,23 @@ impl APU {
         left += d;
       }
     }
-    let mono = left * u32::from((nr50 >> 4) & 7) + right * u32::from(nr50 & 7);
-    self.mix_sum += mono;
+    self.mix_sum_l += left * u32::from((nr50 >> 4) & 7);
+    self.mix_sum_r += right * u32::from(nr50 & 7);
     self.mix_count += 1;
     self.res_acc += 44_100;
     while self.res_acc >= 4_194_304 {
       self.res_acc -= 4_194_304;
-      let avg = self.mix_sum / self.mix_count.max(1);
-      self.mix_sum = 0;
+      let n = self.mix_count.max(1);
+      let avg_l = self.mix_sum_l / n;
+      let avg_r = self.mix_sum_r / n;
+      self.mix_sum_l = 0;
+      self.mix_sum_r = 0;
       self.mix_count = 0;
-      // `avg` cannot exceed 1680, so this always fits; saturate anyway.
-      let s = i16::try_from(avg * 32_767 / 1680).unwrap_or(i16::MAX);
-      self.samples.push(s);
+      // Each `avg` cannot exceed 420, so this always fits; saturate anyway.
+      let l = i16::try_from(avg_l * 32_767 / 420).unwrap_or(i16::MAX);
+      let r = i16::try_from(avg_r * 32_767 / 420).unwrap_or(i16::MAX);
+      self.samples.push(l);
+      self.samples.push(r);
     }
   }
 
@@ -782,8 +792,9 @@ impl APU {
     }
   }
 
-  /// Drain mixed mono samples (44.1 kHz i16) accumulated since the
-  /// last call. Frontends call this once per frame (~735 samples).
+  /// Drain mixed stereo frames (44.1 kHz `i16`, L,R interleaved)
+  /// accumulated since the last call. Frontends call this once per frame
+  /// (~735 frames).
   pub fn take_samples(&mut self) -> Vec<i16> {
     std::mem::take(&mut self.samples)
   }
@@ -1074,13 +1085,16 @@ mod tests {
     let mut bus = h.bus();
     power(&mut bus);
     let samples = square_440(&mut bus);
-    assert_eq!(samples.len(), 44_100);
-    let n = i64::try_from(samples.len()).expect("sample count fits");
-    let mean = samples.iter().map(|s| i64::from(*s)).sum::<i64>() / n;
+    // Stereo L,R interleaved: one second is 2 x 44_100 i16.
+    assert_eq!(samples.len(), 2 * 44_100);
+    // NR51 routes to both sides identically, so analyze the left channel.
+    let left: Vec<i16> = samples.iter().step_by(2).copied().collect();
+    let n = i64::try_from(left.len()).expect("sample count fits");
+    let mean = left.iter().map(|s| i64::from(*s)).sum::<i64>() / n;
     // Count mean crossings: 440 Hz square => ~880/second.
     let mut crossings = 0u32;
-    let mut above = i64::from(samples[0]) > mean;
-    for s in samples.iter().skip(1) {
+    let mut above = i64::from(left[0]) > mean;
+    for s in left.iter().skip(1) {
       let now = i64::from(*s) > mean;
       if now != above {
         crossings += 1;
@@ -1091,6 +1105,27 @@ mod tests {
       (860..=900).contains(&crossings),
       "expected ~880 crossings, got {crossings}"
     );
+  }
+
+  #[test]
+  fn stereo_panning_keeps_sides_discrete() {
+    let mut h = harness();
+    let mut bus = h.bus();
+    power(&mut bus);
+    bus.write(0xFF25, 0x20); // CH2 to left only (bit 5)
+    bus.write(0xFF16, 0x80); // 50% duty
+    bus.write(0xFF17, 0xF0); // vol 15, constant
+    bus.write(0xFF18, 0xD6);
+    bus.write(0xFF19, 0x86); // trigger, length off
+    for _ in 0..16 {
+      bus.apu.tick(TCycles(4096));
+    }
+    let s = bus.apu.take_samples();
+    assert!(!s.is_empty() && s.len() % 2 == 0);
+    let left: Vec<i16> = s.iter().step_by(2).copied().collect();
+    let right: Vec<i16> = s.iter().skip(1).step_by(2).copied().collect();
+    assert!(right.iter().all(|v| *v == 0), "right side must be silent");
+    assert!(left.iter().any(|v| *v != 0), "left side must carry signal");
   }
 
   #[test]
