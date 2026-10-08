@@ -1,21 +1,19 @@
-//! Interactive debugger: minifb video window plus a terminal pane
+//! Interactive debugger: pixels video window plus a terminal pane
 //! with live internals.
 //!
 //! Usage: tui <rom>
 //! Video runs in its own window (arrows, Z = A, X = B, Enter = Start,
-//! Space = Select, Esc = quit, like `play`); the terminal shows CPU
-//! registers, disassembly at PC, PPU registers, palettes, and stack.
-//! Terminal keys: P = run/pause, N = step one frame, S = step one
-//! instruction, F12 = screenshot (`screenshots/tui-NNNN.png`), Q = quit.
-//! The terminal only renders text, so a normal 80-column window is
-//! plenty; emulation pace never waits on terminal redraws. Silent
-//! (debuggers run muted); battery saves on exit.
+//! Space = Select, Esc = quit); the terminal shows CPU registers,
+//! disassembly at PC, PPU registers, palettes, and stack — a normal
+//! 80-column window is plenty. Terminal keys: P = run/pause, N = step
+//! one frame, S = step one instruction, F12 = screenshot
+//! (`screenshots/tui-NNNN.png`), Q = quit.
+//! Silent (debuggers run muted); battery saves on exit.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
-use minifb::{Key, Scale, Window, WindowOptions};
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
@@ -23,11 +21,30 @@ use ratatui::widgets::{Block, Borders, Paragraph};
 use ratatui::Frame;
 use spelpojk::Button;
 use spelpojk_desktop::dbg::{self, Control, Shared};
-use spelpojk_desktop::{platform, png};
+use spelpojk_desktop::{platform, png, video};
+use winit::application::ApplicationHandler;
+use winit::event::{ElementState, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{KeyCode as WKey, PhysicalKey};
+use winit::window::Window;
 
-/// One frame = 154 lines x 456 T-cycles, paced to ~60 fps while running.
+/// One frame = 154 lines x 456 T-cycles.
 const FRAME_CYCLES: u64 = 154 * 456;
-const FPS_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
+
+/// Physical-key game mapping (layout-independent).
+fn game_button(key: PhysicalKey) -> Option<Button> {
+  match key {
+    PhysicalKey::Code(WKey::ArrowRight) => Some(Button::Right),
+    PhysicalKey::Code(WKey::ArrowLeft) => Some(Button::Left),
+    PhysicalKey::Code(WKey::ArrowUp) => Some(Button::Up),
+    PhysicalKey::Code(WKey::ArrowDown) => Some(Button::Down),
+    PhysicalKey::Code(WKey::KeyZ) => Some(Button::A),
+    PhysicalKey::Code(WKey::KeyX) => Some(Button::B),
+    PhysicalKey::Code(WKey::Enter) => Some(Button::Start),
+    PhysicalKey::Code(WKey::Space) => Some(Button::Select),
+    _ => None,
+  }
+}
 
 /// BGR555 word to terminal RGB.
 fn rgb555(pixel: u16) -> Color {
@@ -45,8 +62,10 @@ fn render(frame: &mut Frame, shared: &Shared) {
   let ctl = shared.ctl.lock().expect("control lock must not fail");
   let msg = shared.msg.lock().expect("status lock must not fail");
   if area.width < 64 || area.height < 34 {
-    frame
-      .render_widget(Paragraph::new("terminal too small (want ~64x34)"), area);
+    frame.render_widget(
+      Paragraph::new("terminal too small (want ~64x34)"),
+      area,
+    );
     return;
   }
   let mut lines: Vec<Line> = Vec::new();
@@ -154,13 +173,194 @@ fn tui_thread(shared: Arc<Shared>) {
   ratatui::restore();
 }
 
-/// BGR555 pixel to 0x00RRGGBB (same expansion as `play`).
-fn to_rgb(pixel: u16) -> u32 {
-  let r = u32::from(pixel & 0x1F);
-  let g = u32::from((pixel >> 5) & 0x1F);
-  let b = u32::from((pixel >> 10) & 0x1F);
-  let expand = |c: u32| (c << 3) | (c >> 2);
-  (expand(r) << 16) | (expand(g) << 8) | expand(b)
+struct DbgApp {
+  emu: spelpojk::Engine,
+  rom_path: String,
+  shared: Arc<Shared>,
+  window: Option<Arc<Window>>,
+  pixels: Option<pixels::Pixels<'static>>,
+  held: [bool; 8],
+  frame: u64,
+  shots: u32,
+  shot: Vec<u8>,
+  /// Silent-debugger pacing: exact-GB-rate wall accumulator.
+  wall_acc: Duration,
+  wall_last: Instant,
+}
+
+impl DbgApp {
+  fn tick_frame(&mut self) {
+    for (i, b) in
+      [Button::Right, Button::Left, Button::Up, Button::Down, Button::A, Button::B, Button::Select, Button::Start]
+        .iter()
+        .enumerate()
+    {
+      self.emu.set_button_pressed(*b, self.held[i]);
+    }
+    self.emu.tick_cycles(FRAME_CYCLES);
+    let _ = self.emu.take_audio(); // silent: drain to bound memory
+    self.frame += 1;
+  }
+
+  fn screenshot(&mut self) {
+    std::fs::create_dir_all("screenshots").ok();
+    for (i, pixel) in self.emu.framebuffer().pixels.iter().enumerate() {
+      let expand = |c: u16| (((c << 3) | (c >> 2)) & 0xFF) as u8;
+      self.shot[i * 3] = expand(pixel & 0x1F);
+      self.shot[i * 3 + 1] = expand((pixel >> 5) & 0x1F);
+      self.shot[i * 3 + 2] = expand((pixel >> 10) & 0x1F);
+    }
+    let path = format!("screenshots/tui-{:04}.png", self.shots);
+    let mut msg = self.shared.msg.lock().expect("status lock must not fail");
+    match png::write_png(&path, 160, 144, &self.shot) {
+      Ok(()) => *msg = format!("wrote {path}"),
+      Err(e) => *msg = format!("screenshot failed: {e}"),
+    }
+    self.shots += 1;
+  }
+}
+
+impl ApplicationHandler for DbgApp {
+  fn resumed(&mut self, elwt: &ActiveEventLoop) {
+    if self.window.is_some() {
+      return;
+    }
+    let window = Arc::new(
+      elwt
+        .create_window(
+          Window::default_attributes()
+            .with_title("spelpojk dbg")
+            .with_inner_size(winit::dpi::LogicalSize::new(
+              video::WIDTH * video::SCALE,
+              video::HEIGHT * video::SCALE,
+            )),
+        )
+        .expect("failed to open window"),
+    );
+    let (pixels, mode) = video::build_pixels(&window);
+    {
+      let mut msg = self.shared.msg.lock().expect("status lock must not fail");
+      *msg = format!("video: {mode} present");
+    }
+    self.pixels = Some(pixels);
+    self.window = Some(window);
+    self.wall_last = Instant::now();
+  }
+
+  fn window_event(
+    &mut self,
+    elwt: &ActiveEventLoop,
+    _id: winit::window::WindowId,
+    event: WindowEvent,
+  ) {
+    match event {
+      WindowEvent::CloseRequested => elwt.exit(),
+      WindowEvent::Resized(size) => {
+        if let Some(pixels) = &mut self.pixels {
+          pixels
+            .resize_surface(size.width, size.height)
+            .expect("surface must resize");
+        }
+      }
+      WindowEvent::RedrawRequested => {
+        if let Some(pixels) = &mut self.pixels {
+          if pixels.render().is_err() {
+            elwt.exit();
+          }
+        }
+      }
+      WindowEvent::KeyboardInput { event, .. } => {
+        let pressed = event.state == ElementState::Pressed;
+        match event.physical_key {
+          PhysicalKey::Code(WKey::Escape) if pressed => elwt.exit(),
+          _ => {
+            if let Some(b) = game_button(event.physical_key) {
+              self.held[b as usize] = pressed;
+            }
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+
+  fn about_to_wait(&mut self, elwt: &ActiveEventLoop) {
+    let (paused, step_f, step_i, shot, quit) = {
+      let mut ctl = self.shared.ctl.lock().expect("control lock must not fail");
+      let out =
+        (ctl.paused, ctl.step_frames, ctl.step_instrs, ctl.screenshot, ctl.quit);
+      ctl.step_frames = 0;
+      ctl.step_instrs = 0;
+      ctl.screenshot = false;
+      out
+    };
+    if quit {
+      elwt.exit();
+      return;
+    }
+    let mut produced = false;
+    if step_f > 0 {
+      // Single-stepping is immediate, never wall-gated.
+      for _ in 0..step_f.min(600) {
+        self.tick_frame();
+        produced = true;
+      }
+      self.wall_acc = Duration::ZERO;
+    } else if !paused {
+      // Silent debugger: exact-GB-rate wall accumulator (no audio clock).
+      let now = Instant::now();
+      self.wall_acc += now - self.wall_last;
+      self.wall_last = now;
+      while self.wall_acc >= video::FRAME_PERIOD {
+        self.tick_frame();
+        produced = true;
+        self.wall_acc -= video::FRAME_PERIOD;
+      }
+      if self.wall_acc > 4 * video::FRAME_PERIOD {
+        self.wall_acc = Duration::ZERO;
+      }
+    } else if step_i > 0 {
+      for _ in 0..step_i {
+        // Shorter than any instruction: exactly one runs each tick.
+        for (i, b) in
+          [Button::Right, Button::Left, Button::Up, Button::Down, Button::A, Button::B, Button::Select, Button::Start]
+            .iter()
+            .enumerate()
+        {
+          self.emu.set_button_pressed(*b, self.held[i]);
+        }
+        self.emu.tick_cycles(1);
+        let _ = self.emu.take_audio();
+      }
+    }
+
+    if shot {
+      self.screenshot();
+    }
+
+    // Publish for the TUI; skip (don't block) if it is mid-render.
+    if let Ok(mut snap) = self.shared.snap.try_lock() {
+      *snap = dbg::snapshot(&mut self.emu, self.frame);
+    }
+
+    if produced {
+      if let (Some(pixels), Some(window)) = (&mut self.pixels, &self.window) {
+        video::blit_bgr555(pixels.frame_mut(), &self.emu.framebuffer().pixels);
+        window.request_redraw();
+      }
+    } else {
+      // Nothing produced (paused / frame not due): yield briefly
+      // instead of spinning. Self-driven: never wait on the OS for
+      // the next wakeup (with ControlFlow::Wait the loop only
+      // advances on window events).
+      std::thread::sleep(Duration::from_millis(1));
+    }
+    elwt.set_control_flow(winit::event_loop::ControlFlow::Poll);
+  }
+
+  fn exiting(&mut self, _elwt: &ActiveEventLoop) {
+    platform::save_battery(&self.emu, &self.rom_path);
+  }
 }
 
 fn main() {
@@ -178,113 +378,26 @@ fn main() {
   let tui_shared = shared.clone();
   let tui_handle = std::thread::spawn(move || tui_thread(tui_shared));
 
-  // Emulation + video stay on the main thread (minifb requires it).
-  let mut emu = platform::boot(&rom_path);
-  let mut window = Window::new(
-    "spelpojk dbg",
-    160,
-    144,
-    WindowOptions {
-      scale: Scale::X4,
-      ..WindowOptions::default()
-    },
-  )
-  .expect("failed to open window");
-  let mut buffer = vec![0u32; 160 * 144];
-  let keys = [
-    (Key::Right, Button::Right),
-    (Key::Left, Button::Left),
-    (Key::Up, Button::Up),
-    (Key::Down, Button::Down),
-    (Key::Z, Button::A),
-    (Key::X, Button::B),
-    (Key::Enter, Button::Start),
-    (Key::Space, Button::Select),
-  ];
-  let mut frame = 0u64;
-  let mut shots = 0u32;
-  let mut rgb = vec![0u8; 160 * 144 * 3];
+  let mut app = DbgApp {
+    emu: platform::boot(&rom_path),
+    rom_path,
+    shared: shared.clone(),
+    window: None,
+    pixels: None,
+    held: [false; 8],
+    frame: 0,
+    shots: 0,
+    shot: vec![0u8; 160 * 144 * 3],
+    wall_acc: Duration::ZERO,
+    wall_last: Instant::now(),
+  };
+  EventLoop::new()
+    .expect("event loop must start")
+    .run_app(&mut app)
+    .expect("event loop must run");
 
-  loop {
-    // Control snapshot, taken once per iteration so a pause quirk
-    // can't wedge the loop between lock and action.
-    let (paused, step_f, step_i, shot, quit) = {
-      let mut ctl = shared.ctl.lock().expect("control lock must not fail");
-      let out = (
-        ctl.paused,
-        ctl.step_frames,
-        ctl.step_instrs,
-        ctl.screenshot,
-        ctl.quit,
-      );
-      ctl.step_frames = 0;
-      ctl.step_instrs = 0;
-      ctl.screenshot = false;
-      out
-    };
-    if quit || !window.is_open() {
-      shared.ctl.lock().expect("control lock must not fail").quit = true;
-      break;
-    }
-    for (key, button) in &keys {
-      emu.set_button_pressed(*button, window.is_key_down(*key));
-    }
-    // Esc in the video window quits like `play`.
-    if window.is_key_down(Key::Escape) {
-      shared.ctl.lock().expect("control lock must not fail").quit = true;
-      break;
-    }
-
-    let frame_start = Instant::now();
-    if !paused || step_f > 0 {
-      emu.tick_cycles(FRAME_CYCLES);
-      let _ = emu.take_audio(); // silent debugger: drain to bound memory
-      frame += 1;
-    } else if step_i > 0 {
-      for _ in 0..step_i {
-        emu.tick_cycles(1); // shorter than any instruction: exactly one runs
-      }
-      let _ = emu.take_audio();
-    }
-
-    if shot {
-      std::fs::create_dir_all("screenshots").ok();
-      for (i, pixel) in emu.framebuffer().pixels.iter().enumerate() {
-        let p = to_rgb(*pixel);
-        rgb[i * 3] = (p >> 16) as u8;
-        rgb[i * 3 + 1] = (p >> 8) as u8;
-        rgb[i * 3 + 2] = p as u8;
-      }
-      let path = format!("screenshots/tui-{shots:04}.png");
-      let mut msg = shared.msg.lock().expect("status lock must not fail");
-      match png::write_png(&path, 160, 144, &rgb) {
-        Ok(()) => *msg = format!("wrote {path}"),
-        Err(e) => *msg = format!("screenshot failed: {e}"),
-      }
-      shots += 1;
-    }
-
-    // Publish for the TUI; skip (don't block) if it is mid-render.
-    if let Ok(mut snap) = shared.snap.try_lock() {
-      *snap = dbg::snapshot(&mut emu, frame);
-    }
-
-    for (i, pixel) in emu.framebuffer().pixels.iter().enumerate() {
-      buffer[i] = to_rgb(*pixel);
-    }
-    if window.update_with_buffer(&buffer, 160, 144).is_err() {
-      break;
-    }
-
-    let elapsed = frame_start.elapsed();
-    if elapsed < FPS_INTERVAL {
-      std::thread::sleep(FPS_INTERVAL - elapsed);
-    }
-  }
-
-  // Tell the TUI to wrap up (window closed from this side), then join
-  // it so the terminal is restored before we print anything else.
+  // Event loop ended here (window closed / Esc / TUI quit): wrap up the
+  // terminal side, then join it before printing anything else.
   shared.ctl.lock().expect("control lock must not fail").quit = true;
   tui_handle.join().expect("tui thread must not fail");
-  platform::save_battery(&emu, &rom_path);
 }

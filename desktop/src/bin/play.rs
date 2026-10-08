@@ -1,276 +1,258 @@
-//! Playable frontend: window + keyboard + 60 fps pacing + audio.
+//! Playable frontend: window + keyboard + audio.
 //!
 //! Usage: play <rom>
 //! Keys: arrows = directions, Z = A, X = B, Enter = Start,
 //! Space = Select, F12 = screenshot (`screenshots/play-NNNN.png`),
 //! Esc = quit.
 //!
+//! Video is `pixels` (winit + wgpu): mailbox present mode where the
+//! driver offers it (tear-free, VRR-friendly), vsync fallback
+//! otherwise. Emulation runs at the exact GB rate (59.7275 Hz) into a
+//! latest-only surface; pacing comes from the audio clock (produce
+//! while the resampler queue runs low), falling back to a wall-clock
+//! accumulator when no audio device exists.
+//!
 //! The ROM stays outside the repo (see `roms-local/`, gitignored).
 //! Battery RAM (<rom>.sav) loads at boot and saves on exit.
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use cpal::{BufferSize, SampleRate, Stream, StreamConfig};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use minifb::{Key, Scale, Window, WindowOptions};
 use spelpojk::Button;
-use spelpojk_desktop::{platform, png};
+use spelpojk_desktop::{audio::AudioOut, platform, png, video};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::window::{Window, WindowId};
 
-/// One frame = 154 lines x 456 T-cycles. paced to ~60 fps below.
+/// One frame = 154 lines x 456 T-cycles.
 const FRAME_CYCLES: u64 = 154 * 456;
-const FPS_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
-/// Host audio output fed from the APU's per-frame sample drain.
-/// Construction never fails the frontend: no device yields `None` and
-/// the game runs silent. Otherwise the stream adapts to the device's
-/// own channel count, sample rate (linear resample from the APU's
-/// 44.1 kHz stereo), and sample format. Underruns hold the last value.
-struct AudioOut {
-  state: Arc<Mutex<AudioState>>,
-  _stream: Stream,
-}
+/// Audio backlog target (~2 GB frames of source samples): produce
+/// while below it, so output tracks the device clock on any display.
+/// Per-frame production cap: spiral-of-death guard for slow hosts.
+const AUDIO_TARGET_FRAMES: usize = 2 * 740;
+/// Per-wake production cap: spiral-of-death guard for slow hosts.
+const MAX_FRAMES_PER_WAKE: u32 = 4;
 
-/// Resampler state: 44.1 kHz stereo source frames (L,R interleaved)
-/// plus the fractional position between the last consumed frame (`prev`)
-/// and the queue.
-struct AudioState {
-  samples: VecDeque<i16>,
-  prev: [i16; 2],
-  frac: f64,
-  /// Source frames per output frame: `44_100` / device rate.
-  step: f64,
-  channels: usize,
-}
-
-/// Next stereo frame in [-1, 1]: linear interpolation between `prev`
-/// and the queue head, holding on underrun. The `f64` position reads
-/// as `f32` here; sub-ULP precision there is inaudible.
-fn next_frame(state: &mut AudioState) -> [f32; 2] {
-  while state.frac >= 1.0 {
-    state.prev[0] = state.samples.pop_front().unwrap_or(state.prev[0]);
-    state.prev[1] = state.samples.pop_front().unwrap_or(state.prev[1]);
-    state.frac -= 1.0;
+/// Physical-key game mapping (layout-independent).
+fn game_button(key: PhysicalKey) -> Option<Button> {
+  match key {
+    PhysicalKey::Code(KeyCode::ArrowRight) => Some(Button::Right),
+    PhysicalKey::Code(KeyCode::ArrowLeft) => Some(Button::Left),
+    PhysicalKey::Code(KeyCode::ArrowUp) => Some(Button::Up),
+    PhysicalKey::Code(KeyCode::ArrowDown) => Some(Button::Down),
+    PhysicalKey::Code(KeyCode::KeyZ) => Some(Button::A),
+    PhysicalKey::Code(KeyCode::KeyX) => Some(Button::B),
+    PhysicalKey::Code(KeyCode::Enter) => Some(Button::Start),
+    PhysicalKey::Code(KeyCode::Space) => Some(Button::Select),
+    _ => None,
   }
-  let cur = [
-    state.samples.get(0).copied().unwrap_or(state.prev[0]),
-    state.samples.get(1).copied().unwrap_or(state.prev[1]),
-  ];
-  let prev = state.prev;
-  let mix = |i: usize| {
-    f32::from(prev[i])
-      + (f32::from(cur[i]) - f32::from(prev[i])) * state.frac as f32
-  };
-  let out = [mix(0) / 32_768.0, mix(1) / 32_768.0];
-  state.frac += state.step;
-  out
 }
 
-impl AudioOut {
-  fn try_new() -> Option<Self> {
-    let device = cpal::default_host().default_output_device()?;
-    let supported = match device.default_output_config() {
-      Ok(c) => c,
-      Err(e) => {
-        eprintln!("(audio config unavailable: {e})");
-        return None;
-      }
-    };
-    let rate = supported.sample_rate().0;
-    let channels = usize::from(supported.channels());
-    let config = StreamConfig {
-      channels: supported.channels(),
-      sample_rate: SampleRate(rate),
-      buffer_size: BufferSize::Default,
-    };
-    let state = Arc::new(Mutex::new(AudioState {
-      samples: VecDeque::new(),
-      prev: [0, 0],
-      frac: 0.0,
-      step: 44_100.0 / f64::from(rate),
-      channels,
-    }));
-    let producer = state.clone();
-    let build = |config: &StreamConfig| -> Option<Stream> {
-      use cpal::SampleFormat::{F32, I16, U16};
-      /// f32 [-1, 1] to a device sample. In range by construction;
-      /// the truncation lint cannot see that, hence the allows.
-      #[allow(clippy::cast_possible_truncation)]
-      fn to_i16(v: f32) -> i16 {
-        (v * 32_767.0).round() as i16
-      }
-      #[allow(clippy::cast_possible_truncation)]
-      #[allow(clippy::cast_sign_loss)]
-      fn to_u16(v: f32) -> u16 {
-        (v * 32_767.0 + 32_768.0).round() as u16
-      }
-      fn run<T, F>(
-        device: &cpal::Device,
-        config: &StreamConfig,
-        producer: Arc<Mutex<AudioState>>,
-        conv: F,
-      ) -> Option<Stream>
-      where
-        T: cpal::SizedSample,
-        F: Fn(f32) -> T + Send + 'static,
-      {
-        let channels = producer
-          .lock()
-          .expect("audio queue lock must not fail")
-          .channels;
-        device
-          .build_output_stream(
-            config,
-            move |data: &mut [T], _| {
-              let mut st =
-                producer.lock().expect("audio queue lock must not fail");
-              for frame in data.chunks_mut(channels) {
-                let [l, r] = next_frame(&mut st);
-                for (i, s) in frame.iter_mut().enumerate() {
-                  // Stereo device: L,R. Mono or extra channels get the
-                  // downmixed average.
-                  let v = match (channels, i) {
-                    (1, _) => (l + r) * 0.5,
-                    (_, 0) => l,
-                    (_, 1) => r,
-                    _ => (l + r) * 0.5,
-                  };
-                  *s = conv(v);
-                }
-              }
-            },
-            |e| eprintln!("audio error: {e}"),
-            None,
-          )
-          .ok()
-      }
-      match supported.sample_format() {
-        F32 => run::<f32, _>(&device, config, producer.clone(), |v| v),
-        I16 => run::<i16, _>(&device, config, producer.clone(), to_i16),
-        U16 => run::<u16, _>(&device, config, producer.clone(), to_u16),
-        _ => None,
-      }
-    };
-    let stream = build(&config)?;
-    stream.play().ok()?;
-    eprintln!(
-      "(audio on: device {channels}ch {rate}Hz <- core 44.1kHz stereo)"
-    );
-    Some(Self { state, _stream: stream })
-  }
+struct Play {
+  emu: spelpojk::Engine,
+  rom_path: String,
+  audio: Option<AudioOut>,
+  window: Option<Arc<Window>>,
+  pixels: Option<pixels::Pixels<'static>>,
+  held: [bool; 8],
+  shots: u32,
+  shot: Vec<u8>,
+  audio_retry: Instant,
+  /// Wall-clock fallback pacing (no audio device only).
+  wall_acc: Duration,
+  wall_last: Instant,
+}
 
-  /// Queue a frame's samples (L,R interleaved); drops the oldest past
-  /// ~1 s of backlog so a stalled consumer cannot grow memory without
-  /// bound.
-  fn push(&self, samples: &[i16]) {
-    let mut st = self.state.lock().expect("audio queue lock must not fail");
-    while st.samples.len() > 2 * 44_100 {
-      st.samples.pop_front();
+impl Play {
+  /// Push held buttons, run one GB frame, feed audio.
+  fn tick_frame(&mut self) {
+    for (i, b) in
+      [Button::Right, Button::Left, Button::Up, Button::Down, Button::A, Button::B, Button::Select, Button::Start]
+        .iter()
+        .enumerate()
+    {
+      self.emu.set_button_pressed(*b, self.held[i]);
     }
-    st.samples.extend(samples);
+    self.emu.tick_cycles(FRAME_CYCLES);
+    if let Some(audio) = &self.audio {
+      audio.push(&self.emu.take_audio());
+    } else {
+      // Silent: still drain to bound APU memory. Always drained, even
+      // when idle, for the same reason.
+      let _ = self.emu.take_audio();
+    }
+  }
+
+  fn screenshot(&mut self) {
+    std::fs::create_dir_all("screenshots").ok();
+    for (i, pixel) in self.emu.framebuffer().pixels.iter().enumerate() {
+      let expand = |c: u16| (((c << 3) | (c >> 2)) & 0xFF) as u8;
+      self.shot[i * 3] = expand(pixel & 0x1F);
+      self.shot[i * 3 + 1] = expand((pixel >> 5) & 0x1F);
+      self.shot[i * 3 + 2] = expand((pixel >> 10) & 0x1F);
+    }
+    let path = format!("screenshots/play-{:04}.png", self.shots);
+    match png::write_png(&path, 160, 144, &self.shot) {
+      Ok(()) => eprintln!("wrote {path}"),
+      Err(e) => eprintln!("screenshot failed: {e}"),
+    }
+    self.shots += 1;
   }
 }
 
-/// BGR555 pixel to 0x00RRGGBB.
-fn to_rgb(pixel: u16) -> u32 {
-  let r = u32::from(pixel & 0x1F);
-  let g = u32::from((pixel >> 5) & 0x1F);
-  let b = u32::from((pixel >> 10) & 0x1F);
-  let expand = |c: u32| (c << 3) | (c >> 2);
-  (expand(r) << 16) | (expand(g) << 8) | expand(b)
+impl ApplicationHandler for Play {
+  fn resumed(&mut self, elwt: &ActiveEventLoop) {
+    if self.window.is_some() {
+      return;
+    }
+    let window = Arc::new(
+      elwt
+        .create_window(
+          Window::default_attributes()
+            .with_title("spelpojk")
+            .with_inner_size(LogicalSize::new(
+              video::WIDTH * video::SCALE,
+              video::HEIGHT * video::SCALE,
+            )),
+        )
+        .expect("failed to open window"),
+    );
+    let (pixels, mode) = video::build_pixels(&window);
+    eprintln!("(video: {mode} present)");
+    self.pixels = Some(pixels);
+    self.window = Some(window);
+    self.wall_last = Instant::now();
+  }
+
+  fn window_event(
+    &mut self,
+    elwt: &ActiveEventLoop,
+    _id: WindowId,
+    event: WindowEvent,
+  ) {
+    match event {
+      WindowEvent::CloseRequested => elwt.exit(),
+      WindowEvent::Resized(size) => {
+        if let Some(pixels) = &mut self.pixels {
+          pixels
+            .resize_surface(size.width, size.height)
+            .expect("surface must resize");
+        }
+      }
+      WindowEvent::RedrawRequested => {
+        if let Some(pixels) = &mut self.pixels {
+          if pixels.render().is_err() {
+            elwt.exit();
+          }
+        }
+      }
+      WindowEvent::KeyboardInput { event, .. } => {
+        let pressed = event.state == ElementState::Pressed;
+        match event.physical_key {
+          PhysicalKey::Code(KeyCode::Escape) if pressed => elwt.exit(),
+          PhysicalKey::Code(KeyCode::F12) if pressed && !event.repeat => {
+            self.screenshot();
+          }
+          _ => {
+            if let Some(b) = game_button(event.physical_key) {
+              self.held[b as usize] = pressed;
+            }
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+
+  fn about_to_wait(&mut self, elwt: &ActiveEventLoop) {
+    // Device appearing later (wake/unlock, headphones) is picked up
+    // without a restart.
+    if self.audio.is_none() && self.audio_retry.elapsed() > Duration::from_secs(5) {
+      self.audio_retry = Instant::now();
+      if let Some(retry) = AudioOut::try_new() {
+        eprintln!("(audio output device found; sound on)");
+        self.audio = Some(retry);
+      }
+    }
+
+    let mut produced = 0u32;
+    if self.audio.is_some() {
+      // Audio clock: keep the resampler fed; the device sets the pace.
+      while self.audio.as_ref().expect("audio checked").queued_frames()
+        < AUDIO_TARGET_FRAMES
+        && produced < MAX_FRAMES_PER_WAKE
+      {
+        self.tick_frame();
+        produced += 1;
+      }
+    } else {
+      // No audio clock: exact-GB-rate wall accumulator.
+      let now = Instant::now();
+      self.wall_acc += now - self.wall_last;
+      self.wall_last = now;
+      while self.wall_acc >= video::FRAME_PERIOD
+        && produced < MAX_FRAMES_PER_WAKE
+      {
+        self.tick_frame();
+        produced += 1;
+        self.wall_acc -= video::FRAME_PERIOD;
+      }
+      // Late after a stall: drop backlog, don't sprint.
+      if self.wall_acc > 4 * video::FRAME_PERIOD {
+        self.wall_acc = Duration::ZERO;
+      }
+    }
+
+    if produced > 0 {
+      if let (Some(pixels), Some(window)) = (&mut self.pixels, &self.window) {
+        video::blit_bgr555(pixels.frame_mut(), &self.emu.framebuffer().pixels);
+        window.request_redraw();
+      }
+    } else {
+      // Nothing produced (audio queue full / frame not due): yield
+      // briefly instead of spinning. Input stays responsive and the
+      // loop no longer depends on OS events to wake up.
+      std::thread::sleep(Duration::from_millis(1));
+    }
+    // Self-driven: never wait on the OS for the next wakeup (with
+    // ControlFlow::Wait the loop only advances on window events).
+    elwt.set_control_flow(ControlFlow::Poll);
+  }
+
+  fn exiting(&mut self, _elwt: &ActiveEventLoop) {
+    platform::save_battery(&self.emu, &self.rom_path);
+  }
 }
 
 fn main() {
   let rom_path = std::env::args()
     .nth(1)
     .unwrap_or_else(|| panic!("Usage: play <rom>"));
-  // Host platform: wall clock for the MBC3 RTC, battery RAM from
-  // `<rom>.sav` (missing file is a no-op). Persistence saves on exit.
-  let mut emu = platform::boot(&rom_path);
-
   // Audio: silent fallback when no output device is available.
-  // Retried periodically so devices appearing later (wake/unlock,
-  // headphones plugged in) are picked up without a restart.
   let mut audio = AudioOut::try_new();
   if audio.is_none() {
     eprintln!("(no audio output device; running silent)");
   }
-  let mut audio_retry = Instant::now();
-
-  let mut window = Window::new(
-    "spelpojk",
-    160,
-    144,
-    WindowOptions { scale: Scale::X4, ..WindowOptions::default() },
-  )
-  .expect("failed to open window");
-  eprintln!("arrows=directions Z=A X=B Enter=Start Space=Select Esc=quit");
-
-  // Reused every frame: no per-frame allocation in the hot loop.
-  let mut buffer = vec![0u32; 160 * 144];
-  let mut rgb = vec![0u8; 160 * 144 * 3];
-  let mut shots = 0u32;
-  let keys = [
-    (Key::Right, Button::Right),
-    (Key::Left, Button::Left),
-    (Key::Up, Button::Up),
-    (Key::Down, Button::Down),
-    (Key::Z, Button::A),
-    (Key::X, Button::B),
-    (Key::Enter, Button::Start),
-    (Key::Space, Button::Select),
-  ];
-
-  while window.is_open() && !window.is_key_down(Key::Escape) {
-    let frame_start = Instant::now();
-
-    for (key, button) in &keys {
-      emu.set_button_pressed(*button, window.is_key_down(*key));
-    }
-    emu.tick_cycles(FRAME_CYCLES);
-
-    // Drain this frame's audio (~735 samples) into the output stream.
-    // Always drained, even when silent, to bound APU memory.
-    let samples = emu.take_audio();
-    if let Some(audio) = &audio {
-      audio.push(&samples);
-    } else if audio_retry.elapsed() > Duration::from_secs(5) {
-      audio_retry = Instant::now();
-      if let Some(retry) = AudioOut::try_new() {
-        eprintln!("(audio output device found; sound on)");
-        retry.push(&samples);
-        audio = Some(retry);
-      }
-    }
-
-    for (i, pixel) in emu.framebuffer().pixels.iter().enumerate() {
-      buffer[i] = to_rgb(*pixel);
-    }
-    if window.update_with_buffer(&buffer, 160, 144).is_err() {
-      break;
-    }
-    // F12: dump the current framebuffer (u32 buffer reused above).
-    if window.is_key_pressed(Key::F12, minifb::KeyRepeat::No) {
-      std::fs::create_dir_all("screenshots").ok();
-      for (i, &p) in buffer.iter().enumerate() {
-        rgb[i * 3] = (p >> 16) as u8;
-        rgb[i * 3 + 1] = (p >> 8) as u8;
-        rgb[i * 3 + 2] = p as u8;
-      }
-      let path = format!("screenshots/play-{shots:04}.png");
-      match png::write_png(&path, 160, 144, &rgb) {
-        Ok(()) => eprintln!("wrote {path}"),
-        Err(e) => eprintln!("screenshot failed: {e}"),
-      }
-      shots += 1;
-    }
-
-    let elapsed = frame_start.elapsed();
-    if elapsed < FPS_INTERVAL {
-      std::thread::sleep(FPS_INTERVAL - elapsed);
-    }
-  }
-
-  platform::save_battery(&emu, &rom_path);
+  let mut app = Play {
+    emu: platform::boot(&rom_path),
+    rom_path,
+    audio,
+    window: None,
+    pixels: None,
+    held: [false; 8],
+    shots: 0,
+    shot: vec![0u8; 160 * 144 * 3],
+    audio_retry: Instant::now(),
+    wall_acc: Duration::ZERO,
+    wall_last: Instant::now(),
+  };
+  eprintln!("arrows=directions Z=A X=B Enter=Start Space=Select F12=shot Esc=quit");
+  EventLoop::new()
+    .expect("event loop must start")
+    .run_app(&mut app)
+    .expect("event loop must run");
 }
