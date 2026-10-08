@@ -48,6 +48,7 @@ drain(1.5)  # boot + run a few frames
 send('p')  # pause
 send('n')  # step one frame
 send('s')  # step one instruction
+send('\x1b[24~')  # F12 screenshot
 send('p')  # resume
 drain(1.0)
 send('q')  # quit
