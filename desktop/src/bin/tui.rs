@@ -2,7 +2,7 @@
 //! with live internals.
 //!
 //! Usage: tui <rom>
-//! Video runs in its own window (arrows, Z = A, X = B, Enter = Start,
+//! Video runs in its own window (arrows, X = A, Z = B, Enter = Start,
 //! Space = Select, Esc = quit); the terminal shows CPU registers,
 //! disassembly at PC, PPU registers, palettes, and stack — a normal
 //! 80-column window is plenty. Terminal keys: P = run/pause, N = step
@@ -41,8 +41,8 @@ fn game_button(key: PhysicalKey) -> Option<Button> {
     PhysicalKey::Code(WKey::ArrowLeft) => Some(Button::Left),
     PhysicalKey::Code(WKey::ArrowUp) => Some(Button::Up),
     PhysicalKey::Code(WKey::ArrowDown) => Some(Button::Down),
-    PhysicalKey::Code(WKey::KeyZ) => Some(Button::A),
-    PhysicalKey::Code(WKey::KeyX) => Some(Button::B),
+    PhysicalKey::Code(WKey::KeyX) => Some(Button::A),
+    PhysicalKey::Code(WKey::KeyZ) => Some(Button::B),
     PhysicalKey::Code(WKey::Enter) => Some(Button::Start),
     PhysicalKey::Code(WKey::Space) => Some(Button::Select),
     _ => None,
