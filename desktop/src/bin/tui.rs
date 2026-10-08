@@ -58,16 +58,8 @@ fn rgb555(pixel: u16) -> Color {
   )
 }
 
-fn render(frame: &mut Frame, shared: &Shared) {
-  let area = frame.area();
-  let snap = shared.snap.lock().expect("snapshot lock must not fail");
-  let ctl = shared.ctl.lock().expect("control lock must not fail");
-  let msg = shared.msg.lock().expect("status lock must not fail");
-  if area.width < 80 || area.height < 24 {
-    frame
-      .render_widget(Paragraph::new("terminal too small (want 80x24)"), area);
-    return;
-  }
+/// CPU registers plus newest-first PC trace (no disassembly).
+fn cpu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
   let mut left: Vec<Line> = Vec::new();
   match snap.regs {
     Some(r) => {
@@ -96,10 +88,177 @@ fn render(frame: &mut Frame, shared: &Shared) {
   left.push(Line::from(format!("T{}", trace_row(&snap.pc_trace[..4]))));
   left.push(Line::from(format!(" {}", trace_row(&snap.pc_trace[4..]))));
   left.push(Line::from(""));
-  // Disassembly fills the column: 2 border rows, 1 status row,
-  // 2 register rows, 2 trace rows, 1 blank row; the rest is code,
-  // first line being PC.
-  let inner = usize::from(area.height).saturating_sub(2 + 1 + 2 + 2 + 1);
+  left
+}
+
+/// Content rows available inside one bordered column.
+fn content_rows(height: u16) -> usize {
+  // Total minus status line minus block borders.
+  usize::from(height).saturating_sub(1 + 2)
+}
+
+/// Right-column sections (each fits ~30 cols, no scrolling).
+fn apu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
+  let mut right: Vec<Line> = Vec::new();
+  // Audio: channel NR blocks plus wave RAM, all bus reads.
+  let on = |bit: u8| {
+    if snap.apu_nr52 & (1 << bit) != 0 {
+      char::from(b'0' + bit)
+    } else {
+      '-'
+    }
+  };
+  right.push(Line::from(format!(
+    "NR52 {:02X} {} on:{}{}{}{}",
+    snap.apu_nr52,
+    if snap.apu_nr52 & 0x80 != 0 {
+      "ON "
+    } else {
+      "OFF"
+    },
+    on(0),
+    on(1),
+    on(2),
+    on(3),
+  )));
+  right.push(Line::from(format!(
+    "NR50 {:02X} NR51 {:02X}",
+    snap.apu_nr50, snap.apu_nr51,
+  )));
+  right.push(Line::from(""));
+  for (ch, regs) in snap.apu_ch.iter().enumerate() {
+    let mut spans = vec![Span::from(format!("CH{} ", ch + 1))];
+    let live = if ch % 2 == 0 { 5 } else { 4 };
+    if live == 4 {
+      spans.push(Span::from("-- "));
+    }
+    for b in regs.iter().take(live).skip(5 - live) {
+      spans.push(Span::from(format!("{b:02X} ")));
+    }
+    right.push(Line::from(spans));
+  }
+  right.push(Line::from(""));
+  for (i, row) in snap.apu_wave.chunks(8).enumerate() {
+    right.push(Line::from(format!(
+      "W{i} {}",
+      row
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" "),
+    )));
+  }
+  right
+}
+
+fn cart_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
+  let mut right: Vec<Line> = Vec::new();
+  // Cartridge: header metadata, live banks, timer, banking.
+  let mut title = snap.cart_title.clone();
+  title.truncate(30);
+  let mut feat = String::new();
+  for (bit, name) in
+    [(1, "RAM"), (2, "BAT"), (4, "RTC"), (8, "RUM"), (16, "MOT")]
+  {
+    if snap.cart_feat & bit != 0 {
+      if !feat.is_empty() {
+        feat.push('+');
+      }
+      feat += name;
+    }
+  }
+  if feat.is_empty() {
+    feat = "-".to_string();
+  }
+  right.push(Line::from(title));
+  right.push(Line::from(format!(
+    "{} {} {}",
+    snap.cart_mapper,
+    feat,
+    if snap.cgb { "CGB" } else { "DMG" },
+  )));
+  right.push(Line::from(format!(
+    "ROMbnk {:<3} RAMbnk {} {}",
+    snap.mapper.rom_bank,
+    snap
+      .mapper
+      .ram_bank
+      .map(|b| b.to_string())
+      .unwrap_or_else(|| "RTC".to_string()),
+    if snap.mapper.ram_enabled { "on" } else { "off" },
+  )));
+  right.push(Line::from(format!(
+    "DIV {:02X} TIMA {:02X} TMA {:02X}",
+    snap.timer[0], snap.timer[1], snap.timer[2],
+  )));
+  right.push(Line::from(format!(
+    "SVBK {:02X} VBK {:02X} BAT {}",
+    snap.svbk,
+    snap.ppu.vbk,
+    if snap.cart_battery { "yes" } else { "no" },
+  )));
+  right
+}
+
+fn ppu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
+  let mut right: Vec<Line> = Vec::new();
+  // PPU registers, palettes, stack.
+  let p = snap.ppu;
+
+  // Labels padded to one width so values read down columns.
+  right.push(Line::from(format!(
+    "LCDC {:02X}  STAT {:02X}  LY   {:02X}  LYC  {:02X}",
+    p.lcdc, p.stat, p.ly, p.lyc,
+  )));
+  right.push(Line::from(format!(
+    "SCY  {:02X}  SCX  {:02X}  WY   {:02X}  WX   {:02X}",
+    p.scy, p.scx, p.wy, p.wx,
+  )));
+  right.push(Line::from(format!(
+    "BGP  {:02X}  OBP0 {:02X}  OBP1 {:02X}  VBK  {:02X}",
+    p.bgp, p.obp0, p.obp1, p.vbk,
+  )));
+  right.push(Line::from(
+    format!("IE   {:02X}  IF   {:02X}", p.ie, p.iff,),
+  ));
+  right.push(Line::from(""));
+  for i in 0..8 {
+    let mut spans = vec![Span::from(format!("B{i}"))];
+    for w in snap.bg_pal[i] {
+      spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
+    }
+    spans.push(Span::from(format!(" O{i}")));
+    for w in snap.obj_pal[i] {
+      spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
+    }
+    right.push(Line::from(spans));
+  }
+  right.push(Line::from(""));
+  right.push(Line::from(format!("SP #{:04X}:", snap.sp)));
+  for row in 0..2 {
+    right.push(Line::from(
+      snap.stack[row * 8..row * 8 + 8]
+        .iter()
+        .map(|b| format!(" {b:02X}"))
+        .collect::<String>(),
+    ));
+  }
+  right
+}
+
+fn render(frame: &mut Frame, shared: &Shared) {
+  let area = frame.area();
+  let snap = shared.snap.lock().expect("snapshot lock must not fail");
+  let ctl = shared.ctl.lock().expect("control lock must not fail");
+  let msg = shared.msg.lock().expect("status lock must not fail");
+  if area.width < 80 || area.height < 24 {
+    frame
+      .render_widget(Paragraph::new("terminal too small (want 80x24)"), area);
+    return;
+  }
+  let mut left = cpu_lines(&snap);
+  // Disassembly fills the column: everything below regs/trace/blank.
+  let inner = content_rows(area.height).saturating_sub(2 + 2 + 1);
   let (first, rest) = snap.disasm.split_at(1.min(snap.disasm.len()));
   for line in first {
     left.push(Line::from(format!("> {line}")));
@@ -111,154 +270,25 @@ fn render(frame: &mut Frame, shared: &Shared) {
       .map(|line| Line::from(format!("  {line}"))),
   );
 
-  let mut right: Vec<Line> = Vec::new();
+  let wide = area.width >= 132;
+  // Wide terminals show every section side by side; narrow ones
+  // keep the single toggled pane.
   let view = ctl.view;
-  let right_title = match view {
-    1 => "apu",
-    2 => "cart",
-    _ => "ppu",
+  let sections: Vec<(&str, Vec<Line>)> = if wide {
+    vec![
+      ("cpu", left),
+      ("ppu", ppu_lines(&snap)),
+      ("apu", apu_lines(&snap)),
+      ("cart", cart_lines(&snap)),
+    ]
+  } else {
+    let (title, body) = match view {
+      1 => ("apu", apu_lines(&snap)),
+      2 => ("cart", cart_lines(&snap)),
+      _ => ("ppu", ppu_lines(&snap)),
+    };
+    vec![("cpu", left), (title, body)]
   };
-  match view {
-    1 => {
-      // Audio: channel NR blocks plus wave RAM, all bus reads.
-      let on = |bit: u8| {
-        if snap.apu_nr52 & (1 << bit) != 0 {
-          char::from(b'0' + bit)
-        } else {
-          '-'
-        }
-      };
-      right.push(Line::from(format!(
-        "NR52 {:02X} {} on:{}{}{}{}",
-        snap.apu_nr52,
-        if snap.apu_nr52 & 0x80 != 0 {
-          "ON "
-        } else {
-          "OFF"
-        },
-        on(0),
-        on(1),
-        on(2),
-        on(3),
-      )));
-      right.push(Line::from(format!(
-        "NR50 {:02X} NR51 {:02X}",
-        snap.apu_nr50, snap.apu_nr51,
-      )));
-      right.push(Line::from(""));
-      for (ch, regs) in snap.apu_ch.iter().enumerate() {
-        let mut spans = vec![Span::from(format!("CH{} ", ch + 1))];
-        let live = if ch % 2 == 0 { 5 } else { 4 };
-        if live == 4 {
-          spans.push(Span::from("-- "));
-        }
-        for b in regs.iter().take(live).skip(5 - live) {
-          spans.push(Span::from(format!("{b:02X} ")));
-        }
-        right.push(Line::from(spans));
-      }
-      right.push(Line::from(""));
-      for (i, row) in snap.apu_wave.chunks(8).enumerate() {
-        right.push(Line::from(format!(
-          "W{i} {}",
-          row
-            .iter()
-            .map(|b| format!("{b:02X}"))
-            .collect::<Vec<_>>()
-            .join(" "),
-        )));
-      }
-    }
-    2 => {
-      // Cartridge: header metadata, live banks, timer, banking.
-      let mut title = snap.cart_title.clone();
-      title.truncate(30);
-      let mut feat = String::new();
-      for (bit, name) in
-        [(1, "RAM"), (2, "BAT"), (4, "RTC"), (8, "RUM"), (16, "MOT")]
-      {
-        if snap.cart_feat & bit != 0 {
-          if !feat.is_empty() {
-            feat.push('+');
-          }
-          feat += name;
-        }
-      }
-      if feat.is_empty() {
-        feat = "-".to_string();
-      }
-      right.push(Line::from(title));
-      right.push(Line::from(format!(
-        "{} {} {}",
-        snap.cart_mapper,
-        feat,
-        if snap.cgb { "CGB" } else { "DMG" },
-      )));
-      right.push(Line::from(format!(
-        "ROMbnk {:<3} RAMbnk {} {}",
-        snap.mapper.rom_bank,
-        snap
-          .mapper
-          .ram_bank
-          .map(|b| b.to_string())
-          .unwrap_or_else(|| "RTC".to_string()),
-        if snap.mapper.ram_enabled { "on" } else { "off" },
-      )));
-      right.push(Line::from(format!(
-        "DIV {:02X} TIMA {:02X} TMA {:02X}",
-        snap.timer[0], snap.timer[1], snap.timer[2],
-      )));
-      right.push(Line::from(format!(
-        "SVBK {:02X} VBK {:02X} BAT {}",
-        snap.svbk,
-        snap.ppu.vbk,
-        if snap.cart_battery { "yes" } else { "no" },
-      )));
-    }
-    _ => {
-      // PPU registers, palettes, stack.
-      let p = snap.ppu;
-
-      // Labels padded to one width so values read down columns.
-      right.push(Line::from(format!(
-        "LCDC {:02X}  STAT {:02X}  LY   {:02X}  LYC  {:02X}",
-        p.lcdc, p.stat, p.ly, p.lyc,
-      )));
-      right.push(Line::from(format!(
-        "SCY  {:02X}  SCX  {:02X}  WY   {:02X}  WX   {:02X}",
-        p.scy, p.scx, p.wy, p.wx,
-      )));
-      right.push(Line::from(format!(
-        "BGP  {:02X}  OBP0 {:02X}  OBP1 {:02X}  VBK  {:02X}",
-        p.bgp, p.obp0, p.obp1, p.vbk,
-      )));
-      right.push(Line::from(
-        format!("IE   {:02X}  IF   {:02X}", p.ie, p.iff,),
-      ));
-      right.push(Line::from(""));
-      for i in 0..8 {
-        let mut spans = vec![Span::from(format!("B{i}"))];
-        for w in snap.bg_pal[i] {
-          spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
-        }
-        spans.push(Span::from(format!(" O{i}")));
-        for w in snap.obj_pal[i] {
-          spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
-        }
-        right.push(Line::from(spans));
-      }
-      right.push(Line::from(""));
-      right.push(Line::from(format!("SP #{:04X}:", snap.sp)));
-      for row in 0..2 {
-        right.push(Line::from(
-          snap.stack[row * 8..row * 8 + 8]
-            .iter()
-            .map(|b| format!(" {b:02X}"))
-            .collect::<String>(),
-        ));
-      }
-    }
-  }
 
   let state = if ctl.paused {
     "PAUSED"
@@ -267,34 +297,46 @@ fn render(frame: &mut Frame, shared: &Shared) {
   } else {
     "RUN"
   };
+  let view_name = match view {
+    1 => "apu",
+    2 => "cart",
+    _ => "ppu",
+  };
   let status = Line::from(format!(
-    "{state} f{} {:.0}fps {} | Tab view P pause N frame S instr V turbo F12 shot Q quit | {msg}",
+    "{state} f{} {:.0}fps {} | {}P pause N frame S instr V turbo F12 shot Q quit | {msg}",
     snap.frame,
     snap.fps,
-    match view {
-      1 => "apu",
-      2 => "cart",
-      _ => "ppu",
-    },
+    view_name,
+    if wide { "" } else { "Tab view " },
   ));
   let rows = Layout::default()
     .direction(Direction::Vertical)
     .constraints([Constraint::Min(1), Constraint::Length(1)])
     .split(area);
+  // Column minimums match the widest line of each section; extra
+  // width stays empty on the right.
+  let widths = match sections.len() {
+    2 => vec![Constraint::Min(40), Constraint::Min(38)],
+    _ => vec![
+      Constraint::Min(36),
+      Constraint::Min(30),
+      Constraint::Min(28),
+      Constraint::Min(32),
+    ],
+  };
   let cols = Layout::default()
     .direction(Direction::Horizontal)
-    .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+    .constraints(widths)
     .split(rows[0]);
-  frame.render_widget(
-    Paragraph::new(left)
-      .block(Block::default().borders(Borders::ALL).title("cpu")),
-    cols[0],
-  );
-  frame.render_widget(
-    Paragraph::new(right)
-      .block(Block::default().borders(Borders::ALL).title(right_title)),
-    cols[1],
-  );
+  for (i, (title, body)) in sections.into_iter().enumerate() {
+    if let Some(col) = cols.get(i) {
+      frame.render_widget(
+        Paragraph::new(body)
+          .block(Block::default().borders(Borders::ALL).title(title)),
+        *col,
+      );
+    }
+  }
   frame.render_widget(Paragraph::new(status), rows[1]);
 }
 

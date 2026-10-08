@@ -84,16 +84,16 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
   as data (framebuffer/audio out, buttons in, battery bytes) or via
   injected traits (`RealTimeClock` through `Engine::set_clock`,
   defaulting to `FrozenClock`).
-- `desktop/`: native frontends (`play`, `screenshot`, `disasm`) plus a
+- `desktop/`: native frontends (`tui` debugger, `screenshot`, `disasm`) plus a
   `platform` library with the OS-backed wrappers the core defines but
   never implements (`SystemClock`, file-backed battery persistence).
-  Owns all OS/UI dependencies (`minifb`, `cpal`).
+  Owns all OS/UI dependencies (`pixels`/`winit`, `cpal`).
 - `wasm/`: `wasm-bindgen` bridge (`Engine`: frame step, BGR555/RGBA
   video, buttons, 44.1 kHz audio drain, host-driven RTC, battery bytes,
   rumble state). Fallible construction (`Engine::try_new`).
 
 ## Commands
-- `cargo run -p spelpojk-desktop --bin play <rom>` — playable frontend
+- `cargo run -p spelpojk-desktop --bin tui <rom>` — debugger (video + terminal)
 - `cargo run -p spelpojk-desktop --bin disasm <rom> <addr> <count>`
 - `cargo build -p spelpojk-wasm --target wasm32-unknown-unknown`
 - `cargo test -p spelpojk --lib ppu` — PPU unit tests

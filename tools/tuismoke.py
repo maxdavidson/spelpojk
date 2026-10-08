@@ -9,7 +9,7 @@ import termios
 import time
 
 ROM = sys.argv[1] if len(sys.argv) > 1 else 'roms-local/Tetris.gb'
-COLS, ROWS = 80, 24
+COLS, ROWS = (220, 60) if __import__("os").environ.get("WIDE") else (80, 24)
 
 
 def set_size(fd):

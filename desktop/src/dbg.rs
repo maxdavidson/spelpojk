@@ -1,4 +1,4 @@
-//! Shared debugger state between the emulation thread (minifb video)
+//! Shared debugger state between the emulation thread (pixels video)
 //! and the TUI thread (terminal text).
 //!
 //! The emu thread owns `Engine` and publishes a [`DebugSnapshot`] per
