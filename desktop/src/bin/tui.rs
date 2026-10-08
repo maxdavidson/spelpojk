@@ -14,7 +14,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
-use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
@@ -56,85 +55,89 @@ fn rgb555(pixel: u16) -> Color {
   )
 }
 
-fn render(frame: &mut Frame, shared: &Shared) {
+fn render(frame: &mut Frame, shared: &Shared, view: u8) {
   let area = frame.area();
   let snap = shared.snap.lock().expect("snapshot lock must not fail");
   let ctl = shared.ctl.lock().expect("control lock must not fail");
   let msg = shared.msg.lock().expect("status lock must not fail");
-  if area.width < 64 || area.height < 34 {
-    frame.render_widget(
-      Paragraph::new("terminal too small (want ~64x34)"),
-      area,
-    );
+  if area.width < 80 || area.height < 24 {
+    frame
+      .render_widget(Paragraph::new("terminal too small (want 80x24)"), area);
     return;
   }
+  let state = if ctl.paused { "PAUSED" } else { "RUN" };
+  let status = format!(
+    "{state} f{} {} | Tab view P pause N frame S instr F12 shot Q quit | {msg}",
+    snap.frame,
+    if view == 0 { "cpu" } else { "ppu" },
+  );
   let mut lines: Vec<Line> = Vec::new();
-  match snap.regs {
-    Some(r) => {
-      lines.push(Line::from(format!(
-        "PC {:04X}  SP {:04X}  {} {}",
-        r.pc,
-        r.sp,
-        if r.ime { "IME" } else { "---" },
-        if r.halt { "HALT" } else { "    " },
-      )));
-      lines.push(Line::from(format!(
-        "A {:02X} F {:02X}  B {:02X} C {:02X}  D {:02X} E {:02X}  H {:02X} L {:02X}",
-        r.a, r.f, r.b, r.c, r.d, r.e, r.h, r.l,
-      )));
+  if view == 0 {
+    match snap.regs {
+      Some(r) => {
+        lines.push(Line::from(format!(
+          "PC {:04X} SP {:04X} {} {}",
+          r.pc,
+          r.sp,
+          if r.ime { "IME" } else { "---" },
+          if r.halt { "HALT" } else { "    " },
+        )));
+        lines.push(Line::from(format!(
+          "A{:02X} F{:02X} B{:02X} C{:02X} D{:02X} E{:02X} H{:02X} L{:02X}",
+          r.a, r.f, r.b, r.c, r.d, r.e, r.h, r.l,
+        )));
+      }
+      None => lines.push(Line::from("...")),
     }
-    None => lines.push(Line::from("...")),
-  }
-  lines.push(Line::from(""));
-  lines.extend(snap.disasm.iter().cloned().map(Line::from));
-  lines.push(Line::from(""));
-  let p = snap.ppu;
-  lines.push(Line::from(format!(
-    "LCDC {:02X} STAT {:02X} LY {:02X} LYC {:02X}",
-    p.lcdc, p.stat, p.ly, p.lyc,
-  )));
-  lines.push(Line::from(format!(
-    "SCY {:02X} SCX {:02X} WY {:02X} WX {:02X} VBK {:02X}",
-    p.scy, p.scx, p.wy, p.wx, p.vbk,
-  )));
-  lines.push(Line::from(format!(
-    "BGP {:02X} OBP0 {:02X} OBP1 {:02X} IE {:02X} IF {:02X}",
-    p.bgp, p.obp0, p.obp1, p.ie, p.iff,
-  )));
-  lines.push(Line::from(""));
-  for (name, bank) in [("B", snap.bg_pal), ("O", snap.obj_pal)] {
-    for (i, pal) in bank.iter().enumerate() {
-      let mut spans = vec![Span::from(format!("{name}{i} "))];
-      for w in pal {
-        spans.push(Span::styled("  ", Style::new().bg(rgb555(*w))));
+    lines.push(Line::from(""));
+    // Fill remaining rows with disassembly (24 - chrome).
+    lines.extend(snap.disasm.iter().cloned().map(Line::from));
+  } else {
+    let p = snap.ppu;
+    lines.push(Line::from(format!(
+      "LCDC {:02X} STAT {:02X} LY {:02X} LYC {:02X}",
+      p.lcdc, p.stat, p.ly, p.lyc,
+    )));
+    lines.push(Line::from(format!(
+      "SCY {:02X} SCX {:02X} WY {:02X} WX {:02X} VBK {:02X}",
+      p.scy, p.scx, p.wy, p.wx, p.vbk,
+    )));
+    lines.push(Line::from(format!(
+      "BGP {:02X} O0 {:02X} O1 {:02X} IE {:02X} IF {:02X}",
+      p.bgp, p.obp0, p.obp1, p.ie, p.iff,
+    )));
+    lines.push(Line::from(""));
+    for i in 0..8 {
+      let mut spans = vec![Span::from(format!("B{i} "))];
+      for w in snap.bg_pal[i] {
+        spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
+      }
+      spans.push(Span::from(format!("  O{i} ")));
+      for w in snap.obj_pal[i] {
+        spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
       }
       lines.push(Line::from(spans));
     }
+    lines.push(Line::from(""));
+    lines.push(Line::from(format!("SP {:04X}:", snap.sp)));
+    for row in 0..2 {
+      lines.push(Line::from(
+        snap.stack[row * 8..row * 8 + 8]
+          .iter()
+          .map(|b| format!(" {b:02X}"))
+          .collect::<String>(),
+      ));
+    }
   }
   lines.push(Line::from(""));
-  lines.push(Line::from(format!("stack @SP {:04X}:", snap.sp)));
-  for row in 0..4 {
-    lines.push(Line::from(
-      snap.stack[row * 8..row * 8 + 8]
-        .iter()
-        .map(|b| format!(" {b:02X}"))
-        .collect::<String>(),
-    ));
-  }
-  lines.push(Line::from(""));
-  let state = if ctl.paused { "PAUSED" } else { "RUN" };
-  lines.push(Line::from(format!(
-    "{state} frame {} | P pause N frame S instr F12 shot Q quit | {msg}",
-    snap.frame,
-  )));
-  let rows = Layout::default()
-    .direction(Direction::Vertical)
-    .constraints([Constraint::Min(1)])
-    .split(area);
+  lines.push(Line::from(status));
+  // Clamp to the visible area; the views above are sized for 80x24.
+  let rows = usize::from(area.height).saturating_sub(2).max(1);
+  lines.truncate(rows);
   frame.render_widget(
     Paragraph::new(lines)
       .block(Block::default().borders(Borders::ALL).title("spelpojk dbg")),
-    rows[0],
+    area,
   );
 }
 
@@ -142,6 +145,7 @@ fn render(frame: &mut Frame, shared: &Shared) {
 /// Returns when quit is requested or the emu thread is done.
 fn tui_thread(shared: Arc<Shared>) {
   let mut terminal = ratatui::init();
+  let mut view = 0u8;
   loop {
     if event::poll(Duration::from_millis(100)).unwrap_or(false) {
       if let Ok(Event::Key(key)) = event::read() {
@@ -163,12 +167,21 @@ fn tui_thread(shared: Arc<Shared>) {
             _ => {}
           }
         }
+        if key.kind == KeyEventKind::Press
+          && matches!(key.code, KeyCode::Tab | KeyCode::Char('1' | '2'))
+        {
+          view = match key.code {
+            KeyCode::Char('1') => 0,
+            KeyCode::Char('2') => 1,
+            _ => 1 - view,
+          };
+        }
         if ctl.quit {
           break;
         }
       }
     }
-    terminal.draw(|f| render(f, &shared)).ok();
+    terminal.draw(|f| render(f, &shared, view)).ok();
   }
   ratatui::restore();
 }
@@ -190,10 +203,18 @@ struct DbgApp {
 
 impl DbgApp {
   fn tick_frame(&mut self) {
-    for (i, b) in
-      [Button::Right, Button::Left, Button::Up, Button::Down, Button::A, Button::B, Button::Select, Button::Start]
-        .iter()
-        .enumerate()
+    for (i, b) in [
+      Button::Right,
+      Button::Left,
+      Button::Up,
+      Button::Down,
+      Button::A,
+      Button::B,
+      Button::Select,
+      Button::Start,
+    ]
+    .iter()
+    .enumerate()
     {
       self.emu.set_button_pressed(*b, self.held[i]);
     }
@@ -287,8 +308,13 @@ impl ApplicationHandler for DbgApp {
   fn about_to_wait(&mut self, elwt: &ActiveEventLoop) {
     let (paused, step_f, step_i, shot, quit) = {
       let mut ctl = self.shared.ctl.lock().expect("control lock must not fail");
-      let out =
-        (ctl.paused, ctl.step_frames, ctl.step_instrs, ctl.screenshot, ctl.quit);
+      let out = (
+        ctl.paused,
+        ctl.step_frames,
+        ctl.step_instrs,
+        ctl.screenshot,
+        ctl.quit,
+      );
       ctl.step_frames = 0;
       ctl.step_instrs = 0;
       ctl.screenshot = false;
@@ -322,10 +348,18 @@ impl ApplicationHandler for DbgApp {
     } else if step_i > 0 {
       for _ in 0..step_i {
         // Shorter than any instruction: exactly one runs each tick.
-        for (i, b) in
-          [Button::Right, Button::Left, Button::Up, Button::Down, Button::A, Button::B, Button::Select, Button::Start]
-            .iter()
-            .enumerate()
+        for (i, b) in [
+          Button::Right,
+          Button::Left,
+          Button::Up,
+          Button::Down,
+          Button::A,
+          Button::B,
+          Button::Select,
+          Button::Start,
+        ]
+        .iter()
+        .enumerate()
         {
           self.emu.set_button_pressed(*b, self.held[i]);
         }

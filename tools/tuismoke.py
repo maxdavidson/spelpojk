@@ -9,7 +9,7 @@ import termios
 import time
 
 ROM = sys.argv[1] if len(sys.argv) > 1 else 'roms-local/Tetris.gb'
-COLS, ROWS = 220, 80
+COLS, ROWS = 80, 24
 
 
 def set_size(fd):
@@ -45,6 +45,7 @@ def send(keys):
 
 
 drain(1.5)  # boot + run a few frames
+send('	')  # Tab to ppu view
 send('p')  # pause
 send('n')  # step one frame
 send('s')  # step one instruction
