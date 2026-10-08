@@ -1,3 +1,4 @@
+use crate::SystemMode;
 /// Plain memory: VRAM, WRAM, OAM, HRAM, miscellaneous I/O, and the
 /// interrupt registers.
 ///
@@ -10,7 +11,6 @@
 /// (explicit VRAM bank, OAM as sprite records, palette lookup, IF).
 use crate::interrupts::Interrupts;
 use crate::time::Speed;
-use crate::SystemMode;
 
 /// Register addresses that more than one module needs to name. Kept
 /// here so no caller carries a bare magic index across a module edge.
@@ -57,6 +57,59 @@ pub(crate) mod reg {
   pub(crate) const OCPD: u16 = 0xFF6B;
 }
 
+/// General-Purpose / `HBlank` DMA ($FF51-$FF55) controller state. Models the
+/// transfer bookkeeping only: the byte movement itself runs in the bus
+/// (GDMA, synchronous) or the engine (`HBlank`, paced), since a source can
+/// live in ROM/SRAM which [`Memory`] alone cannot reach.
+#[derive(Default)]
+struct Hdma {
+  /// Current source base (FF51 hi + FF52 lo), lower four bits cleared.
+  src: u16,
+  /// Current destination base (FF53 hi + FF54 lo), masked to VRAM.
+  dst: u16,
+  /// Blocks transferred so far in a paced `HBlank` run. The source and
+  /// destination advance sixteen bytes per block from these bases, so this
+  /// counter indexes which block the next drain writes.
+  blocks_done: u8,
+  /// 16-byte blocks remaining in the transfer (one to 128; the length
+  /// register is seven bits, so a `u8` holds the count without truncation).
+  blocks_remaining: u8,
+  /// A transfer is currently running (GDMA mid-copy or a paced `HBlank` run).
+  active: bool,
+  /// Manually stopped (`HBlank` stop via writing bit 7 = 0): the readback
+  /// keeps reporting the remaining count but with the "not active" bit set.
+  terminated: bool,
+  /// The PPU latches this when a visible-line `HBlank` is entered while HDMA
+  /// runs; the engine drains one block per such entry.
+  hblank_pending: bool,
+}
+
+impl Hdma {
+  /// Readback byte for FF55. While running it reports the remaining length
+  /// (blocks minus one) in the lower seven bits with the active bit clear;
+  /// a manual stop keeps that count but sets the "not active" bit; an idle or
+  /// completed transfer reads $FF.
+  fn status(&self) -> u8 {
+    let remaining = self.blocks_remaining.saturating_sub(1);
+    if self.active {
+      remaining & 0x7F
+    } else if self.terminated {
+      0x80 | (remaining & 0x7F)
+    } else {
+      0xFF
+    }
+  }
+
+  /// Current block's source and destination bases. Both advance sixteen
+  /// bytes per transferred block from the masked $FF51-$FF54 bases; GDMA
+  /// copies all blocks at once and never calls this, so `blocks_done` only
+  /// moves under paced `HBlank` draining.
+  fn block(&self) -> (u16, u16) {
+    let done = u16::from(self.blocks_done);
+    (self.src + done * 16, self.dst + done * 16)
+  }
+}
+
 pub(crate) struct Memory {
   /// Video RAM, both CGB banks (8 KiB each). Bank 0 also holds the tile
   /// maps; bank 1 holds the tile data for attribute-selected tiles plus
@@ -101,6 +154,10 @@ pub(crate) struct Memory {
 
   /// Interrupt Enable register (0xFFFF)
   ie: u8,
+
+  /// General-Purpose / `HBlank` DMA controller ($FF51-$FF55). CGB only; DMG
+  /// ignores the registers entirely.
+  hdma: Hdma,
 }
 
 impl Memory {
@@ -127,8 +184,15 @@ impl Memory {
       io: [0u8; 0x80],
       hram: [0u8; 0x7F],
       ie: 0,
+      hdma: Hdma::default(),
       mode,
     }
+  }
+
+  /// Current CPU clock speed. Normal speed on DMG hardware, where the
+  /// banking registers that drive the switch don't exist.
+  pub(crate) fn speed(&self) -> Speed {
+    self.speed
   }
 
   /// Hardware mode this memory behaves as.
@@ -165,23 +229,110 @@ impl Memory {
     self.oam[offset] = value;
   }
 
+  /// Store one HDMA address byte (FF51-FF54), assembling the 16-bit
+  /// source or destination and masking per Pan Docs: source lower four
+  /// bits are ignored; destination keeps bits 12-4, clears the low four,
+  /// and is forced into the VRAM window.
+  pub(crate) fn set_hdma_addr(&mut self, reg: u16, value: u8) {
+    let h = &mut self.hdma;
+    match reg {
+      0xFF51 => h.src = (u16::from(value) << 8) | (h.src & 0x00FF),
+      0xFF52 => h.src = (h.src & 0xFF00) | u16::from(value),
+      0xFF53 => h.dst = (u16::from(value) << 8) | (h.dst & 0x00FF),
+      0xFF54 => h.dst = (h.dst & 0xFF00) | u16::from(value),
+      _ => {}
+    }
+    h.src &= 0xFFF0;
+    h.dst = (h.dst & 0x1FF0) | 0x8000;
+  }
+
+  /// Current masked source base ($FF51/$FF52).
+  pub(crate) fn hdma_src(&self) -> u16 {
+    self.hdma.src
+  }
+
+  /// Current masked destination base ($FF53/$FF54), within VRAM.
+  pub(crate) fn hdma_dst(&self) -> u16 {
+    self.hdma.dst
+  }
+
+  /// Current paced-HBlank block's source and destination bases. Both advance
+  /// sixteen bytes per transferred block from the masked $FF51-$FF54 bases.
+  pub(crate) fn hdma_block(&self) -> (u16, u16) {
+    self.hdma.block()
+  }
+
+  /// Whether a DMA transfer is currently running ($FF55 bit 7).
+  pub(crate) fn hdma_active(&self) -> bool {
+    self.hdma.active
+  }
+
+  /// Readback byte for $FF55.
+  pub(crate) fn hdma_status(&self) -> u8 {
+    self.hdma.status()
+  }
+
+  /// Whether HDMA ($FF51-$FF55) is live. CGB-only hardware; on DMG the
+  /// registers are unmapped — writes are a no-op and reads return $FF.
+  pub(crate) fn hdma_enabled(&self) -> bool {
+    self.mode == SystemMode::Cgb
+  }
+
+  /// Start a paced `HBlank` transfer of `blocks` sixteen-byte blocks.
+  pub(crate) fn start_hblank(&mut self, blocks: u8) {
+    let h = &mut self.hdma;
+    h.blocks_done = 0;
+    h.blocks_remaining = blocks;
+    h.active = true;
+    h.terminated = false;
+  }
+
+  /// End a synchronous GDMA (or stop an overflowed run): running clears
+  /// and $FF55 reads back $FF.
+  pub(crate) fn finish_gdma(&mut self) {
+    self.hdma.active = false;
+    self.hdma.terminated = false;
+  }
+
+  /// Manually stop a running transfer, keeping the remaining count in the
+  /// readback but reporting "not active" (Pan Docs $FF55 bit 7 stop).
+  pub(crate) fn terminate(&mut self) {
+    self.hdma.active = false;
+    self.hdma.terminated = true;
+  }
+
+  /// Drain one `HBlank` block: drop a block, and clear running when the
+  /// transfer is exhausted.
+  pub(crate) fn advance_hdma_block(&mut self) {
+    let h = &mut self.hdma;
+    h.blocks_done += 1;
+    h.blocks_remaining -= 1;
+    if h.blocks_remaining == 0 {
+      h.active = false;
+      h.terminated = false;
+    }
+  }
+
+  /// PPU signal: a visible-line `HBlank` was entered while HDMA runs. The
+  /// engine drains one block per such entry.
+  pub(crate) fn set_hdma_hblank_pending(&mut self, pending: bool) {
+    self.hdma.hblank_pending = pending;
+  }
+
+  /// Whether the engine should drain one `HBlank` block now.
+  pub(crate) fn hdma_hblank_pending(&self) -> bool {
+    self.hdma.hblank_pending
+  }
+
+  /// Acknowledge a drained `HBlank` block.
+  pub(crate) fn clear_hdma_hblank_pending(&mut self) {
+    self.hdma.hblank_pending = false;
+  }
+
   /// Raise the given interrupts in IF. The single place IF is mutated,
   /// so no device needs to know where IF lives.
   pub(crate) fn request_interrupt(&mut self, interrupts: Interrupts) {
     self.io[0x0F] |= interrupts.bits();
-  }
-
-  /// IF as the CPU sees it. Tests only; production reaches IF through
-  /// the memory map or [`Memory::request_interrupt`].
-  #[cfg(test)]
-  pub(crate) fn interrupt_flags(&self) -> u8 {
-    self.io[0x0F]
-  }
-
-  /// Clear IF. Tests only; the HALT path observes IF through the map.
-  #[cfg(test)]
-  pub(crate) fn clear_interrupts(&mut self) {
-    self.io[0x0F] = 0;
   }
 
   /// Run the KEY1/STOP speed-switch handshake: if the switch is armed,
@@ -194,12 +345,6 @@ impl Memory {
       };
       self.key1_armed = false;
     }
-    self.speed
-  }
-
-  /// Current CPU clock speed. Normal speed on DMG hardware, where the
-  /// banking registers that drive the switch don't exist.
-  pub(crate) fn speed(&self) -> Speed {
     self.speed
   }
 
@@ -218,45 +363,7 @@ impl Memory {
 
   fn palette_color(ram: &[u8; 64], palette: u8, id: u8) -> u16 {
     let base = (usize::from(palette & 0x07) * 8) + usize::from(id & 0x03) * 2;
-    u16::from(ram[base]) | u16::from(ram[base + 1]) << 8
-  }
-
-  /// Test fixture: write one VRAM byte at `bank`/`offset`, selecting
-  /// the bank through VBK so the fixture goes through the real memory
-  /// map (and therefore exercises banking) instead of reaching past
-  /// [`Memory::read`] / [`Memory::write`]. Test builds only.
-  #[cfg(test)]
-  pub(crate) fn poke_vram(&mut self, bank: u8, offset: usize, value: u8) {
-    let offset =
-      u16::try_from(offset).expect("VRAM offset fits 16 bits (0-8191)");
-    debug_assert!(offset < 0x2000);
-    let previous = self.read(reg::VBK);
-    self.write(reg::VBK, bank);
-    self.write(0x8000 + offset, value);
-    self.write(reg::VBK, previous);
-  }
-
-  /// Test fixture: set one CGB palette color (BGR555), background or
-  /// object, through BCPS/BCPD rather than the palette array.
-  #[cfg(test)]
-  pub(crate) fn poke_palette(
-    &mut self,
-    background: bool,
-    palette: u8,
-    id: u8,
-    color: u16,
-  ) {
-    let (spec, data) = if background {
-      (reg::BCPS, reg::BCPD)
-    } else {
-      (reg::OCPS, reg::OCPD)
-    };
-    // Bit 7 arms auto-increment so the two data writes land on
-    // consecutive bytes, as a game would do it.
-    self.write(spec, (palette * 8 + id * 2) | 0x80);
-    let bytes = color.to_le_bytes();
-    self.write(data, bytes[0]);
-    self.write(data, bytes[1]);
+    u16::from_le_bytes([ram[base], ram[base + 1]])
   }
 
   /// Mask applied to a requested VRAM bank index: 1 in CGB mode, 0 on
@@ -300,8 +407,7 @@ impl Memory {
   }
 
   fn wram_bank_mut(&mut self) -> &mut [u8; 0x1000] {
-    let index = self.wram_index();
-    &mut self.wram[index]
+    &mut self.wram[self.wram_index()]
   }
 
   pub fn read(&self, address: u16) -> u8 {
@@ -485,6 +591,56 @@ impl Memory {
       // ranges never reach here.
       _ => {}
     }
+  }
+}
+
+#[cfg(test)]
+impl Memory {
+  /// IF as the CPU sees it. Tests only; production reaches IF through
+  /// the memory map or [`Memory::request_interrupt`].
+  pub(crate) fn interrupt_flags(&self) -> u8 {
+    self.io[0x0F]
+  }
+
+  /// Clear IF. Tests only; the HALT path observes IF through the map.
+  pub(crate) fn clear_interrupts(&mut self) {
+    self.io[0x0F] = 0;
+  }
+
+  /// Test fixture: write one VRAM byte at `bank`/`offset`, selecting
+  /// the bank through VBK so the fixture goes through the real memory
+  /// map (and therefore exercises banking) instead of reaching past
+  /// [`Memory::read`] / [`Memory::write`]. Test builds only.
+  pub(crate) fn poke_vram(&mut self, bank: u8, offset: usize, value: u8) {
+    let offset =
+      u16::try_from(offset).expect("VRAM offset fits 16 bits (0-8191)");
+    debug_assert!(offset < 0x2000);
+    let previous = self.read(reg::VBK);
+    self.write(reg::VBK, bank);
+    self.write(0x8000 + offset, value);
+    self.write(reg::VBK, previous);
+  }
+
+  /// Test fixture: set one CGB palette color (BGR555), background or
+  /// object, through BCPS/BCPD rather than the palette array.
+  pub(crate) fn poke_palette(
+    &mut self,
+    background: bool,
+    palette: u8,
+    id: u8,
+    color: u16,
+  ) {
+    let (spec, data) = if background {
+      (reg::BCPS, reg::BCPD)
+    } else {
+      (reg::OCPS, reg::OCPD)
+    };
+    // Bit 7 arms auto-increment so the two data writes land on
+    // consecutive bytes, as a game would do it.
+    self.write(spec, (palette * 8 + id * 2) | 0x80);
+    let bytes = color.to_le_bytes();
+    self.write(data, bytes[0]);
+    self.write(data, bytes[1]);
   }
 }
 

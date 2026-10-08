@@ -48,6 +48,8 @@ use ppu::PPU;
 use serial::Serial;
 use timer::Timer;
 
+use crate::cartridge::CartridgeHeader;
+
 pub struct Engine {
   cpu: CPU,
   ppu: PPU,
@@ -58,6 +60,11 @@ pub struct Engine {
   cartridge: Cartridge<'static>,
   mem: Memory,
   mode: SystemMode,
+}
+
+#[derive(Default)]
+pub struct EngineOptions {
+  pub mode: Option<SystemMode>,
 }
 
 /// Which hardware the engine behaves as. Auto-detected from the ROM
@@ -91,30 +98,25 @@ impl Engine {
   pub fn try_new(
     rom: impl Into<Cow<'static, [u8]>>,
   ) -> Result<Self, CartridgeError> {
-    let cartridge = Cartridge::try_new(rom)?;
-    let mode = match cartridge.header().cgb() {
-      ColorGameBoy::NotSupported => SystemMode::Dmg,
-      ColorGameBoy::Supported | ColorGameBoy::Required => SystemMode::Cgb,
-    };
-    Ok(Self::with_mode_raw(cartridge, mode))
+    Self::try_new_with_options(rom, &EngineOptions::default())
   }
 
-  /// Fallible constructor with an explicit hardware mode, like the
-  /// hardware boot choice (e.g. forcing DMG mode on a CGB ROM).
-  ///
+  /// Builds an engine from a ROM image with explicit options.
   /// # Errors
   ///
   /// Returns [`CartridgeError`] when the ROM has no valid header.
-  pub fn with_mode(
+  pub fn try_new_with_options(
     rom: impl Into<Cow<'static, [u8]>>,
-    mode: SystemMode,
+    opts: &EngineOptions,
   ) -> Result<Self, CartridgeError> {
     let cartridge = Cartridge::try_new(rom)?;
-    Ok(Self::with_mode_raw(cartridge, mode))
-  }
 
-  fn with_mode_raw(cartridge: Cartridge<'static>, mode: SystemMode) -> Self {
-    Self {
+    let mode = opts.mode.unwrap_or_else(|| match cartridge.header().cgb() {
+      ColorGameBoy::NotSupported => SystemMode::Dmg,
+      ColorGameBoy::Supported | ColorGameBoy::Required => SystemMode::Cgb,
+    });
+
+    Ok(Self {
       cpu: CPU::new_in_mode(mode),
       ppu: PPU::new(),
       joypad: Joypad::new(),
@@ -124,12 +126,16 @@ impl Engine {
       cartridge,
       mem: Memory::new_in_mode(mode),
       mode,
-    }
+    })
   }
 
   /// The hardware mode this engine behaves as.
   pub fn mode(&self) -> SystemMode {
     self.mode
+  }
+
+  pub fn header(&self) -> CartridgeHeader<'_> {
+    self.cartridge.header()
   }
 
   /// Install the wall clock driving MBC3's RTC (hosts with their own
@@ -176,20 +182,49 @@ impl Engine {
       timer.tick(t.cpu_scaled(speed), mem);
       ppu.tick(t, mem);
 
+      // HDMA HBlank pacing: drain one sixteen-byte block the PPU entered.
+      // The engine does it, not the PPU, so the source may be ROM/SRAM
+      // (the bus, which the PPU lacks). One block per detected HBlank.
+      if mem.hdma_hblank_pending() {
+        mem.clear_hdma_hblank_pending();
+        // Advance the source and destination by one block each drain, so a
+        // multi-block run copies contiguous regions rather than overwriting
+        // the same sixteen bytes.
+        let (src, dst) = mem.hdma_block();
+        // Overflow past VRAM stops the transfer early (Pan Docs).
+        if dst.wrapping_add(16) > 0xA000 {
+          mem.finish_gdma();
+        } else {
+          for j in 0..16u16 {
+            let byte = Bus {
+              joypad,
+              apu,
+              timer,
+              serial,
+              cartridge,
+              mem,
+            }
+            .read(src.wrapping_add(j));
+            mem.write(dst.wrapping_add(j), byte);
+          }
+          mem.advance_hdma_block();
+        }
+      }
+
       cycles_advanced += u64::from(t.0);
     }
 
     cycles_advanced
   }
 
-  pub fn take_serial(&mut self) -> Vec<u8> {
-    self.serial.take_output()
+  pub fn take_serial(&mut self) -> Box<[u8]> {
+    self.serial.take_output().into()
   }
 
   /// Drain mixed mono audio (44.1 kHz i16) accumulated since the last
   /// call. Frontends call this once per frame (~735 samples).
-  pub fn take_audio(&mut self) -> Vec<i16> {
-    self.apu.take_samples()
+  pub fn take_audio(&mut self) -> Box<[i16]> {
+    self.apu.take_samples().into()
   }
 
   pub fn framebuffer(&self) -> &Framebuffer {
@@ -229,11 +264,11 @@ impl Engine {
   /// (browser storage, save-state slots, files). Empty without a
   /// battery. Filesystem-free: the portable path every frontend uses.
   /// See the desktop crate for file-backed wrappers.
-  pub fn save_battery_bytes(&self) -> Vec<u8> {
+  pub fn save_battery_bytes(&self) -> Box<[u8]> {
     if self.cartridge.has_battery() {
-      self.cartridge.ram_bytes().to_vec()
+      self.cartridge.ram_bytes().to_vec().into()
     } else {
-      Vec::new()
+      Vec::new().into()
     }
   }
 

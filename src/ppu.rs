@@ -61,6 +61,11 @@ pub struct PPU {
   /// Whether the STAT interrupt line condition held at the last
   /// sample (for rising-edge IF requests).
   stat_irq_line: bool,
+
+  /// Whether the previous tick ended in a visible-line `HBlank` (mode 0 on
+  /// line 0-143), for HDMA's rising-edge pacing: one block per `HBlank`
+  /// period, not one per tick spent inside it.
+  hdma_prev_hblank: bool,
 }
 
 bitflags! {
@@ -88,6 +93,7 @@ impl PPU {
       line_ids: [0u8; Framebuffer::WIDTH],
       line_prio: [false; Framebuffer::WIDTH],
       stat_irq_line: false,
+      hdma_prev_hblank: false,
       win_line: 0,
     }
   }
@@ -171,6 +177,19 @@ impl PPU {
       mem.request_interrupt(Interrupts::STAT);
     }
     self.stat_irq_line = cond;
+
+    // HDMA HBlank pacing: one sixteen-byte block per visible-line HBlank
+    // period. Detect the rising edge into the period (previous tick was
+    // not a visible-line HBlank) so a slow tick that spends many cycles
+    // inside one HBlank still transfers only one block. The engine drains
+    // it (it alone can read the bus for ROM/SRAM sources). `line` here is
+    // the line just finished, whose trailing HBlank this STAT mode 0
+    // covers.
+    let now_hblank = mode == 0 && self.line < 144;
+    if now_hblank && !self.hdma_prev_hblank && mem.hdma_active() {
+      mem.set_hdma_hblank_pending(true);
+    }
+    self.hdma_prev_hblank = now_hblank;
   }
 }
 

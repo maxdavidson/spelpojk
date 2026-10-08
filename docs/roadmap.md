@@ -15,7 +15,7 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
 - Background + window + framebuffer (BGR555)
 - DMG 144 lines verified
 - STAT modes, VRAM/OAM blocking — in progress
-- OAM DMA ($FF46) — not started
+- OAM DMA ($FF46) ✅ (instant model, bus-readable sources; 4 tests)
 
 ### Stage 3: Cartridge breadth 🟡
 - MBC3 RTC wall-clock — not started
@@ -35,8 +35,11 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
 - HALT micro-edge — not started
 - LCD-disable — not started
 
-### Stage 6: CGB ⬜
-- Deferred, with guardrails
+### Stage 6: CGB 🟡
+- In progress via `docs/cgb-plan.md`: phases 0-4 done (mode plumbing,
+  WRAM/VRAM banking, palette RAM + color render, double speed, HDMA).
+- Remaining: phase 5 (IR/PCM small regs), phase 6 (acceptance: vendor
+  `cgb-acid2` + Blargg `cgb_sound`).
 
 ## Work State
 
@@ -54,10 +57,14 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
 - Round-trip test: encode(decode(op)) reproduces bytes for all 501 opcodes
 - 7 interrupt servo tests; HALT bug verified; EI-delay verified
 - Sprites + OAM scan with priority mixing (5 new tests)
+- OAM DMA ($FF46): instant copy, bus-readable sources, write-only readback
+- CGB phases 0-4: mode plumbing, WRAM/VRAM banking (SVBK/VBK), palette RAM +
+  color render path, double speed (KEY1/STOP), HDMA (GDMA + HBlank pacing)
 - Playable minifb frontend (4× window, keyboard map, 60fps pacing)
 - Disassembler tool (`desktop`: `disasm <rom> <addr> <count>`)
 
 ### Active
+- CGB phase 5: small regs (IR `$FF56`, PCM `$FF76/$FF77`, post-boot palettes)
 - PPU refinements (mode-3 variable length, VRAM/OAM blocking)
 - Frontend refinements (save states, frame pacing options)
 

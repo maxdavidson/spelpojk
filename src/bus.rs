@@ -53,6 +53,19 @@ impl Bus<'_> {
       // APU registers and wave RAM
       0xFF10..=0xFF3F => self.apu.read(address),
 
+      // HDMA source/destination: write-only, read $FF.
+      0xFF51..=0xFF54 => 0xFF,
+
+      // HDMA length/mode/status: R/W; readback reports remaining length.
+      // Unmapped on DMG (reads $FF).
+      0xFF55 => {
+        if self.mem.hdma_enabled() {
+          self.mem.hdma_status()
+        } else {
+          0xFF
+        }
+      }
+
       // Plain memory (RAM, misc I/O incl. IF/LY/STAT, HRAM, IE)
       _ => self.mem.read(address),
     }
@@ -81,6 +94,14 @@ impl Bus<'_> {
       // OAM DMA ($FF46): 160-byte transfer into OAM.
       0xFF46 => self.oam_dma(value),
 
+      // HDMA source/destination registers (write-only, CGB only).
+      0xFF51..=0xFF54 if self.mem.hdma_enabled() => {
+        self.mem.set_hdma_addr(address, value);
+      }
+
+      // HDMA length/mode/start (CGB only).
+      0xFF55 if self.mem.hdma_enabled() => self.hdma_write(value),
+
       // Plain memory
       _ => self.mem.write(address, value),
     }
@@ -101,5 +122,43 @@ impl Bus<'_> {
       self.mem.set_oam(usize::from(i), byte);
     }
     self.mem.write(reg::OAM_DMA, 0xFF);
+  }
+
+  /// HDMA length/mode/start ($FF55). Lower seven bits set the transfer
+  /// length in sixteen-byte blocks (`(value & 0x7F) + 1`); bit 7 selects
+  /// the mode. A write begins the transfer:
+  ///
+  /// - GDMA (bit 7 = 0) copies every block at once, CPU halted until done;
+  ///   this model runs it synchronously here.
+  /// - `HBlank` DMA (bit 7 = 1) paces one block into each visible-line
+  ///   `HBlank`; the engine drains those blocks (it alone sees the bus).
+  ///
+  /// Writing bit 7 = 0 to a running `HBlank` transfer terminates it.
+  fn hdma_write(&mut self, value: u8) {
+    let hblank = value & 0x80 != 0;
+    // Stop a running HBlank transfer by clearing bit 7 (Pan Docs).
+    if self.mem.hdma_active() && !hblank {
+      self.mem.terminate();
+      return;
+    }
+    if hblank {
+      let blocks = (value & 0x7F) + 1;
+      self.mem.start_hblank(blocks);
+      return;
+    }
+    // GDMA: synchronous full copy, CPU halted until complete. The source
+    // is read through the bus so ROM/VRAM/WRAM/SRAM all work.
+    let src = self.mem.hdma_src();
+    let dst = self.mem.hdma_dst();
+    let len = (u16::from(value & 0x7F) + 1).wrapping_mul(16);
+    for j in 0..len {
+      // Overflow past VRAM stops the transfer early (Pan Docs).
+      if dst.wrapping_add(j) >= 0xA000 {
+        break;
+      }
+      let byte = self.read(src.wrapping_add(j));
+      self.mem.write(dst.wrapping_add(j), byte);
+    }
+    self.mem.finish_gdma();
   }
 }

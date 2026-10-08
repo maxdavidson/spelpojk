@@ -69,11 +69,24 @@ the `Stop` arm calls it. The 2050-M-cycle CPU freeze after a switching
 STOP is not modeled (DIV does not tick, VRAM/OAM lock during it) —
 a follow-up.
 
-### 4. HDMA (general + HBlank)
+### 4. HDMA (general + HBlank) ✅ done
 HDMA1-5 (`$FF51`-`$FF55`): GDMA stalls the CPU, HDMA drips 16 bytes per
 HBlank via a PPU hook in mode 0. Depends on phases 1-2 (banks exist) and
 the mode machine. Tests: synthetic transfers incl. HBlank pacing, then
 real-game gfx streaming (Crystal intro) by screenshot.
+
+Implementation: an `Hdma` controller struct in `mem.rs` owns the bookkeeping
+(masked source/destination, `blocks_done`/`blocks_remaining`, active/terminated
+flags, an HBlank-pending latch). GDMA runs synchronously in the bus
+(`hdma_write`), reading the source through the bus so ROM/WRAM/SRAM all work;
+HBlank pacing is a rising-edge latch in the PPU (one block per visible-line
+mode-0 entry, not per tick inside it) that the engine drains, advancing source
+and destination sixteen bytes per block. Registers are CGB-only — DMG reads
+`$FF51-$FF55` as `$FF` and ignores writes. `tests/hdma.rs` (9 tests) covers
+copy, source/destination selection, length encoding, ROM source, masking,
+DMG-ignore, HBlank pacing→completion, and manual termination. Real-game
+acceptance (Crystal intro screenshot) is deferred with phase 6 — it needs a
+commercial ROM, which stays out of the repo.
 
 ### 5. Stubs and small regs
 IR port (`$FF56`, fixed read value), PCM12/34 (`$FF76`/`$FF77`, ~10 lines
