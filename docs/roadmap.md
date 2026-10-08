@@ -39,7 +39,10 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
 - In progress via `docs/cgb-plan.md`: phases 0-5 done (mode plumbing,
   WRAM/VRAM banking, palette RAM + color render, double speed, HDMA, small
   regs IR/PCM/palettes).
-- Remaining: phase 6 acceptance (vendor `cgb-acid2` + Blargg `cgb_sound`).
+- Remaining: phase 6 acceptance (`cgb-acid2` is now an automated pixel
+  gate, `tests/cgb_acid2.rs`; it fails in two rectangular bands, see the
+  test. Blargg `cgb_sound` is 12/12). `dmg-acid2` is gated the same way
+  (`tests/dmg_acid2.rs`, 3.5% of pixels off, all in one band).
 
 ## Work State
 
@@ -68,7 +71,8 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
 - CGB phase 6 (in progress): `cgb_sound` 12/12 and `dmg_sound` 12/12 via a
   mode-aware APU (CGB wave-RAM current-byte access, DMG-only retrigger
   corruption, CGB length-counter power semantics, corrected wave timer
-  domain). `cgb-acid2` visual gate pending.
+  domain). `cgb-acid2` and `dmg-acid2` are automated pixel-diff gates
+  against vendored references; both fail, localised to sprite bands.
 - PPU refinements (mode-3 variable length, VRAM/OAM blocking)
 - Frontend refinements (save states, frame pacing options)
 
