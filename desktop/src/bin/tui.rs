@@ -433,13 +433,7 @@ impl ApplicationHandler for DbgApp {
     if let Some(audio) = &self.audio {
       audio.set_muted(paused && step_f == 0 && step_i == 0);
     }
-    if turbo {
-      // Turbo: no clock at all, as many frames as fit per wake.
-      for _ in 0..4 * MAX_FRAMES_PER_WAKE {
-        self.tick_frame();
-        produced = true;
-      }
-    } else if step_f > 0 {
+    if step_f > 0 {
       // Single-stepping is immediate, never clock-gated.
       for _ in 0..step_f.min(600) {
         self.tick_frame();
@@ -447,7 +441,16 @@ impl ApplicationHandler for DbgApp {
       }
       self.wall_acc = Duration::ZERO;
     } else if !paused {
-      if self.audio.is_some() {
+      if turbo {
+        // Turbo: no clock at all, as many frames as fit per wake. The
+        // audio backlog cap drops the oldest, so memory stays bounded.
+        // Gated on running: paused stays paused even with turbo armed
+        // (it takes effect on resume).
+        for _ in 0..4 * MAX_FRAMES_PER_WAKE {
+          self.tick_frame();
+          produced = true;
+        }
+      } else if self.audio.is_some() {
         // Audio clock: keep the resampler fed; the device sets the pace.
         let mut n = 0u32;
         while self.audio.as_ref().expect("audio checked").queued_frames()
