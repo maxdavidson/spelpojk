@@ -7,9 +7,9 @@
 //! [`Control`] (pause/step/screenshot/quit). All locks are held for
 //! microseconds; poisoning is treated as fatal like elsewhere.
 
-use std::sync::Mutex;
 use spelpojk::instr::Instruction;
 use spelpojk::{CpuRegs, Engine};
+use std::sync::Mutex;
 
 /// PPU/video registers of interest, sampled between frames.
 #[derive(Clone, Copy, Debug, Default)]
@@ -109,7 +109,11 @@ impl Default for Shared {
 
 /// Read one CGB palette bank through index/data regs, restoring the
 /// index afterwards so game transfers in flight see no disturbance.
-fn read_palettes(emu: &mut Engine, idx_reg: u16, data_reg: u16) -> [[u16; 4]; 8] {
+fn read_palettes(
+  emu: &mut Engine,
+  idx_reg: u16,
+  data_reg: u16,
+) -> [[u16; 4]; 8] {
   let saved = emu.read(idx_reg);
   emu.write(idx_reg, 0x80); // auto-increment from palette 0
   let mut raw = [0u8; 64];

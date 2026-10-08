@@ -14,7 +14,11 @@ pub fn write_png(
     for &byte in data {
       crc ^= u32::from(byte);
       for _ in 0..8 {
-        crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+        crc = if crc & 1 != 0 {
+          (crc >> 1) ^ 0xEDB8_8320
+        } else {
+          crc >> 1
+        };
       }
     }
     !crc
@@ -22,7 +26,9 @@ pub fn write_png(
 
   fn chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
     out.extend_from_slice(
-      &u32::try_from(data.len()).expect("chunk too big").to_be_bytes(),
+      &u32::try_from(data.len())
+        .expect("chunk too big")
+        .to_be_bytes(),
     );
     out.extend_from_slice(&kind);
     out.extend_from_slice(data);

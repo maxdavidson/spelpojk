@@ -45,10 +45,8 @@ fn render(frame: &mut Frame, shared: &Shared) {
   let ctl = shared.ctl.lock().expect("control lock must not fail");
   let msg = shared.msg.lock().expect("status lock must not fail");
   if area.width < 64 || area.height < 34 {
-    frame.render_widget(
-      Paragraph::new("terminal too small (want ~64x34)"),
-      area,
-    );
+    frame
+      .render_widget(Paragraph::new("terminal too small (want ~64x34)"), area);
     return;
   }
   let mut lines: Vec<Line> = Vec::new();
@@ -178,8 +176,7 @@ fn main() {
 
   let shared = Arc::new(Shared::new());
   let tui_shared = shared.clone();
-  let tui_handle =
-    std::thread::spawn(move || tui_thread(tui_shared));
+  let tui_handle = std::thread::spawn(move || tui_thread(tui_shared));
 
   // Emulation + video stay on the main thread (minifb requires it).
   let mut emu = platform::boot(&rom_path);
@@ -187,7 +184,10 @@ fn main() {
     "spelpojk dbg",
     160,
     144,
-    WindowOptions { scale: Scale::X4, ..WindowOptions::default() },
+    WindowOptions {
+      scale: Scale::X4,
+      ..WindowOptions::default()
+    },
   )
   .expect("failed to open window");
   let mut buffer = vec![0u32; 160 * 144];
@@ -210,8 +210,13 @@ fn main() {
     // can't wedge the loop between lock and action.
     let (paused, step_f, step_i, shot, quit) = {
       let mut ctl = shared.ctl.lock().expect("control lock must not fail");
-      let out =
-        (ctl.paused, ctl.step_frames, ctl.step_instrs, ctl.screenshot, ctl.quit);
+      let out = (
+        ctl.paused,
+        ctl.step_frames,
+        ctl.step_instrs,
+        ctl.screenshot,
+        ctl.quit,
+      );
       ctl.step_frames = 0;
       ctl.step_instrs = 0;
       ctl.screenshot = false;
