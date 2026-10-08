@@ -137,7 +137,9 @@ impl AudioOut {
     };
     let stream = build(&config)?;
     stream.play().ok()?;
-    eprintln!("(audio on: {channels}ch {rate}Hz)");
+    eprintln!(
+      "(audio on: device {channels}ch {rate}Hz <- core 44.1kHz mono)"
+    );
     Some(Self { state, _stream: stream })
   }
 

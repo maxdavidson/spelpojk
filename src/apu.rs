@@ -683,7 +683,9 @@ impl APU {
       d => u32::from(d) << 4,
     };
     let period = base << (nr43 >> 4);
-    self.noise_m_acc += 4;
+    // `period` is in master clocks and `tick` advances one master clock
+    // per call, so the accumulator steps by 1 (cf. the square channels).
+    self.noise_m_acc += 1;
     while self.noise_m_acc >= period {
       self.noise_m_acc -= period;
       let bit = (self.lfsr & 1) ^ ((self.lfsr >> 1) & 1);
