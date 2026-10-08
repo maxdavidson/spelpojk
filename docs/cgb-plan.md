@@ -104,9 +104,22 @@ instant-copy model (phase 2). `tests/small_regs.rs` (5 tests) covers the
 palette defaults, RP echo/gating, PCM read-only/gating, and PCM tracking the
 ch2/ch4 DACs.
 
-### 6. Acceptance
+### 6. Acceptance 🟡 in progress
 Vendor `cgb-acid2` + Blargg `cgb_sound`; full matrix (all DMG suites,
 dmg-acid2, new CGB suites) green. Stretch: mooneye CGB timing tests.
+
+Status: Blargg `cgb_sound` is vendored (`tests/roms/blargg/cgb_sound_singles/`,
+12 singles) and wired into `tests/blargg_cgb_sound.rs` on the shared Blargg
+harness (the ROMs carry the CGB-required header flag, so `Engine::new` boots
+them in CGB mode). **7/12 pass.** The five failures — `08-len ctr during
+power`, `09-wave read while on`, `10-wave trigger while on`, `11-regs after
+power`, `12-wave` — all probe *CGB-specific* APU behavior the DMG twins don't:
+the wider CGB wave-RAM access window and the channel-register state across
+power cycling. The APU is mode-agnostic today, so closing these needs a
+mode-aware APU (a scoped follow-up, tracked in the roadmap Blocked section).
+Quick mode-blind tweaks regressed `dmg_sound`, so they were reverted rather
+than traded away. `cgb-acid2` is a visual gate: vendored and dumped to a
+framebuffer image for human review (it reports no PASS/FAIL).
 
 ## Ordering rationale
 

@@ -65,13 +65,15 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
 - Disassembler tool (`desktop`: `disasm <rom> <addr> <count>`)
 
 ### Active
-- CGB phase 6: acceptance — vendor `cgb-acid2` + Blargg `cgb_sound`, run the
-  full matrix
+- CGB phase 6 (in progress): `cgb_sound` vendored + wired, 7/12; remaining
+  needs a mode-aware APU. `cgb-acid2` visual gate pending.
 - PPU refinements (mode-3 variable length, VRAM/OAM blocking)
 - Frontend refinements (save states, frame pacing options)
 
 ### Blocked
 - mem_timing (3 fail — now in scope, see Next Move; needs access phases)
+- cgb_sound (5 of 12 fail — needs a mode-aware APU: the CGB wave-RAM access
+  window and channel-register state across power cycling; the DMG twins pass)
 
 ## Layout (Cargo workspace)
 

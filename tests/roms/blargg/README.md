@@ -6,6 +6,8 @@ APU emulation against real hardware behavior:
 
 - `cpu_instrs_individual/` — CPU instruction behavior (11 singles)
 - `dmg_sound_singles/` — DMG sound hardware (12 singles)
+- `cgb_sound_singles/` — CGB sound hardware (12 singles, same author/suite,
+  CGB-required header)
 - `instr_timing.gb` — instruction timing
 - `mem_timing_singles/` — memory access timing (3 singles)
 
