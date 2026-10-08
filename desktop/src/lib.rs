@@ -9,6 +9,8 @@
 //!
 //! [`FrozenClock`]: spelpojk::FrozenClock
 
+pub mod audio;
 pub mod dbg;
 pub mod platform;
 pub mod png;
+pub mod video;

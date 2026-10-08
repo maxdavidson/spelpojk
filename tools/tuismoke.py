@@ -46,6 +46,8 @@ def send(keys):
 
 drain(1.5)  # boot + run a few frames
 send('	')  # Tab to ppu view
+send('	')  # Tab to apu view
+send('	')  # Tab to cart view
 send('p')  # pause
 send('n')  # step one frame
 send('s')  # step one instruction
