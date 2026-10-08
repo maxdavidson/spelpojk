@@ -53,7 +53,9 @@ def screen(raw, rows, cols):
   """Replay the byte stream onto a grid; ratatui diffs are absolute."""
   text = raw.decode('utf-8', 'replace')
   grid = [[' '] * cols for _ in range(rows)]
+  bgs = [[None] * cols for _ in range(rows)]
   row = col = 0
+  bg = None
   i = 0
   while i < len(text):
     ch = text[i]
@@ -74,9 +76,26 @@ def screen(raw, rows, cols):
         elif cmd == 'J' and (not nums or nums[0] in (0, 2)):
           if not nums or nums[0] == 2:
             grid = [[' '] * cols for _ in range(rows)]
+            bgs = [[None] * cols for _ in range(rows)]
         elif cmd == 'K':
           for c in range(col, cols):
             grid[row][c] = ' '
+            bgs[row][c] = None
+        elif cmd == 'm':
+          # Track background color so colour strips can be reported.
+          if not nums or nums == [0]:
+            bg = None
+          else:
+            j = 0
+            while j < len(nums):
+              if nums[j] == 48 and j + 2 < len(nums) and nums[j + 1] == 5:
+                bg = nums[j + 2]
+                j += 3
+              elif nums[j] == 49:
+                bg = None
+                j += 1
+              else:
+                j += 1
         elif cmd == '?h' or cmd == '?l':
           pass
         i += m.end()
@@ -96,12 +115,13 @@ def screen(raw, rows, cols):
     else:
       if 0 <= row < rows and 0 <= col < cols:
         grid[row][col] = ch
+        bgs[row][col] = bg
       col += 1
       if col >= cols:
         col = 0
         row = min(row + 1, rows - 1)
       i += 1
-  return [''.join(r).rstrip() for r in grid]
+  return [''.join(r).rstrip() for r in grid], bgs
 
 
 drain(1.5)  # boot + run a few frames
@@ -123,8 +143,23 @@ print('bytes:', len(out))
 for needle in [b'framebuffer', b'cpu/ppu', b'RUN', b'HALT', b'PC ', b'LCDC']:
   print(f'{needle!r}: {out.count(needle)}')
 open('/tmp/tui_smoke_raw.bin', 'wb').write(out)
-final = screen(out, ROWS, COLS)
+final, bgs = screen(out, ROWS, COLS)
 open('/tmp/tui_smoke_screen.txt', 'w').write('\n'.join(final))
 print('---- final screen ----')
 for i, line in enumerate(final):
   print(f'{i:2d}| {line}')
+
+# Palette rows: report the colour runs behind each swatch cell so a
+# terminal-only view can still prove the strips carry real shades.
+print('---- palette swatches (row: colour x cells) ----')
+for r in range(ROWS):
+  cells = [r * 0 + c for c in range(COLS) if bgs[r][c] is not None]
+  if len(cells) >= 8:
+    runs = []
+    for c in cells:
+      if not runs or runs[-1][0] != bgs[r][c]:
+        runs.append([bgs[r][c], 1])
+      else:
+        runs[-1][1] += 1
+    label = final[r][40:46].strip() or final[r][:4].strip()
+    print(f'{r:2d} {label:>4}: ' + ' '.join(f'{c}x{n}' for c, n in runs))
