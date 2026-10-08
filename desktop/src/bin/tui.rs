@@ -269,6 +269,7 @@ impl DbgApp {
       let _ = self.emu.take_audio(); // silent: drain to bound memory
     }
     self.frame += 1;
+    self.fps_frames += 1;
   }
 
   fn screenshot(&mut self) {
@@ -503,11 +504,8 @@ impl ApplicationHandler for DbgApp {
     }
 
     // Publish for the TUI; skip (don't block) if it is mid-render.
-    // The fps counter rides along: per-second frame count, zeroed
-    // while paused.
-    if produced {
-      self.fps_frames += 1;
-    }
+    // The fps counter rides along: per-second frame count (tallied in
+    // tick_frame), zeroed while paused.
     let mark_elapsed = self.fps_mark.elapsed();
     if mark_elapsed >= Duration::from_secs(1) {
       self.fps = self.fps_frames as f32 / mark_elapsed.as_secs_f32();
