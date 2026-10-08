@@ -518,9 +518,20 @@ impl ApplicationHandler for DbgApp {
         }
       }
       WindowEvent::RedrawRequested => {
-        if let Some(pixels) = &mut self.pixels {
-          if pixels.render().is_err() {
-            elwt.exit();
+        if let (Some(pixels), Some(window)) = (&mut self.pixels, &self.window) {
+          // Blit here rather than in about_to_wait so the copy into the
+          // staging buffer and the upload+present are one step: with a
+          // non-blocking present mode, about_to_wait can run again
+          // between the two and the surface would show a frame that
+          // was never the one requested.
+          if window.is_minimized() != Some(true) {
+            video::blit_bgr555(
+              pixels.frame_mut(),
+              &self.emu.framebuffer().pixels,
+            );
+            if pixels.render().is_err() {
+              elwt.exit();
+            }
           }
         }
       }
@@ -721,8 +732,7 @@ impl ApplicationHandler for DbgApp {
     }
 
     if produced {
-      if let (Some(pixels), Some(window)) = (&mut self.pixels, &self.window) {
-        video::blit_bgr555(pixels.frame_mut(), &self.emu.framebuffer().pixels);
+      if let Some(window) = &self.window {
         window.request_redraw();
       }
     } else if !turbo {

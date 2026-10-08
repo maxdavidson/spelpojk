@@ -1,11 +1,11 @@
-//! pixels/winit video: 160x144 RGBA surface, mailbox present mode,
+//! pixels/winit video: 160x144 RGBA surface, vsync present mode,
 //! exact GB frame pacing.
 //!
 //! The core produces frames at 59.7275 Hz; the display runs at whatever
-//! it runs at (60/120/144 Hz fixed, or VRR). There is deliberately no
-//! rate negotiation: emulation and presentation are decoupled, and the
-//! surface shows the latest complete frame (mailbox: no tearing,
-//! minimal latency; VRR panels adapt on their own).
+//! it runs at (60/120/144 Hz fixed, or VRR). Presentation is vsync-locked
+//! (Fifo) so the surface cannot tear; turbo opts out of that. Emulation
+//! and presentation stay decoupled, and the surface always shows the
+//! latest complete frame.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,11 +40,12 @@ pub fn build_window(
   )
 }
 
-/// Build the pixel surface, preferring mailbox (VRR-friendly,
-/// tear-free) and falling back to vsync where mailbox is unavailable.
-/// Returns the surface plus a human-readable mode name for logging.
-/// (pixels itself degrades unsupported modes to AutoVsync, so the
-/// reported mode is read back from the built surface.)
+/// Build the pixel surface. `AutoVsync` (Fifo) by default: present
+/// blocks for vblank, which is the only mode that cannot tear. The
+/// turbo path switches away from it live, so `set_present_mode` owns
+/// every subsequent change. Returns the surface plus a readable mode
+/// name for logging; `present_mode()` is read back because pixels
+/// degrades unsupported modes.
 pub fn build_pixels(
   window: &Arc<Window>,
 ) -> (pixels::Pixels<'static>, &'static str) {
@@ -57,7 +58,7 @@ pub fn build_pixels(
       std::sync::Arc::clone(window),
     )
   })
-  .present_mode(PresentMode::Mailbox)
+  .present_mode(PresentMode::AutoVsync)
   .build()
   .expect("pixel surface must build");
   let mode = present_name(pixels.present_mode());
