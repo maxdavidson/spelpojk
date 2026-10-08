@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
@@ -55,7 +56,7 @@ fn rgb555(pixel: u16) -> Color {
   )
 }
 
-fn render(frame: &mut Frame, shared: &Shared, view: u8) {
+fn render(frame: &mut Frame, shared: &Shared) {
   let area = frame.area();
   let snap = shared.snap.lock().expect("snapshot lock must not fail");
   let ctl = shared.ctl.lock().expect("control lock must not fail");
@@ -65,87 +66,93 @@ fn render(frame: &mut Frame, shared: &Shared, view: u8) {
       .render_widget(Paragraph::new("terminal too small (want 80x24)"), area);
     return;
   }
-  let state = if ctl.paused { "PAUSED" } else { "RUN" };
-  let status = format!(
-    "{state} f{} {} | Tab view P pause N frame S instr F12 shot Q quit | {msg}",
-    snap.frame,
-    if view == 0 { "cpu" } else { "ppu" },
-  );
-  let mut lines: Vec<Line> = Vec::new();
-  if view == 0 {
-    match snap.regs {
-      Some(r) => {
-        lines.push(Line::from(format!(
-          "PC {:04X} SP {:04X} {} {}",
-          r.pc,
-          r.sp,
-          if r.ime { "IME" } else { "---" },
-          if r.halt { "HALT" } else { "    " },
-        )));
-        lines.push(Line::from(format!(
-          "A{:02X} F{:02X} B{:02X} C{:02X} D{:02X} E{:02X} H{:02X} L{:02X}",
-          r.a, r.f, r.b, r.c, r.d, r.e, r.h, r.l,
-        )));
-      }
-      None => lines.push(Line::from("...")),
+  let mut left: Vec<Line> = Vec::new();
+  match snap.regs {
+    Some(r) => {
+      left.push(Line::from(format!(
+        "PC {:04X} SP {:04X} {} {}",
+        r.pc,
+        r.sp,
+        if r.ime { "IME" } else { "---" },
+        if r.halt { "HALT" } else { "    " },
+      )));
+      left.push(Line::from(format!(
+        "A{:02X} F{:02X} B{:02X} C{:02X} D{:02X} E{:02X} H{:02X} L{:02X}",
+        r.a, r.f, r.b, r.c, r.d, r.e, r.h, r.l,
+      )));
     }
-    lines.push(Line::from(""));
-    // Fill remaining rows with disassembly (24 - chrome).
-    lines.extend(snap.disasm.iter().cloned().map(Line::from));
-  } else {
-    let p = snap.ppu;
-    lines.push(Line::from(format!(
-      "LCDC {:02X} STAT {:02X} LY {:02X} LYC {:02X}",
-      p.lcdc, p.stat, p.ly, p.lyc,
-    )));
-    lines.push(Line::from(format!(
-      "SCY {:02X} SCX {:02X} WY {:02X} WX {:02X} VBK {:02X}",
-      p.scy, p.scx, p.wy, p.wx, p.vbk,
-    )));
-    lines.push(Line::from(format!(
-      "BGP {:02X} O0 {:02X} O1 {:02X} IE {:02X} IF {:02X}",
-      p.bgp, p.obp0, p.obp1, p.ie, p.iff,
-    )));
-    lines.push(Line::from(""));
-    for i in 0..8 {
-      let mut spans = vec![Span::from(format!("B{i} "))];
-      for w in snap.bg_pal[i] {
-        spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
-      }
-      spans.push(Span::from(format!("  O{i} ")));
-      for w in snap.obj_pal[i] {
-        spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
-      }
-      lines.push(Line::from(spans));
-    }
-    lines.push(Line::from(""));
-    lines.push(Line::from(format!("SP {:04X}:", snap.sp)));
-    for row in 0..2 {
-      lines.push(Line::from(
-        snap.stack[row * 8..row * 8 + 8]
-          .iter()
-          .map(|b| format!(" {b:02X}"))
-          .collect::<String>(),
-      ));
-    }
+    None => left.push(Line::from("...")),
   }
-  lines.push(Line::from(""));
-  lines.push(Line::from(status));
-  // Clamp to the visible area; the views above are sized for 80x24.
-  let rows = usize::from(area.height).saturating_sub(2).max(1);
-  lines.truncate(rows);
+  left.push(Line::from(""));
+  left.extend(snap.disasm.iter().cloned().map(Line::from));
+
+  let mut right: Vec<Line> = Vec::new();
+  let p = snap.ppu;
+  right.push(Line::from(format!(
+    "LCDC {:02X} STAT {:02X} LY {:02X}",
+    p.lcdc, p.stat, p.ly,
+  )));
+  right.push(Line::from(format!(
+    "SCY {:02X} SCX {:02X} WY {:02X} WX {:02X}",
+    p.scy, p.scx, p.wy, p.wx,
+  )));
+  right.push(Line::from(format!(
+    "BGP {:02X} O0 {:02X} O1 {:02X}",
+    p.bgp, p.obp0, p.obp1,
+  )));
+  right.push(Line::from(""));
+  for i in 0..8 {
+    let mut spans = vec![Span::from(format!("B{i}"))];
+    for w in snap.bg_pal[i] {
+      spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
+    }
+    spans.push(Span::from(format!(" O{i}")));
+    for w in snap.obj_pal[i] {
+      spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
+    }
+    right.push(Line::from(spans));
+  }
+  right.push(Line::from(""));
+  right.push(Line::from(format!("SP {:04X}:", snap.sp)));
+  for row in 0..2 {
+    right.push(Line::from(
+      snap.stack[row * 8..row * 8 + 8]
+        .iter()
+        .map(|b| format!(" {b:02X}"))
+        .collect::<String>(),
+    ));
+  }
+
+  let state = if ctl.paused { "PAUSED" } else { "RUN" };
+  let status = Line::from(format!(
+    "{state} f{} | P pause N frame S instr F12 shot Q quit | {msg}",
+    snap.frame,
+  ));
+  let rows = Layout::default()
+    .direction(Direction::Vertical)
+    .constraints([Constraint::Min(1), Constraint::Length(1)])
+    .split(area);
+  let cols = Layout::default()
+    .direction(Direction::Horizontal)
+    .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+    .split(rows[0]);
   frame.render_widget(
-    Paragraph::new(lines)
-      .block(Block::default().borders(Borders::ALL).title("spelpojk dbg")),
-    area,
+    Paragraph::new(left)
+      .block(Block::default().borders(Borders::ALL).title("cpu")),
+    cols[0],
   );
+  frame.render_widget(
+    Paragraph::new(right)
+      .block(Block::default().borders(Borders::ALL).title("ppu")),
+    cols[1],
+  );
+  frame.render_widget(Paragraph::new(status), rows[1]);
 }
 
 /// Terminal side: renders snapshots, forwards keys to [`Control`].
 /// Returns when quit is requested or the emu thread is done.
 fn tui_thread(shared: Arc<Shared>) {
   let mut terminal = ratatui::init();
-  let mut view = 0u8;
   loop {
     if event::poll(Duration::from_millis(100)).unwrap_or(false) {
       if let Ok(Event::Key(key)) = event::read() {
@@ -167,21 +174,12 @@ fn tui_thread(shared: Arc<Shared>) {
             _ => {}
           }
         }
-        if key.kind == KeyEventKind::Press
-          && matches!(key.code, KeyCode::Tab | KeyCode::Char('1' | '2'))
-        {
-          view = match key.code {
-            KeyCode::Char('1') => 0,
-            KeyCode::Char('2') => 1,
-            _ => 1 - view,
-          };
-        }
         if ctl.quit {
           break;
         }
       }
     }
-    terminal.draw(|f| render(f, &shared, view)).ok();
+    terminal.draw(|f| render(f, &shared)).ok();
   }
   ratatui::restore();
 }
