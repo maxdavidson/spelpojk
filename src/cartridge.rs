@@ -131,6 +131,11 @@ impl Cartridge<'_> {
       && self.mapper.rumble()
   }
 
+  /// Live mapper bank selection for debuggers (see [`MapperState`]).
+  pub fn debug_state(&self) -> MapperState {
+    self.mapper.debug_state()
+  }
+
   /// Install the wall clock driving MBC3's RTC (hosts with their own
   /// time source; a no-op for mappers without an RTC).
   pub fn set_clock(&mut self, clock: Box<dyn RealTimeClock>) {

@@ -53,11 +53,7 @@ impl Mbc3 {
   /// ROM bank with the bank-0 quirk (0 behaves as 1).
   fn bank(&self) -> u32 {
     let bank = u32::from(self.rom_bank & 0x7F);
-    if bank == 0 {
-      1
-    } else {
-      bank
-    }
+    if bank == 0 { 1 } else { bank }
   }
 
   /// Bring the live RTC registers up to the current wall-clock time.
@@ -100,7 +96,9 @@ impl Mbc3 {
     if !self.ram_enabled || self.rtc_select.is_some() {
       return None;
     }
-    Some(((u32::from(self.ram_bank) << 13) | u32::from(offset & 0x1FFF)) as usize)
+    Some(
+      ((u32::from(self.ram_bank) << 13) | u32::from(offset & 0x1FFF)) as usize,
+    )
   }
 }
 
@@ -190,6 +188,18 @@ impl Mapper for Mbc3 {
     }
   }
 
+  fn debug_state(&self) -> super::MapperState {
+    super::MapperState {
+      rom_bank: self.bank(),
+      ram_bank: if self.rtc_select.is_some() {
+        None
+      } else {
+        Some(self.ram_bank)
+      },
+      ram_enabled: self.ram_enabled,
+    }
+  }
+
   fn set_clock(&mut self, clock: Box<dyn RealTimeClock>) {
     self.clock = clock;
     // Rebase so the next tick advances from the new source's now.
@@ -204,7 +214,9 @@ mod tests {
   // Deliberately wraps: position-dependent test pattern.
   #[allow(clippy::cast_possible_truncation)]
   fn test_rom() -> Vec<u8> {
-    (0..0x10000u32).map(|i| (i.wrapping_mul(7) >> 3) as u8).collect()
+    (0..0x10000u32)
+      .map(|i| (i.wrapping_mul(7) >> 3) as u8)
+      .collect()
   }
 
   /// Mapper with a frozen clock: wall time can never advance mid-test

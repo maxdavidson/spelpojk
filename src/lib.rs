@@ -41,7 +41,9 @@ use apu::APU;
 use apu::APUOptions;
 use bus::Bus;
 use cartridge::Cartridge;
-pub use cartridge::{CartridgeError, ColorGameBoy, FrozenClock, RealTimeClock};
+pub use cartridge::{
+  CartridgeError, ColorGameBoy, FrozenClock, MapperState, RealTimeClock,
+};
 use cpu::CPU;
 pub use joypad::Button;
 use joypad::Joypad;
@@ -364,6 +366,12 @@ impl Engine {
   /// this per frame and drive host haptics.
   pub fn rumble(&self) -> bool {
     self.cartridge.rumble()
+  }
+
+  /// Live mapper bank selection for debuggers (see [`MapperState`]).
+  /// Powers the desktop TUI's cartridge pane.
+  pub fn debug_mapper(&self) -> MapperState {
+    self.cartridge.debug_state()
   }
 
   pub fn read(&mut self, address: u16) -> u8 {

@@ -8,7 +8,7 @@
 //! microseconds; poisoning is treated as fatal like elsewhere.
 
 use spelpojk::instr::Instruction;
-use spelpojk::{CpuRegs, Engine};
+use spelpojk::{CpuRegs, Engine, MapperState};
 use std::sync::Mutex;
 
 /// PPU/video registers of interest, sampled between frames.
@@ -61,6 +61,36 @@ pub struct DebugSnapshot {
   /// Last distinct PCs, newest first: tells an idle loop (HALT/delay,
   /// where games spend most frames) apart from a stuck CPU.
   pub pc_trace: [u16; 8],
+  /// APU mixer/global regs and per-channel NR blocks (bus reads).
+  pub apu_nr50: u8,
+  /// APU mixer/global regs and per-channel NR blocks (bus reads).
+  pub apu_nr51: u8,
+  /// APU mixer/global regs and per-channel NR blocks (bus reads).
+  pub apu_nr52: u8,
+  /// Four channels x five NR slots (CH2/CH4 have four; last stays 0).
+  pub apu_ch: [[u8; 5]; 4],
+  /// Wave RAM ($FF30-$FF3F).
+  pub apu_wave: [u8; 16],
+  /// Cartridge header metadata (static per ROM).
+  pub cart_title: String,
+  /// Cartridge header metadata (static per ROM).
+  pub cart_mapper: String,
+  /// Feature bits (RAM=1 BATTERY=2 RTC=4 RUMBLE=8 MOTION=16).
+  pub cart_feat: u8,
+  /// ROM/RAM bank counts and battery presence.
+  pub cart_rom_banks: usize,
+  /// ROM/RAM bank counts and battery presence.
+  pub cart_ram_banks: usize,
+  /// ROM/RAM bank counts and battery presence.
+  pub cart_battery: bool,
+  /// Live mapper bank selection.
+  pub mapper: MapperState,
+  /// DIV/TIMA/TMA/TAC, SVBK, CGB mode.
+  pub timer: [u8; 4],
+  /// DIV/TIMA/TMA/TAC, SVBK, CGB mode.
+  pub svbk: u8,
+  /// DIV/TIMA/TMA/TAC, SVBK, CGB mode.
+  pub cgb: bool,
   /// PPU and interrupt registers.
   pub ppu: PpuRegs,
   /// BG / OBJ palettes as BGR555 words.
@@ -86,6 +116,8 @@ pub struct Control {
   pub screenshot: bool,
   /// Turbo: uncapped emulation plus no-vsync present (fast as possible).
   pub turbo: bool,
+  /// Right-column view: 0 ppu, 1 apu, 2 cart. Either window switches it.
+  pub view: u8,
   /// Either side wants out; both threads break their loops.
   pub quit: bool,
 }
@@ -172,6 +204,32 @@ pub fn snapshot(
   for (i, b) in stack.iter_mut().enumerate() {
     *b = emu.read(regs.sp.wrapping_add(i as u16));
   }
+  // APU channel blocks: NR10/NR16/NR1A/NR20 bases, five slots each
+  // (CH2/CH4 have four live registers; the fifth stays 0).
+  let mut apu_ch = [[0u8; 5]; 4];
+  for (ch, base) in [0xFF10u16, 0xFF16, 0xFF1A, 0xFF20].iter().enumerate() {
+    let n = if ch % 2 == 0 { 5 } else { 4 };
+    for i in 0..n {
+      apu_ch[ch][i] = emu.read(base + i as u16);
+    }
+  }
+  let mut apu_wave = [0u8; 16];
+  for (i, b) in apu_wave.iter_mut().enumerate() {
+    *b = emu.read(0xFF30 + i as u16);
+  }
+  let header = emu.header();
+  // Owned copies up front: the header borrows the engine while later
+  // reads need it mutably.
+  let cart_title = header.title().unwrap_or("<?>").to_string();
+  let cart_mapper = header
+    .mapper_type()
+    .map(|m| format!("{m:?}"))
+    .unwrap_or_else(|_| "<?>".to_string());
+  let cart_feat = header.features().map(|f| f.bits()).unwrap_or(0);
+  let cart_rom_banks = header.rom_banks().unwrap_or(0);
+  let cart_ram_banks = header.ram_banks().unwrap_or(0);
+  let cart_battery = cart_feat & 0x02 != 0;
+  drop(header);
   DebugSnapshot {
     frame,
     fps: 0.0,
@@ -198,6 +256,26 @@ pub fn snapshot(
     obj_pal: read_palettes(emu, 0xFF6A, 0xFF6B),
     sp: regs.sp,
     stack,
+    apu_nr50: emu.read(0xFF24),
+    apu_nr51: emu.read(0xFF25),
+    apu_nr52: emu.read(0xFF26),
+    apu_ch,
+    apu_wave,
+    cart_title,
+    cart_mapper,
+    cart_feat,
+    cart_rom_banks,
+    cart_ram_banks,
+    cart_battery,
+    mapper: emu.debug_mapper(),
+    timer: [
+      emu.read(0xFF04),
+      emu.read(0xFF05),
+      emu.read(0xFF06),
+      emu.read(0xFF07),
+    ],
+    svbk: emu.read(0xFF70),
+    cgb: emu.mode() == spelpojk::SystemMode::Cgb,
   }
 }
 

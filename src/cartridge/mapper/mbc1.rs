@@ -13,11 +13,7 @@ impl Mbc1 {
   /// Low 5 bits with the unreachable-bank-0 quirk (0 behaves as 1).
   fn low(&self) -> u32 {
     let low = u32::from(self.low_bank);
-    if low == 0 {
-      1
-    } else {
-      low
-    }
+    if low == 0 { 1 } else { low }
   }
 
   /// Switchable-window bank: full bank number in ROM mode, low bits
@@ -111,6 +107,14 @@ impl Mapper for Mbc1 {
       *slot = value;
     }
   }
+
+  fn debug_state(&self) -> super::MapperState {
+    super::MapperState {
+      rom_bank: self.upper_bank(),
+      ram_bank: Some(self.ram_bank),
+      ram_enabled: self.ram_enabled,
+    }
+  }
 }
 
 #[cfg(test)]
@@ -122,7 +126,9 @@ mod tests {
   // Deliberately wraps: position-dependent test pattern.
   #[allow(clippy::cast_possible_truncation)]
   fn test_rom() -> Vec<u8> {
-    (0..0x10000u32).map(|i| (i.wrapping_mul(7) >> 3) as u8).collect()
+    (0..0x10000u32)
+      .map(|i| (i.wrapping_mul(7) >> 3) as u8)
+      .collect()
   }
 
   #[test]
@@ -172,8 +178,9 @@ mod tests {
     // The quirk applies to the low 5 bits, not the whole number:
     // high=1, low=0 must read bank 0x21, not 0x20.
     // (The ROM pattern below deliberately wraps.)
-    let rom: Vec<u8> =
-      (0..0x88000u32).map(|i| (i.wrapping_mul(7) >> 3) as u8).collect();
+    let rom: Vec<u8> = (0..0x88000u32)
+      .map(|i| (i.wrapping_mul(7) >> 3) as u8)
+      .collect();
     let mut m = Mbc1::default();
     m.write_rom(0x4000, 0x01); // high = 1 (ROM mode)
     m.write_rom(0x2000, 0x00); // low = 0 -> behaves as 1

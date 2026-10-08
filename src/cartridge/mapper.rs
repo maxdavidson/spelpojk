@@ -27,6 +27,19 @@ pub enum MapperType {
   BandaiTama5,
 }
 
+/// Live mapper state snapshot for debuggers: effective bank
+/// selection as the read paths use it (quirks applied).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MapperState {
+  /// Switchable-window ROM bank.
+  pub rom_bank: u32,
+  /// Selected RAM bank, or `None` when an RTC register is selected
+  /// (MBC3) or the cart has no RAM banking.
+  pub ram_bank: Option<u8>,
+  /// Cartridge RAM writes enabled.
+  pub ram_enabled: bool,
+}
+
 #[enum_dispatch(AnyMapper)]
 pub trait Mapper {
   /// Read from ROM at the given offset (15-bit, 32 KiB window)
@@ -37,6 +50,9 @@ pub trait Mapper {
 
   /// Write to ROM area - updates mapper registers
   fn write_rom(&mut self, offset: u16, value: u8);
+
+  /// Live bank selection snapshot (see [`MapperState`]).
+  fn debug_state(&self) -> MapperState;
 
   /// Write to RAM at the given offset
   fn write_ram(&mut self, ram: &mut [u8], offset: u16, value: u8);

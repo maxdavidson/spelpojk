@@ -81,6 +81,14 @@ impl Mapper for Mbc5 {
     }
   }
 
+  fn debug_state(&self) -> super::MapperState {
+    super::MapperState {
+      rom_bank: self.rom_bank(),
+      ram_bank: Some(self.ram_bank),
+      ram_enabled: self.ram_enabled,
+    }
+  }
+
   fn rumble(&self) -> bool {
     self.rumble_bit()
   }
@@ -93,7 +101,9 @@ mod tests {
   // Deliberately wraps: position-dependent test pattern.
   #[allow(clippy::cast_possible_truncation)]
   fn test_rom() -> Vec<u8> {
-    (0..0x10000u32).map(|i| (i.wrapping_mul(7) >> 3) as u8).collect()
+    (0..0x10000u32)
+      .map(|i| (i.wrapping_mul(7) >> 3) as u8)
+      .collect()
   }
 
   #[test]

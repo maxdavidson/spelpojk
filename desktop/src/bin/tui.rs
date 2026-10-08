@@ -15,11 +15,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
-use ratatui::Frame;
 use spelpojk::Button;
 use spelpojk_desktop::audio::{AudioOut, MAX_FRAMES_PER_WAKE, TARGET_FRAMES};
 use spelpojk_desktop::dbg::{self, Control, Shared};
@@ -112,44 +112,152 @@ fn render(frame: &mut Frame, shared: &Shared) {
   );
 
   let mut right: Vec<Line> = Vec::new();
-  let p = snap.ppu;
-  // Labels padded to one width so values read down columns.
-  right.push(Line::from(format!(
-    "LCDC {:02X}  STAT {:02X}  LY   {:02X}  LYC  {:02X}",
-    p.lcdc, p.stat, p.ly, p.lyc,
-  )));
-  right.push(Line::from(format!(
-    "SCY  {:02X}  SCX  {:02X}  WY   {:02X}  WX   {:02X}",
-    p.scy, p.scx, p.wy, p.wx,
-  )));
-  right.push(Line::from(format!(
-    "BGP  {:02X}  OBP0 {:02X}  OBP1 {:02X}  VBK  {:02X}",
-    p.bgp, p.obp0, p.obp1, p.vbk,
-  )));
-  right.push(Line::from(
-    format!("IE   {:02X}  IF   {:02X}", p.ie, p.iff,),
-  ));
-  right.push(Line::from(""));
-  for i in 0..8 {
-    let mut spans = vec![Span::from(format!("B{i}"))];
-    for w in snap.bg_pal[i] {
-      spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
+  let view = ctl.view;
+  let right_title = match view {
+    1 => "apu",
+    2 => "cart",
+    _ => "ppu",
+  };
+  match view {
+    1 => {
+      // Audio: channel NR blocks plus wave RAM, all bus reads.
+      let on = |bit: u8| {
+        if snap.apu_nr52 & (1 << bit) != 0 {
+          char::from(b'0' + bit)
+        } else {
+          '-'
+        }
+      };
+      right.push(Line::from(format!(
+        "NR52 {:02X} {} on:{}{}{}{}",
+        snap.apu_nr52,
+        if snap.apu_nr52 & 0x80 != 0 {
+          "ON "
+        } else {
+          "OFF"
+        },
+        on(0),
+        on(1),
+        on(2),
+        on(3),
+      )));
+      right.push(Line::from(format!(
+        "NR50 {:02X} NR51 {:02X}",
+        snap.apu_nr50, snap.apu_nr51,
+      )));
+      right.push(Line::from(""));
+      for (ch, regs) in snap.apu_ch.iter().enumerate() {
+        let mut spans = vec![Span::from(format!("CH{} ", ch + 1))];
+        let live = if ch % 2 == 0 { 5 } else { 4 };
+        if live == 4 {
+          spans.push(Span::from("-- "));
+        }
+        for b in regs.iter().take(live).skip(5 - live) {
+          spans.push(Span::from(format!("{b:02X} ")));
+        }
+        right.push(Line::from(spans));
+      }
+      right.push(Line::from(""));
+      for (i, row) in snap.apu_wave.chunks(8).enumerate() {
+        right.push(Line::from(format!(
+          "W{i} {}",
+          row
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect::<Vec<_>>()
+            .join(" "),
+        )));
+      }
     }
-    spans.push(Span::from(format!(" O{i}")));
-    for w in snap.obj_pal[i] {
-      spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
+    2 => {
+      // Cartridge: header metadata, live banks, timer, banking.
+      let mut title = snap.cart_title.clone();
+      title.truncate(30);
+      let mut feat = String::new();
+      for (bit, name) in
+        [(1, "RAM"), (2, "BAT"), (4, "RTC"), (8, "RUM"), (16, "MOT")]
+      {
+        if snap.cart_feat & bit != 0 {
+          if !feat.is_empty() {
+            feat.push('+');
+          }
+          feat += name;
+        }
+      }
+      if feat.is_empty() {
+        feat = "-".to_string();
+      }
+      right.push(Line::from(title));
+      right.push(Line::from(format!(
+        "{} {} {}",
+        snap.cart_mapper,
+        feat,
+        if snap.cgb { "CGB" } else { "DMG" },
+      )));
+      right.push(Line::from(format!(
+        "ROMbnk {:<3} RAMbnk {} {}",
+        snap.mapper.rom_bank,
+        snap
+          .mapper
+          .ram_bank
+          .map(|b| b.to_string())
+          .unwrap_or_else(|| "RTC".to_string()),
+        if snap.mapper.ram_enabled { "on" } else { "off" },
+      )));
+      right.push(Line::from(format!(
+        "DIV {:02X} TIMA {:02X} TMA {:02X}",
+        snap.timer[0], snap.timer[1], snap.timer[2],
+      )));
+      right.push(Line::from(format!(
+        "SVBK {:02X} VBK {:02X} BAT {}",
+        snap.svbk,
+        snap.ppu.vbk,
+        if snap.cart_battery { "yes" } else { "no" },
+      )));
     }
-    right.push(Line::from(spans));
-  }
-  right.push(Line::from(""));
-  right.push(Line::from(format!("SP #{:04X}:", snap.sp)));
-  for row in 0..2 {
-    right.push(Line::from(
-      snap.stack[row * 8..row * 8 + 8]
-        .iter()
-        .map(|b| format!(" {b:02X}"))
-        .collect::<String>(),
-    ));
+    _ => {
+      // PPU registers, palettes, stack.
+      let p = snap.ppu;
+
+      // Labels padded to one width so values read down columns.
+      right.push(Line::from(format!(
+        "LCDC {:02X}  STAT {:02X}  LY   {:02X}  LYC  {:02X}",
+        p.lcdc, p.stat, p.ly, p.lyc,
+      )));
+      right.push(Line::from(format!(
+        "SCY  {:02X}  SCX  {:02X}  WY   {:02X}  WX   {:02X}",
+        p.scy, p.scx, p.wy, p.wx,
+      )));
+      right.push(Line::from(format!(
+        "BGP  {:02X}  OBP0 {:02X}  OBP1 {:02X}  VBK  {:02X}",
+        p.bgp, p.obp0, p.obp1, p.vbk,
+      )));
+      right.push(Line::from(
+        format!("IE   {:02X}  IF   {:02X}", p.ie, p.iff,),
+      ));
+      right.push(Line::from(""));
+      for i in 0..8 {
+        let mut spans = vec![Span::from(format!("B{i}"))];
+        for w in snap.bg_pal[i] {
+          spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
+        }
+        spans.push(Span::from(format!(" O{i}")));
+        for w in snap.obj_pal[i] {
+          spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
+        }
+        right.push(Line::from(spans));
+      }
+      right.push(Line::from(""));
+      right.push(Line::from(format!("SP #{:04X}:", snap.sp)));
+      for row in 0..2 {
+        right.push(Line::from(
+          snap.stack[row * 8..row * 8 + 8]
+            .iter()
+            .map(|b| format!(" {b:02X}"))
+            .collect::<String>(),
+        ));
+      }
+    }
   }
 
   let state = if ctl.paused {
@@ -160,8 +268,14 @@ fn render(frame: &mut Frame, shared: &Shared) {
     "RUN"
   };
   let status = Line::from(format!(
-    "{state} f{} {:.0}fps | P pause N frame S instr V turbo F12 shot Q quit | {msg}",
-    snap.frame, snap.fps,
+    "{state} f{} {:.0}fps {} | Tab view P pause N frame S instr V turbo F12 shot Q quit | {msg}",
+    snap.frame,
+    snap.fps,
+    match view {
+      1 => "apu",
+      2 => "cart",
+      _ => "ppu",
+    },
   ));
   let rows = Layout::default()
     .direction(Direction::Vertical)
@@ -178,7 +292,7 @@ fn render(frame: &mut Frame, shared: &Shared) {
   );
   frame.render_widget(
     Paragraph::new(right)
-      .block(Block::default().borders(Borders::ALL).title("ppu")),
+      .block(Block::default().borders(Borders::ALL).title(right_title)),
     cols[1],
   );
   frame.render_widget(Paragraph::new(status), rows[1]);
@@ -212,6 +326,10 @@ fn tui_thread(shared: Arc<Shared>) {
               ctl.turbo = !ctl.turbo;
             }
             KeyCode::Char('q' | 'Q') if !repeat => ctl.quit = true,
+            KeyCode::Tab if !repeat => ctl.view = (ctl.view + 1) % 3,
+            KeyCode::Char('1') if !repeat => ctl.view = 0,
+            KeyCode::Char('2') if !repeat => ctl.view = 1,
+            KeyCode::Char('3') if !repeat => ctl.view = 2,
             _ => {}
           }
         }

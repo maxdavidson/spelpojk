@@ -21,4 +21,12 @@ impl Mapper for NoneMapper {
       *slot = value;
     }
   }
+
+  fn debug_state(&self) -> super::MapperState {
+    super::MapperState {
+      rom_bank: 1,
+      ram_bank: None,
+      ram_enabled: false,
+    }
+  }
 }
