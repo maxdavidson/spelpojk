@@ -67,7 +67,7 @@ enum RotDir {
 #[cfg(test)]
 mod stop_speed {
   use super::*;
-  use crate::apu::APU;
+  use crate::apu::{APU, APUOptions};
   use crate::cartridge::Cartridge;
   use crate::joypad::Joypad;
   use crate::mem::Memory;
@@ -93,7 +93,7 @@ mod stop_speed {
     mem.write(0xC001, 0x00); // its operand byte
     Bus {
       joypad: Box::leak(Box::new(Joypad::new())),
-      apu: Box::leak(Box::new(APU::new())),
+      apu: Box::leak(Box::new(APU::new(APUOptions::CGB))),
       timer: Box::leak(Box::new(Timer::new())),
       serial: Box::leak(Box::new(Serial::new())),
       cartridge: Box::leak(Box::new(
@@ -1117,7 +1117,7 @@ mod flags {
   //! (cleared) both start at 1, so a spurious clear or a failed clear is caught.
 
   use super::*;
-  use crate::apu::APU;
+  use crate::apu::{APU, APUOptions};
   use crate::bus::Bus;
   use crate::cartridge::Cartridge;
   use crate::joypad::Joypad;
@@ -1174,7 +1174,7 @@ mod flags {
   #[test]
   fn flags_match_opcode_reference() {
     let mut cartridge = test_cartridge();
-    let mut apu = APU::new();
+    let mut apu = APU::new(APUOptions::DMG);
     let mut timer = Timer::new();
     let mut serial = Serial::new();
     let mut joypad = Joypad::new();

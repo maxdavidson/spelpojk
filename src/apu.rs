@@ -11,6 +11,7 @@
 //! Timing reference: Pan Docs "Audio", "Audio Registers", "Audio Details".
 //! The `cycles` passed to [`Apu::tick`] are T-cycles (4.194304 MHz clocks).
 
+use crate::SystemMode;
 use crate::time::TCycles;
 use std::debug_assert_matches;
 
@@ -41,6 +42,13 @@ const FRAME_STEP_CYCLES: u32 = 8192;
 pub(crate) struct APU {
   /// NR52 bit 7: APU powered.
   power: bool,
+  /// Behaving as CGB hardware. Gates the model-specific quirks: CGB ignores
+  /// length-register writes while powered off and resets the length counters
+  /// on power-up (Pan Docs NR52 fn.1: the NRx1 length timers survive power
+  /// off on *monochrome* only), and on CGB wave-RAM accesses during playback
+  /// hit the byte CH3 is reading instead of returning $FF (Pan Docs
+  /// FF30-FF3F).
+  cgb: bool,
   /// Stored register values for `$FF10`-`$FF3F` (wave RAM included).
   /// NR52 itself is not stored here; its read value is composed.
   regs: [u8; 0x30],
@@ -100,10 +108,30 @@ pub(crate) struct APU {
   samples: Vec<i16>,
 }
 
+/// Options for building an [`APU`].
+pub struct APUOptions {
+  /// Which hardware the APU behaves as (DMG or CGB).
+  pub mode: SystemMode,
+}
+
+impl APUOptions {
+  /// DMG (the default for DMG-only and boot ROM contexts).
+  #[allow(dead_code)]
+  pub const DMG: Self = Self {
+    mode: SystemMode::Dmg,
+  };
+  /// CGB (the mode used when the cartridge's CGB flag is set).
+  #[allow(dead_code)]
+  pub const CGB: Self = Self {
+    mode: SystemMode::Cgb,
+  };
+}
+
 impl APU {
-  pub fn new() -> Self {
+  pub fn new(opts: APUOptions) -> Self {
     Self {
       power: false,
+      cgb: opts.mode == SystemMode::Cgb,
       regs: [0u8; 0x30],
       len: [0u16; 4],
       len_enabled: [false; 4],
@@ -162,25 +190,33 @@ impl APU {
       | (u16::from(self.regs[Self::idx(0xFF1E)] & 0x07) << 8)
   }
 
-  /// Master-clock time now (1 T-cycle = 4 master clocks).
+  /// Master-clock time now. [`Apu::tick`] receives [`TCycles`] where
+  /// 1 T-cycle = 1 master clock (see `crate::time`), so this is just the
+  /// accumulated tick count.
   fn master_now(&self) -> u64 {
-    self.t_cycles * 4
+    self.t_cycles
   }
 
-  /// Wave sample period in master clocks: `8 * (2048 - freq)`.
+  /// Wave sample period in master clocks: `2 * (2048 - freq)`.
+  ///
+  /// The wave period divider is clocked at 2,097,152 Hz (half the 4.194304
+  /// MHz master clock, i.e. 2 master clocks per divider tick). Each full
+  /// period spans `2048 - freq` divider ticks, so in master clocks that is
+  /// `2 * (2048 - freq)`. (Pan Docs FF1D: wave divider clocked at 2097152
+  /// Hz; the sample rate is `2097152 / (2048 - period_value)`.)
   fn wave_period_m(&self) -> u64 {
     let f = self.wave_freq();
-    8 * u64::from(2048 - f.min(2047))
+    2 * u64::from(2048 - f.min(2047))
   }
 
-  /// Wave RAM is accessible only in a short window after each sample
-  /// read (4 master clocks on a DMG). Outside it, reads return $FF and
-  /// writes are ignored; inside it, the access hits the byte CH3 most
-  /// recently read, regardless of the addressed byte.
+  /// Wave RAM is accessible only in the same master clock as each
+  /// sample read on a DMG (1 master clock). Outside it, reads return $FF
+  /// and writes are ignored; inside it, the access hits the byte CH3
+  /// most recently read, regardless of the addressed byte.
   fn wave_readable(&self) -> bool {
     self.chan_on[2]
       && self.wave_fired
-      && self.master_now().wrapping_sub(self.wave_last) < 4
+      && self.master_now().wrapping_sub(self.wave_last) < 1
   }
 
   pub fn read(&self, addr: u16) -> u8 {
@@ -209,7 +245,14 @@ impl APU {
       }
       0xFF30..=0xFF3F => {
         if self.chan_on[2] {
-          if self.wave_readable() {
+          if self.cgb {
+            // CGB: the byte accessed is the one CH3 is currently reading,
+            // at all times (Pan Docs FF30-FF3F: "On other consoles, the
+            // byte accessed will be the one CH3 is currently reading").
+            self.regs[0x20 + (self.wave_pos / 2) as usize]
+          } else if self.wave_readable() {
+            // DMG: accessible only in the window after CH3's sample read;
+            // otherwise returns $FF.
             self.regs[0x20 + (self.wave_pos / 2) as usize]
           } else {
             0xFF
@@ -248,6 +291,14 @@ impl APU {
           self.frame_step = 0;
           self.frame_cycles = 0;
           self.wave_buf = 0;
+          // CGB resets the length counters to full on power-up; DMG leaves
+          // them untouched (Pan Docs NR52 fn.1: on monochrome the NRx1
+          // length timers survive power off and are not reset by power up).
+          // Blargg cgb_sound test 08 ("length ctr during power") requires
+          // the CGB split.
+          if self.cgb {
+            self.len = MAX_LEN;
+          }
         } else {
           // Powering off clears all registers $FF10-$FF25 (wave RAM is
           // unaffected), turns channels off, and clears length-enable.
@@ -268,16 +319,21 @@ impl APU {
       }
       0xFF10..=0xFF25 => {
         if !self.power {
-          // While powered off, writes are ignored — except the length
-          // registers (NR11/NR21/NR31/NR41), which stay writable on a DMG
-          // (Blargg tests 08 and 11). They update the live counters only;
-          // the stored bytes read back clear until powered on.
-          match addr {
-            0xFF11 => self.len[0] = 64 - u16::from(value & 0x3F),
-            0xFF16 => self.len[1] = 64 - u16::from(value & 0x3F),
-            0xFF1B => self.len[2] = 256 - u16::from(value),
-            0xFF20 => self.len[3] = 64 - u16::from(value & 0x3F),
-            _ => {}
+          // While powered off, register writes are ignored. The lone
+          // exception is the length registers (NR11/NR21/NR31/NR41), and
+          // only on a DMG: monochrome keeps them writable while off,
+          // updating the live counters (the stored bytes still read back
+          // clear). CGB ignores them entirely — power-up resets the
+          // counters to full (Pan Docs NR52 fn.1; Blargg cgb_sound
+          // tests 08 and 11).
+          if !self.cgb {
+            match addr {
+              0xFF11 => self.len[0] = 64 - u16::from(value & 0x3F),
+              0xFF16 => self.len[1] = 64 - u16::from(value & 0x3F),
+              0xFF1B => self.len[2] = 256 - u16::from(value),
+              0xFF20 => self.len[3] = 64 - u16::from(value & 0x3F),
+              _ => {}
+            }
           }
           return;
         }
@@ -368,11 +424,13 @@ impl APU {
       }
       0xFF30..=0xFF3F => {
         // Wave RAM is always accessible while CH3 is off. While CH3 is
-        // active, a write only lands (on the byte CH3 most recently read,
-        // regardless of address) inside the readable window; otherwise it
-        // is ignored.
+        // active, the access hits the byte CH3 is currently reading.
+        // On DMG this is gated to the readable window (Pan Docs FF30-FF3F:
+        // "on monochrome consoles, wave RAM can only be accessed on the
+        // same cycle that CH3 does"); on CGB it always lands (the byte
+        // CH3 is currently reading).
         if self.chan_on[2] {
-          if self.wave_readable() {
+          if self.cgb || self.wave_readable() {
             let i = 0x20 + (self.wave_pos / 2) as usize;
             self.regs[i] = value;
           }
@@ -474,17 +532,20 @@ impl APU {
           self.chan_on[2] = false;
           return;
         }
-        // Retriggering while active corrupts the first wave-RAM bytes
-        // (DMG quirk), but only when the retrigger lands exactly one APU
-        // cycle (8 master clocks) before a scheduled sample read. The
-        // corrupted bytes come from the 4-byte group holding sample
-        // `(index + 1) >> 1` of the most recently read index.
-        //
-        // In grid terms the write micro-op offset cancels out, leaving a
-        // boundary-exact rule: corrupt iff the next scheduled read is
-        // exactly 8 master clocks out.
-        if self.chan_on[2]
-          && self.wave_next.wrapping_sub(self.master_now()) == 8
+        // Retriggering while active corrupts the first wave-RAM bytes on
+        // *monochrome* consoles (DMG quirk only) — on CGB the retrigger is
+        // clean (Pan Docs FF1E: "On monochrome consoles only,
+        // retriggering CH3 while it's about to read a byte from wave RAM
+        // causes wave RAM to be corrupted"). The corruption fires only when
+        // the retrigger lands exactly 2 master clocks before a scheduled
+        // sample read; the corrupted bytes come from the 4-byte group
+        // holding sample `(index + 1) >> 1` of the most recently read
+        // index. In grid terms the write micro-op offset
+        // cancels out, leaving a boundary-exact rule: corrupt iff the next
+        // scheduled read is exactly 2 master clocks out.
+        if !self.cgb
+          && self.chan_on[2]
+          && self.wave_next.wrapping_sub(self.master_now()) == 2
         {
           let pos_byte = (((self.wave_pos + 1) >> 1) & 0xF) as usize;
           if pos_byte < 4 {
@@ -504,10 +565,13 @@ impl APU {
         self.chan_on[2] = true;
         self.wave_pos = 0;
         self.wave_fired = false;
-        self.wave_buf = 0;
+        // (Re)triggering neither clears nor refreshes the sample buffer:
+        // the stale nibble keeps playing until the first sample is read
+        // (Pan Docs Audio Details, CH3). The buffer is cleared on power
+        // on/off instead (see the NR52 write path).
         // The first sample is read one period plus a small hardware
         // delay after the trigger.
-        self.wave_next = self.master_now() + 24 + self.wave_period_m().max(8);
+        self.wave_next = self.master_now() + 6 + self.wave_period_m().max(2);
         self.wave_last = self.wave_next;
       }
     }
@@ -742,7 +806,7 @@ impl APU {
         self.wave_last = at;
         self.wave_fired = true;
         // Period changes (NR33/NR34) take effect from the next read on.
-        self.wave_next = at + self.wave_period_m().max(8);
+        self.wave_next = at + self.wave_period_m().max(2);
       }
     }
 
@@ -893,7 +957,7 @@ mod tests {
   fn harness() -> Harness {
     Harness {
       cartridge: test_cartridge(),
-      apu: APU::new(),
+      apu: APU::new(APUOptions::DMG),
       timer: Timer::new(),
       serial: Serial::new(),
       joypad: Joypad::new(),
@@ -956,7 +1020,7 @@ mod tests {
   #[test]
   fn apu_register_readback_masks() {
     let mut cartridge = test_cartridge();
-    let mut apu = APU::new();
+    let mut apu = APU::new(APUOptions::DMG);
     let mut timer = Timer::new();
     let mut serial = Serial::new();
     let mut joypad = Joypad::new();

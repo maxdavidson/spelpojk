@@ -36,6 +36,7 @@ mod timer;
 use std::borrow::Cow;
 
 use apu::APU;
+use apu::APUOptions;
 use bus::Bus;
 use cartridge::Cartridge;
 pub use cartridge::{CartridgeError, ColorGameBoy, FrozenClock, RealTimeClock};
@@ -120,7 +121,7 @@ impl Engine {
       cpu: CPU::new_in_mode(mode),
       ppu: PPU::new(),
       joypad: Joypad::new(),
-      apu: APU::new(),
+      apu: APU::new(APUOptions { mode }),
       timer: Timer::new(),
       serial: Serial::new(),
       cartridge,
