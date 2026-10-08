@@ -9,7 +9,22 @@ APU emulation against real hardware behavior:
 - `cgb_sound_singles/` — CGB sound hardware (12 singles, same author/suite,
   CGB-required header)
 - `instr_timing.gb` — instruction timing
-- `mem_timing_singles/` — memory access timing (3 singles)
+- `mem_timing_singles/` — memory access timing (3 singles; the first
+  series, which times out rather than reporting)
+- `mem_timing2_singles/` — memory access timing (3 singles; the second
+  series, which reports a per-instruction failure list — the sharper of
+  the two)
+- `oam_bug_singles/` — OAM corruption bug (8 singles; DMG-only behaviour,
+  run in DMG mode)
+- `halt_bug.gb` — HALT bug (vendored, not wired: see below)
+- `interrupt_time.gb` — interrupt dispatch timing (vendored, not wired)
+
+Not wired: `halt_bug.gb` and `interrupt_time.gb` produce no serial
+transfers and no cart-RAM report against this engine, so a run burns the
+full cycle ceiling without a verdict. They are kept vendored so the gap is
+explicit rather than someone re-fetching them and starting over. Raising
+the serial interrupt on transfer completion did not unblock either — they
+never reach a transfer.
 
 ## Provenance
 

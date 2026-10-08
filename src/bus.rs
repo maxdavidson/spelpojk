@@ -16,7 +16,7 @@
 use crate::apu::APU;
 use crate::cartridge::Cartridge;
 use crate::joypad::Joypad;
-use crate::mem::{reg, Memory};
+use crate::mem::{Memory, reg};
 use crate::serial::Serial;
 use crate::timer::Timer;
 
@@ -94,7 +94,7 @@ impl Bus<'_> {
       0xFF00 => self.joypad.write(value, self.mem),
 
       // Serial link (SB/SC)
-      0xFF01..=0xFF02 => self.serial.write(address, value),
+      0xFF01..=0xFF02 => self.serial.write(address, value, self.mem),
 
       // Timer (DIV/TIMA/TMA/TAC)
       0xFF04..=0xFF07 => self.timer.write(address, value),

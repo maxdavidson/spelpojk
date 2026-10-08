@@ -28,7 +28,17 @@ pub const ROM_BUDGET_CHUNKS: u64 = 2_000;
 ///
 /// Panics when the ROM reports failure or exhausts the cycle budget.
 pub fn assert_rom_passes(name: &str, rom: &'static [u8]) {
-  match run_rom(rom, ROM_BUDGET_CHUNKS) {
+  assert_rom_passes_in(name, rom, None);
+}
+
+/// [`assert_rom_passes`] with the system mode forced. See
+/// [`run_rom_in`] for why that matters here.
+pub fn assert_rom_passes_in(
+  name: &str,
+  rom: &'static [u8],
+  mode: Option<spelpojk::SystemMode>,
+) {
+  match run_rom_in(rom, ROM_BUDGET_CHUNKS, mode) {
     RomResult::Pass => {}
     RomResult::Fail(output) => panic!("{name} failed:\n{output}"),
     RomResult::Timeout(output) => panic!("{name} timed out:\n{output}"),
@@ -53,6 +63,25 @@ macro_rules! blargg_tests {
   };
 }
 
+/// One test per ROM with the system mode forced. Same shape as
+/// [`blargg_tests`]; used where the ROM's own header would boot it in
+/// the wrong mode.
+#[macro_export]
+macro_rules! blargg_tests_in {
+  ($mode:expr => $($name:ident : $path:expr),* $(,)?) => {
+    $(
+      #[test]
+      fn $name() {
+        static ROM: &[u8] =
+          include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/", $path));
+        common::assert_rom_passes_in(
+          stringify!($name), ROM, Some($mode),
+        );
+      }
+    )*
+  };
+}
+
 /// Run a Blargg test ROM and classify its result.
 ///
 /// `max_chunks` bounds the run at `max_chunks * 100_000` CPU cycles.
@@ -62,7 +91,26 @@ macro_rules! blargg_tests {
 /// cartridge RAM ($A000 status / $A004 text with a $DE,$B0,$61 signature).
 /// Both channels are merged before looking for the verdict.
 pub fn run_rom(rom: &'static [u8], max_chunks: u64) -> RomResult {
-  let mut emu = spelpojk::Engine::new(rom);
+  run_rom_in(rom, max_chunks, None)
+}
+
+/// [`run_rom`] with the system mode forced rather than auto-detected.
+///
+/// Several of these suites test DMG hardware behaviour yet the mirrors
+/// ship them with a CGB flag, so auto-detect boots them in CGB mode and
+/// the bug they probe (HALT, OAM corruption) is absent there.
+pub fn run_rom_in(
+  rom: &'static [u8],
+  max_chunks: u64,
+  mode: Option<spelpojk::SystemMode>,
+) -> RomResult {
+  let mut emu = match spelpojk::Engine::try_new_with_options(
+    rom,
+    &spelpojk::EngineOptions { mode },
+  ) {
+    Ok(emu) => emu,
+    Err(e) => return RomResult::Fail(format!("invalid ROM: {e}")),
+  };
 
   let mut output: Vec<u8> = Vec::new();
 
