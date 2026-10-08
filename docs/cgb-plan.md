@@ -88,10 +88,21 @@ DMG-ignore, HBlank pacing→completion, and manual termination. Real-game
 acceptance (Crystal intro screenshot) is deferred with phase 6 — it needs a
 commercial ROM, which stays out of the repo.
 
-### 5. Stubs and small regs
+### 5. Stubs and small regs ✅ done
 IR port (`$FF56`, fixed read value), PCM12/34 (`$FF76`/`$FF77`, ~10 lines
 from the existing per-channel DAC values), OAM DMA source ranges (same
 instant model). CGB post-boot BGP/OBP defaults.
+
+Implementation: RP (`$FF56`) is CGB-only — bit 0 echoes the LED (emitting),
+bit 1 is the receiver and reads high when idle, unmapped ($FF) on DMG. PCM12
+(`$FF76`) packs ch1 (low nibble) | ch2 (high nibble) and PCM34 (`$FF77`)
+ch3 | ch4, read straight from the APU's per-channel 4-bit DACs; read-only,
+unmapped ($FF) on DMG. The bus routes `$FF76/$FF77` to a new `APU::pcm`;
+`mem` owns RP and primes the post-boot palette defaults (BGP `$FC`, OBP0/OBP1
+`$FF`) for both modes. OAM DMA source ranges were already covered by the
+instant-copy model (phase 2). `tests/small_regs.rs` (5 tests) covers the
+palette defaults, RP echo/gating, PCM read-only/gating, and PCM tracking the
+ch2/ch4 DACs.
 
 ### 6. Acceptance
 Vendor `cgb-acid2` + Blargg `cgb_sound`; full matrix (all DMG suites,

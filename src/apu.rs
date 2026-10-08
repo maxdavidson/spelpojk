@@ -657,6 +657,19 @@ impl APU {
     }
   }
 
+  /// CGB PCM readback ($FF76/$FF77): the raw 4-bit digital outputs of the
+  /// generation circuits. PCM12 packs ch1 (low nibble) and ch2 (high
+  /// nibble); PCM34 packs ch3 and ch4. Read-only — the bus serves these
+  /// in CGB mode so tests can observe the APU's internal state.
+  pub(crate) fn pcm(&self, address: u16) -> u8 {
+    let nibble = |ch: usize| (self.dac(ch) & 0x0F) as u8;
+    if address == 0xFF76 {
+      nibble(0) | (nibble(1) << 4)
+    } else {
+      nibble(2) | (nibble(3) << 4)
+    }
+  }
+
   /// Mix one T-cycle into the resampler: NR51 routes each channel to
   /// left/right, NR50 scales each side 0-7. Mono is the sum of both
   /// sides, normalized so full-scale (2 x 4ch x 15 x 7 = 1680) maps

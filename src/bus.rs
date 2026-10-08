@@ -66,6 +66,17 @@ impl Bus<'_> {
         }
       }
 
+      // CGB PCM readback ($FF76/$FF77): the raw digital outputs of the
+      // generation circuits, served by the APU. Read-only; unmapped ($FF)
+      // on DMG.
+      0xFF76 | 0xFF77 => {
+        if self.mem.cgb() {
+          self.apu.pcm(address)
+        } else {
+          0xFF
+        }
+      }
+
       // Plain memory (RAM, misc I/O incl. IF/LY/STAT, HRAM, IE)
       _ => self.mem.read(address),
     }
@@ -101,6 +112,9 @@ impl Bus<'_> {
 
       // HDMA length/mode/start (CGB only).
       0xFF55 if self.mem.hdma_enabled() => self.hdma_write(value),
+
+      // PCM12/PCM34 ($FF76/$FF77): read-only, ignore writes.
+      0xFF76 | 0xFF77 => {}
 
       // Plain memory
       _ => self.mem.write(address, value),

@@ -181,7 +181,17 @@ impl Memory {
       key1_armed: false,
       speed: Speed::Normal,
       oam: [0u8; 0xA0],
-      io: [0u8; 0x80],
+      // Post-boot palette defaults the boot ROM leaves behind: identity
+      // BGP ($FC) and blank OBJ palettes ($FF). On CGB these DMG-compat
+      // registers are vestigial (rendering reads the palette RAM), but
+      // they still read back the boot values; on DMG they are live.
+      io: {
+        let mut io = [0u8; 0x80];
+        io[0x47] = 0xFC; // BGP
+        io[0x48] = 0xFF; // OBP0
+        io[0x49] = 0xFF; // OBP1
+        io
+      },
       hram: [0u8; 0x7F],
       ie: 0,
       hdma: Hdma::default(),
@@ -272,10 +282,17 @@ impl Memory {
     self.hdma.status()
   }
 
+  /// Whether this memory behaves as CGB hardware. Gates the CGB-only
+  /// registers (banking, HDMA, the IR port, PCM readback); on DMG they
+  /// are unmapped and read $FF.
+  pub(crate) fn cgb(&self) -> bool {
+    self.mode == SystemMode::Cgb
+  }
+
   /// Whether HDMA ($FF51-$FF55) is live. CGB-only hardware; on DMG the
   /// registers are unmapped — writes are a no-op and reads return $FF.
   pub(crate) fn hdma_enabled(&self) -> bool {
-    self.mode == SystemMode::Cgb
+    self.cgb()
   }
 
   /// Start a paced `HBlank` transfer of `blocks` sixteen-byte blocks.
@@ -475,6 +492,17 @@ impl Memory {
             (&self.pal_obj, self.pal_obj_idx)
           };
           ram[usize::from(idx & 0x3F)]
+        } else {
+          0xFF
+        }
+      }
+
+      // RP ($FF56): CGB infrared port. Bit 0 echoes the LED (emitting),
+      // bit 1 is the receiver and reads high (no signal detected); the
+      // read-enable bits echo writes. Unmapped ($FF) on DMG.
+      0xFF56 => {
+        if self.cgb() {
+          self.io[0x56] | 0x02
         } else {
           0xFF
         }
