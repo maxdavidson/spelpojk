@@ -622,10 +622,15 @@ impl CPU {
     if self.halt {
       // HALT wakes when an interrupt is pending (IE and IF agree). With
       // IME=0 the interrupt is not serviced; execution simply resumes.
-      if (bus.read(0xFF0F) & bus.read(0xFFFF)) != 0 {
-        self.halt = false;
-      } else {
+      // With IME=1 the interrupt is dispatched on wake, and hardware
+      // does not run an instruction in between -- so neither do we.
+      if (bus.read(0xFF0F) & bus.read(0xFFFF)) == 0 {
         return MCycles(1);
+      }
+      self.halt = false;
+      if self.ime {
+        self.service_interrupt(bus);
+        return MCycles(5);
       }
     }
 
