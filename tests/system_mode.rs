@@ -1,7 +1,7 @@
 //! Hardware mode selection: header-flag auto-detection plus the
 //! `with_mode` override (like the hardware boot choice).
 
-use spelpojk::{Engine, SystemMode};
+use spelpojk::{Engine, EngineOptions, SystemMode};
 
 /// 32 KiB ROM with a valid header and the given CGB flag.
 fn mode_rom(cgb_flag: u8) -> Vec<u8> {
@@ -27,15 +27,25 @@ fn auto_detects_mode_from_header() {
 #[test]
 fn override_selects_either_mode() {
   assert_eq!(
-    Engine::with_mode(mode_rom(0x00), SystemMode::Cgb)
-      .expect("valid ROM")
-      .mode(),
+    Engine::try_new_with_options(
+      mode_rom(0x00),
+      &EngineOptions {
+        mode: Some(SystemMode::Cgb),
+      }
+    )
+    .expect("valid ROM")
+    .mode(),
     SystemMode::Cgb
   );
   assert_eq!(
-    Engine::with_mode(mode_rom(0xC0), SystemMode::Dmg)
-      .expect("valid ROM")
-      .mode(),
+    Engine::try_new_with_options(
+      mode_rom(0xC0),
+      &EngineOptions {
+        mode: Some(SystemMode::Dmg),
+      }
+    )
+    .expect("valid ROM")
+    .mode(),
     SystemMode::Dmg
   );
 }

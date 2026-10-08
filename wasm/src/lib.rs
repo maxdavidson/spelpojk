@@ -109,7 +109,7 @@ impl Engine {
   }
 
   /// Drain mixed mono audio (44.1 kHz `i16`) since the last call.
-  pub fn take_audio(&mut self) -> Vec<i16> {
+  pub fn take_audio(&mut self) -> Box<[i16]> {
     self.inner.take_audio()
   }
 
@@ -132,7 +132,7 @@ impl Engine {
 
   /// Cartridge RAM snapshot for persistence, or empty when the game
   /// has no battery.
-  pub fn save_battery(&self) -> Vec<u8> {
+  pub fn save_battery(&self) -> Box<[u8]> {
     self.inner.save_battery_bytes()
   }
 

@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, debug_assert_matches};
 
 use thiserror::Error;
 
@@ -54,9 +54,18 @@ impl Cartridge<'_> {
       .expect("Failed to parse cartridge header")
   }
 
+  /// Whether the header declares battery-backed RAM.
+  pub fn has_battery(&self) -> bool {
+    self
+      .header()
+      .features()
+      .is_ok_and(|f| f.contains(Features::BATTERY))
+  }
+
   pub fn read_rom(&self, address: u16) -> u8 {
-    debug_assert!(
-      matches!(address, 0x0000..=0x7FFF),
+    debug_assert_matches!(
+      address,
+      0x0000..=0x7FFF,
       "Invalid cartridge ROM address: 0x{address:04X}"
     );
 
@@ -66,8 +75,9 @@ impl Cartridge<'_> {
   }
 
   pub fn read_ram(&self, address: u16) -> u8 {
-    debug_assert!(
-      matches!(address, 0xA000..=0xBFFF),
+    debug_assert_matches!(
+      address,
+      0xA000..=0xBFFF,
       "Invalid cartridge RAM address: 0x{address:04X}"
     );
 
@@ -77,8 +87,9 @@ impl Cartridge<'_> {
   }
 
   pub fn write_rom(&mut self, address: u16, value: u8) {
-    debug_assert!(
-      matches!(address, 0x0000..=0x7FFF),
+    debug_assert_matches!(
+      address,
+      0x0000..=0x7FFF,
       "Invalid cartridge ROM address: 0x{address:04X}"
     );
 
@@ -88,19 +99,15 @@ impl Cartridge<'_> {
   }
 
   pub fn write_ram(&mut self, address: u16, value: u8) {
-    debug_assert!(
-      matches!(address, 0xA000..=0xBFFF),
+    debug_assert_matches!(
+      address,
+      0xA000..=0xBFFF,
       "Invalid cartridge RAM address: 0x{address:04X}"
     );
 
     // RAM: 0xA000-0xBFFF (mask to 8 KiB)
     let offset = address & 0x1FFF;
     self.mapper.write_ram(&mut self.ram, offset, value);
-  }
-
-  /// Whether the header declares battery-backed RAM.
-  pub fn has_battery(&self) -> bool {
-    self.header().features().is_ok_and(|f| f.contains(Features::BATTERY))
   }
 
   /// Raw cartridge RAM contents (for battery persistence).
@@ -117,11 +124,11 @@ impl Cartridge<'_> {
   /// Rumble motor state: true only on RUMBLE-header carts whose mapper
   /// currently drives the motor bit. Frontends decide what to do with it.
   pub fn rumble(&self) -> bool {
-    let rumble_cart = self
+    self
       .header()
       .features()
-      .is_ok_and(|f| f.contains(Features::RUMBLE));
-    rumble_cart && self.mapper.rumble()
+      .is_ok_and(|f| f.contains(Features::RUMBLE))
+      && self.mapper.rumble()
   }
 
   /// Install the wall clock driving MBC3's RTC (hosts with their own

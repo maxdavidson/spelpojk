@@ -27,7 +27,7 @@ pub const ROM_BUDGET_CHUNKS: u64 = 2_000;
 /// # Panics
 ///
 /// Panics when the ROM reports failure or exhausts the cycle budget.
-pub fn assert_rom_passes(name: &str, rom: &[u8]) {
+pub fn assert_rom_passes(name: &str, rom: &'static [u8]) {
   match run_rom(rom, ROM_BUDGET_CHUNKS) {
     RomResult::Pass => {}
     RomResult::Fail(output) => panic!("{name} failed:\n{output}"),
@@ -61,8 +61,8 @@ macro_rules! blargg_tests {
 /// via SB/SC; the `dmg_sound` singles never touch serial and report via
 /// cartridge RAM ($A000 status / $A004 text with a $DE,$B0,$61 signature).
 /// Both channels are merged before looking for the verdict.
-pub fn run_rom(rom: &[u8], max_chunks: u64) -> RomResult {
-  let mut emu = spelpojk::Engine::new(rom.to_vec());
+pub fn run_rom(rom: &'static [u8], max_chunks: u64) -> RomResult {
+  let mut emu = spelpojk::Engine::new(rom);
 
   let mut output: Vec<u8> = Vec::new();
 
