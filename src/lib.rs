@@ -81,6 +81,35 @@ pub enum SystemMode {
   Cgb,
 }
 
+/// Snapshot of CPU registers (see [`Engine::cpu_regs`]).
+#[derive(Clone, Copy, Debug)]
+pub struct CpuRegs {
+  /// Program counter.
+  pub pc: u16,
+  /// Stack pointer.
+  pub sp: u16,
+  /// Accumulator.
+  pub a: u8,
+  /// Flags (`Z N H C` in bits 7-4).
+  pub f: u8,
+  /// Register B.
+  pub b: u8,
+  /// Register C.
+  pub c: u8,
+  /// Register D.
+  pub d: u8,
+  /// Register E.
+  pub e: u8,
+  /// Register H.
+  pub h: u8,
+  /// Register L.
+  pub l: u8,
+  /// Interrupt master enable.
+  pub ime: bool,
+  /// CPU halted.
+  pub halt: bool,
+}
+
 impl Engine {
   /// Builds an engine from a ROM image.
   ///
@@ -135,6 +164,25 @@ impl Engine {
   /// The hardware mode this engine behaves as.
   pub fn mode(&self) -> SystemMode {
     self.mode
+  }
+
+  /// Snapshot of CPU registers for debuggers (read-only, no side
+  /// effects). Powers the desktop TUI's register pane.
+  pub fn cpu_regs(&self) -> CpuRegs {
+    CpuRegs {
+      pc: self.cpu.pc,
+      sp: self.cpu.sp,
+      a: self.cpu.a,
+      f: self.cpu.f.bits(),
+      b: self.cpu.b,
+      c: self.cpu.c,
+      d: self.cpu.d,
+      e: self.cpu.e,
+      h: self.cpu.h,
+      l: self.cpu.l,
+      ime: self.cpu.ime,
+      halt: self.cpu.halt,
+    }
   }
 
   pub fn header(&self) -> CartridgeHeader<'_> {
