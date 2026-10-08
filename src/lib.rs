@@ -48,6 +48,7 @@ use cpu::CPU;
 pub use joypad::Button;
 use joypad::Joypad;
 use mem::Memory;
+pub use ppu::DMG_GRAY;
 pub use ppu::Framebuffer;
 use ppu::PPU;
 use serial::Serial;

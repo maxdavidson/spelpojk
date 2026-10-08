@@ -50,11 +50,17 @@ fn game_button(key: PhysicalKey) -> Option<Button> {
 
 /// BGR555 word to terminal RGB.
 fn rgb555(pixel: u16) -> Color {
-  let expand = |c: u16| (((c << 3) | (c >> 2)) & 0xFF) as u8;
-  Color::Rgb(
-    expand(pixel & 0x1F),
-    expand((pixel >> 5) & 0x1F),
-    expand((pixel >> 10) & 0x1F),
+  // let expand = |c: u16| (((c << 3) | (c >> 2)) & 0xFF) as u8;
+  // Color::Rgb(
+  //   expand(pixel & 0x1F),
+  //   expand((pixel >> 5) & 0x1F),
+  //   expand((pixel >> 10) & 0x1F),
+  // )
+  let scale = |c: u16| ((c * 5 + 15) / 31) as u8; // Rounds 0..31 to 0..5
+  Color::Indexed(
+    16 + 36 * scale(pixel & 0x1F)
+      + 6 * scale((pixel >> 5) & 0x1F)
+      + scale((pixel >> 10) & 0x1F),
   )
 }
 
@@ -87,6 +93,20 @@ fn cpu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
   };
   left.push(Line::from(format!("T{}", trace_row(&snap.pc_trace[..4]))));
   left.push(Line::from(format!(" {}", trace_row(&snap.pc_trace[4..]))));
+  left.push(Line::from(format!(
+    "IE {:02X} IF {:02X}",
+    snap.ppu.ie, snap.ppu.iff,
+  )));
+  // Stack: SP plus the 32 bytes it can address, four rows of eight.
+  left.push(Line::from(format!("SP #{:04X}:", snap.sp)));
+  for row in 0..4 {
+    left.push(Line::from(
+      snap.stack[row * 8..row * 8 + 8]
+        .iter()
+        .map(|b| format!(" {b:02X}"))
+        .collect::<String>(),
+    ));
+  }
   left.push(Line::from(""));
   left
 }
@@ -109,23 +129,20 @@ fn apu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
     }
   };
   right.push(Line::from(format!(
-    "NR52 {:02X} {} on:{}{}{}{}",
+    "NR52 {:02X}{} {}{}{}{} 50 {:02X} 51 {:02X}",
     snap.apu_nr52,
     if snap.apu_nr52 & 0x80 != 0 {
-      "ON "
+      "ON"
     } else {
-      "OFF"
+      "--"
     },
     on(0),
     on(1),
     on(2),
     on(3),
+    snap.apu_nr50,
+    snap.apu_nr51,
   )));
-  right.push(Line::from(format!(
-    "NR50 {:02X} NR51 {:02X}",
-    snap.apu_nr50, snap.apu_nr51,
-  )));
-  right.push(Line::from(""));
   for (ch, regs) in snap.apu_ch.iter().enumerate() {
     let mut spans = vec![Span::from(format!("CH{} ", ch + 1))];
     let live = if ch % 2 == 0 { 5 } else { 4 };
@@ -137,17 +154,16 @@ fn apu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
     }
     right.push(Line::from(spans));
   }
-  right.push(Line::from(""));
-  for (i, row) in snap.apu_wave.chunks(8).enumerate() {
-    right.push(Line::from(format!(
-      "W{i} {}",
-      row
-        .iter()
-        .map(|b| format!("{b:02X}"))
-        .collect::<Vec<_>>()
-        .join(" "),
-    )));
-  }
+  // Wave RAM as one dense row: 16 bytes of hex fits the column.
+  right.push(Line::from(format!(
+    "W {}",
+    snap
+      .apu_wave
+      .iter()
+      .map(|b| format!("{b:02X}"))
+      .collect::<Vec<_>>()
+      .join(""),
+  )));
   right
 }
 
@@ -188,14 +204,8 @@ fn cart_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
     if snap.mapper.ram_enabled { "on" } else { "off" },
   )));
   right.push(Line::from(format!(
-    "DIV {:02X} TIMA {:02X} TMA {:02X}",
-    snap.timer[0], snap.timer[1], snap.timer[2],
-  )));
-  right.push(Line::from(format!(
-    "SVBK {:02X} VBK {:02X} BAT {}",
-    snap.svbk,
-    snap.ppu.vbk,
-    if snap.cart_battery { "yes" } else { "no" },
+    "DIV {:02X} TIMA {:02X} TMA {:02X} SVBK {:02X}",
+    snap.timer[0], snap.timer[1], snap.timer[2], snap.svbk,
   )));
   right
 }
@@ -218,30 +228,36 @@ fn ppu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
     "BGP  {:02X}  OBP0 {:02X}  OBP1 {:02X}  VBK  {:02X}",
     p.bgp, p.obp0, p.obp1, p.vbk,
   )));
-  right.push(Line::from(
-    format!("IE   {:02X}  IF   {:02X}", p.ie, p.iff,),
-  ));
-  right.push(Line::from(""));
-  for i in 0..8 {
-    let mut spans = vec![Span::from(format!("B{i}"))];
-    for w in snap.bg_pal[i] {
-      spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
+  if snap.cgb {
+    // CGB: eight background and eight object palettes from palette
+    // RAM, four entries per row. Each entry is a four-cell colour
+    // patch, one cell per shade, so all sixteen fit the column.
+    for (tag, bank) in [("B", &snap.bg_pal), ("O", &snap.obj_pal)] {
+      for base in [0usize, 4] {
+        let mut spans = Vec::new();
+        for i in base..base + 4 {
+          spans.push(Span::from(format!("{tag}{i}")));
+          for w in bank[i] {
+            spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
+          }
+          spans.push(Span::from("  "));
+        }
+        right.push(Line::from(spans));
+      }
     }
-    spans.push(Span::from(format!(" O{i}")));
-    for w in snap.obj_pal[i] {
-      spans.push(Span::styled(" ", Style::new().bg(rgb555(w))));
+  } else {
+    // DMG: one BG pan and two OBJ pans drive every shade, so each gets
+    // its own row with a wide strip beside the raw register value.
+    for (label, pan) in [("BG", p.bgp), ("O0", p.obp0), ("O1", p.obp1)] {
+      let mut spans = vec![Span::from(format!("{label} {pan:02X}  "))];
+      for shade in 0..4 {
+        let gray = spelpojk::DMG_GRAY[usize::from((pan >> (shade * 2)) & 3)];
+        for _ in 0..4 {
+          spans.push(Span::styled(" ", Style::new().bg(rgb555(gray))));
+        }
+      }
+      right.push(Line::from(spans));
     }
-    right.push(Line::from(spans));
-  }
-  right.push(Line::from(""));
-  right.push(Line::from(format!("SP #{:04X}:", snap.sp)));
-  for row in 0..2 {
-    right.push(Line::from(
-      snap.stack[row * 8..row * 8 + 8]
-        .iter()
-        .map(|b| format!(" {b:02X}"))
-        .collect::<String>(),
-    ));
   }
   right
 }
@@ -257,8 +273,8 @@ fn render(frame: &mut Frame, shared: &Shared) {
     return;
   }
   let mut left = cpu_lines(&snap);
-  // Disassembly fills the column: everything below regs/trace/blank.
-  let inner = content_rows(area.height).saturating_sub(2 + 2 + 1);
+  // Disassembly fills whatever rows the cpu view leaves behind.
+  let inner = content_rows(area.height).saturating_sub(left.len());
   let (first, rest) = snap.disasm.split_at(1.min(snap.disasm.len()));
   for line in first {
     left.push(Line::from(format!("> {line}")));
@@ -270,26 +286,6 @@ fn render(frame: &mut Frame, shared: &Shared) {
       .map(|line| Line::from(format!("  {line}"))),
   );
 
-  let wide = area.width >= 132;
-  // Wide terminals show every section side by side; narrow ones
-  // keep the single toggled pane.
-  let view = ctl.view;
-  let sections: Vec<(&str, Vec<Line>)> = if wide {
-    vec![
-      ("cpu", left),
-      ("ppu", ppu_lines(&snap)),
-      ("apu", apu_lines(&snap)),
-      ("cart", cart_lines(&snap)),
-    ]
-  } else {
-    let (title, body) = match view {
-      1 => ("apu", apu_lines(&snap)),
-      2 => ("cart", cart_lines(&snap)),
-      _ => ("ppu", ppu_lines(&snap)),
-    };
-    vec![("cpu", left), (title, body)]
-  };
-
   let state = if ctl.paused {
     "PAUSED"
   } else if ctl.turbo {
@@ -297,45 +293,62 @@ fn render(frame: &mut Frame, shared: &Shared) {
   } else {
     "RUN"
   };
-  let view_name = match view {
-    1 => "apu",
-    2 => "cart",
-    _ => "ppu",
-  };
   let status = Line::from(format!(
-    "{state} f{} {:.0}fps {} | {}P pause N frame S instr V turbo F12 shot Q quit | {msg}",
-    snap.frame,
-    snap.fps,
-    view_name,
-    if wide { "" } else { "Tab view " },
+    "{state} f{} {:.0}fps | P pause N frame S instr V turbo F12 shot Q quit | {msg}",
+    snap.frame, snap.fps,
   ));
   let rows = Layout::default()
     .direction(Direction::Vertical)
     .constraints([Constraint::Min(1), Constraint::Length(1)])
     .split(area);
-  // Column minimums match the widest line of each section; extra
-  // width stays empty on the right.
-  let widths = match sections.len() {
-    2 => vec![Constraint::Min(40), Constraint::Min(38)],
-    _ => vec![
-      Constraint::Min(36),
-      Constraint::Min(30),
-      Constraint::Min(28),
-      Constraint::Min(32),
-    ],
-  };
+  // Column minimums match the widest line on each side; extra width
+  // stays empty inside the boxes.
   let cols = Layout::default()
     .direction(Direction::Horizontal)
-    .constraints(widths)
+    .constraints([Constraint::Min(40), Constraint::Min(38)])
     .split(rows[0]);
-  for (i, (title, body)) in sections.into_iter().enumerate() {
-    if let Some(col) = cols.get(i) {
-      frame.render_widget(
-        Paragraph::new(body)
-          .block(Block::default().borders(Borders::ALL).title(title)),
-        *col,
-      );
+  frame.render_widget(
+    Paragraph::new(left)
+      .block(Block::default().borders(Borders::ALL).title("cpu")),
+    cols[0],
+  );
+
+  // Right column: ppu, apu and cart as three bordered boxes stacked
+  // vertically, each titled in its own top border. Their rows are
+  // budgeted up front; rows still spare become blank spacing between
+  // the boxes, so taller terminals spread out instead of stretching.
+  let boxes = [
+    ("ppu", ppu_lines(&snap)),
+    ("apu", apu_lines(&snap)),
+    ("cart", cart_lines(&snap)),
+  ];
+  let heights: Vec<u16> = boxes
+    .iter()
+    .map(|(_, body)| body.len() as u16 + 2)
+    .collect();
+  let spare = rows[0].height.saturating_sub(heights.iter().sum::<u16>());
+  let gaps = [spare / 2, spare - spare / 2];
+  // Boxes and their spacers interleave, so remember which rect each
+  // box owns instead of assuming they come out back to back.
+  let mut splits = Vec::new();
+  let mut slots = Vec::new();
+  for (i, h) in heights.iter().enumerate() {
+    slots.push(splits.len());
+    splits.push(Constraint::Length(*h));
+    if let Some(gap) = gaps.get(i).copied().filter(|gap| *gap > 0) {
+      splits.push(Constraint::Length(gap));
     }
+  }
+  let right = Layout::default()
+    .direction(Direction::Vertical)
+    .constraints(splits)
+    .split(cols[1]);
+  for (slot, (title, body)) in slots.into_iter().zip(boxes) {
+    frame.render_widget(
+      Paragraph::new(body)
+        .block(Block::default().borders(Borders::ALL).title(title)),
+      right[slot],
+    );
   }
   frame.render_widget(Paragraph::new(status), rows[1]);
 }
@@ -368,10 +381,6 @@ fn tui_thread(shared: Arc<Shared>) {
               ctl.turbo = !ctl.turbo;
             }
             KeyCode::Char('q' | 'Q') if !repeat => ctl.quit = true,
-            KeyCode::Tab if !repeat => ctl.view = (ctl.view + 1) % 3,
-            KeyCode::Char('1') if !repeat => ctl.view = 0,
-            KeyCode::Char('2') if !repeat => ctl.view = 1,
-            KeyCode::Char('3') if !repeat => ctl.view = 2,
             _ => {}
           }
         }

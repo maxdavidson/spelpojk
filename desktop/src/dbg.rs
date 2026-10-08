@@ -116,8 +116,6 @@ pub struct Control {
   pub screenshot: bool,
   /// Turbo: uncapped emulation plus no-vsync present (fast as possible).
   pub turbo: bool,
-  /// Right-column view: 0 ppu, 1 apu, 2 cart. Either window switches it.
-  pub view: u8,
   /// Either side wants out; both threads break their loops.
   pub quit: bool,
 }
@@ -150,25 +148,29 @@ impl Default for Shared {
 
 /// Read one CGB palette bank through index/data regs, restoring the
 /// index afterwards so game transfers in flight see no disturbance.
+/// Only meaningful on CGB: DMG has no palette RAM, and those registers
+/// read back `$FF` there.
 fn read_palettes(
   emu: &mut Engine,
   idx_reg: u16,
   data_reg: u16,
 ) -> [[u16; 4]; 8] {
   let saved = emu.read(idx_reg);
-  emu.write(idx_reg, 0x80); // auto-increment from palette 0
-  let mut raw = [0u8; 64];
-  for b in raw.iter_mut() {
-    *b = emu.read(data_reg);
-  }
-  emu.write(idx_reg, saved);
   let mut out = [[0u16; 4]; 8];
-  for pal in 0..8 {
-    for c in 0..4 {
-      out[pal][c] =
-        u16::from_le_bytes([raw[pal * 8 + c * 2], raw[pal * 8 + c * 2 + 1]]);
+  for pal in 0..8u16 {
+    for color in 0..4u16 {
+      // Aim the index per byte: the core only auto-increments it on
+      // writes, so a plain read loop would sample one entry 64 times.
+      let mut byte = |i: u16| {
+        emu.write(idx_reg, 0x80 | i as u8);
+        emu.read(data_reg)
+      };
+      let lo = byte(pal * 8 + color * 2);
+      let hi = byte(pal * 8 + color * 2 + 1);
+      out[pal as usize][color as usize] = u16::from_le_bytes([lo, hi]);
     }
   }
+  emu.write(idx_reg, saved);
   out
 }
 
@@ -204,6 +206,10 @@ pub fn snapshot(
   for (i, b) in stack.iter_mut().enumerate() {
     *b = emu.read(regs.sp.wrapping_add(i as u16));
   }
+  // Palette RAM only exists on CGB: DMG's index/data registers read
+  // back $FF, and its shades come from the pan registers the view
+  // already prints.
+  let cgb = emu.mode() == spelpojk::SystemMode::Cgb;
   // APU channel blocks: NR10/NR16/NR1A/NR20 bases, five slots each
   // (CH2/CH4 have four live registers; the fifth stays 0).
   let mut apu_ch = [[0u8; 5]; 4];
@@ -252,8 +258,16 @@ pub fn snapshot(
       ie: emu.read(0xFFFF),
       iff: emu.read(0xFF0F),
     },
-    bg_pal: read_palettes(emu, 0xFF68, 0xFF69),
-    obj_pal: read_palettes(emu, 0xFF6A, 0xFF6B),
+    bg_pal: if cgb {
+      read_palettes(emu, 0xFF68, 0xFF69)
+    } else {
+      [[0u16; 4]; 8]
+    },
+    obj_pal: if cgb {
+      read_palettes(emu, 0xFF6A, 0xFF6B)
+    } else {
+      [[0u16; 4]; 8]
+    },
     sp: regs.sp,
     stack,
     apu_nr50: emu.read(0xFF24),
@@ -312,5 +326,57 @@ mod tests {
     assert!(!snap.disasm[0].is_empty());
     // Palette index regs survive the dump untouched.
     assert_eq!(emu.read(0xFF68) & 0xBF, 0);
+  }
+
+  /// Recompute a header checksum after a byte change.
+  fn reseal(rom: &mut [u8]) {
+    let mut checksum: u8 = 0;
+    for &b in &rom[0x0134..=0x014C] {
+      checksum = checksum.wrapping_sub(b).wrapping_sub(1);
+    }
+    rom[0x014D] = checksum;
+  }
+
+  /// CGB palettes come from palette RAM: poke a known entry in each
+  /// bank and read it back through the snapshot.
+  #[test]
+  fn cgb_snapshot_reads_palette_ram() {
+    let mut emu = Engine::new(test_rom());
+    emu.tick_cycles(1000);
+    emu.write(0xFF68, 0x80); // auto-increment from BG palette 0
+    emu.write(0xFF69, 0x34);
+    emu.write(0xFF69, 0x12);
+    emu.write(0xFF6A, 0x80 | (7 * 8 + 3 * 2)); // OBJ palette 7, color 3
+    emu.write(0xFF6B, 0xDC);
+    emu.write(0xFF6B, 0xFE);
+
+    let snap = snapshot(&mut emu, 0, [0u16; 8]);
+
+    assert!(snap.cgb);
+    assert_eq!(snap.bg_pal[0][0], 0x1234);
+    assert_eq!(snap.obj_pal[7][3], 0xFEDC);
+    // Index restored, so the dump is repeatable.
+    assert_eq!(emu.read(0xFF68), 0x82);
+  }
+
+  /// DMG has no palette RAM (its index/data regs read back $FF), so the
+  /// snapshot must not walk it there; the view derives DMG shades from
+  /// the pan registers the snapshot does publish.
+  #[test]
+  fn dmg_snapshot_leaves_palette_ram_alone() {
+    let mut rom = test_rom();
+    rom[0x0143] = 0x00; // DMG only
+    reseal(&mut rom);
+    let mut emu = Engine::new(rom);
+    emu.tick_cycles(1000);
+
+    let snap = snapshot(&mut emu, 0, [0u16; 8]);
+
+    assert!(!snap.cgb);
+    assert_eq!(snap.bg_pal, [[0u16; 4]; 8]);
+    assert_eq!(snap.obj_pal, [[0u16; 4]; 8]);
+    // Pan registers still publish, and their regs stay untouched.
+    assert_eq!(snap.ppu.bgp, emu.read(0xFF47));
+    assert_eq!(emu.read(0xFF69), 0xFF);
   }
 }

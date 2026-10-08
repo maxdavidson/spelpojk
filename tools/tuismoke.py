@@ -2,6 +2,7 @@
 import fcntl
 import os
 import pty
+import re
 import select
 import struct
 import sys
@@ -10,6 +11,10 @@ import time
 
 ROM = sys.argv[1] if len(sys.argv) > 1 else 'roms-local/Tetris.gb'
 COLS, ROWS = (220, 60) if __import__("os").environ.get("WIDE") else (80, 24)
+if os.environ.get('COLS'):
+  COLS = int(os.environ['COLS'])
+if os.environ.get('ROWS'):
+  ROWS = int(os.environ['ROWS'])
 
 
 def set_size(fd):
@@ -44,10 +49,62 @@ def send(keys):
   drain(0.5)
 
 
+def screen(raw, rows, cols):
+  """Replay the byte stream onto a grid; ratatui diffs are absolute."""
+  text = raw.decode('utf-8', 'replace')
+  grid = [[' '] * cols for _ in range(rows)]
+  row = col = 0
+  i = 0
+  while i < len(text):
+    ch = text[i]
+    if ch == '\x1b':
+      m = re.match(r'\x1b\[([0-9;?]*)([a-zA-Z])', text[i:])
+      m_deco = re.match(r'\x1b[()][AB0]', text[i:])
+      if m:
+        args, cmd = m.group(1), m.group(2)
+        nums = []
+        for n in re.split(r'[;]', args.lstrip('?')):
+          if n.isdigit():
+            nums.append(int(n))
+        if not nums and cmd in ('H', 'f'):
+          nums = [1]
+        if cmd == 'H' or cmd == 'f':
+          row = (nums[0] if len(nums) > 0 else 1) - 1
+          col = (nums[1] if len(nums) > 1 else 1) - 1
+        elif cmd == 'J' and (not nums or nums[0] in (0, 2)):
+          if not nums or nums[0] == 2:
+            grid = [[' '] * cols for _ in range(rows)]
+        elif cmd == 'K':
+          for c in range(col, cols):
+            grid[row][c] = ' '
+        elif cmd == '?h' or cmd == '?l':
+          pass
+        i += m.end()
+      elif m_deco:
+        i += m_deco.end()
+      elif text[i:i + 2] == '\x1b=':
+        i += 2
+      else:
+        i += 1
+    elif ch == '\r':
+      col = 0
+      i += 1
+    elif ch == '\n':
+      row = min(row + 1, rows - 1)
+      col = 0
+      i += 1
+    else:
+      if 0 <= row < rows and 0 <= col < cols:
+        grid[row][col] = ch
+      col += 1
+      if col >= cols:
+        col = 0
+        row = min(row + 1, rows - 1)
+      i += 1
+  return [''.join(r).rstrip() for r in grid]
+
+
 drain(1.5)  # boot + run a few frames
-send('	')  # Tab to ppu view
-send('	')  # Tab to apu view
-send('	')  # Tab to cart view
 send('p')  # pause
 send('n')  # step one frame
 send('s')  # step one instruction
@@ -66,3 +123,8 @@ print('bytes:', len(out))
 for needle in [b'framebuffer', b'cpu/ppu', b'RUN', b'HALT', b'PC ', b'LCDC']:
   print(f'{needle!r}: {out.count(needle)}')
 open('/tmp/tui_smoke_raw.bin', 'wb').write(out)
+final = screen(out, ROWS, COLS)
+open('/tmp/tui_smoke_screen.txt', 'w').write('\n'.join(final))
+print('---- final screen ----')
+for i, line in enumerate(final):
+  print(f'{i:2d}| {line}')

@@ -13,7 +13,7 @@ const LINES_PER_FRAME: u8 = 154;
 
 /// DMG shades as BGR555 (white/light/dark/black). The framebuffer always
 /// holds BGR555, even in DMG mode, so CGB color later needs no rework.
-const DMG_GRAY: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000];
+pub const DMG_GRAY: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000];
 
 /// Display framebuffer: one BGR555 pixel per screen dot, row-major.
 /// Written progressively, one scanline at a time, so mid-frame register
