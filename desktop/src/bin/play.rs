@@ -2,7 +2,8 @@
 //!
 //! Usage: play <rom>
 //! Keys: arrows = directions, Z = A, X = B, Enter = Start,
-//! Space = Select, Esc = quit.
+//! Space = Select, F12 = screenshot (`screenshots/play-NNNN.png`),
+//! Esc = quit.
 //!
 //! The ROM stays outside the repo (see `roms-local/`, gitignored).
 //! Battery RAM (<rom>.sav) loads at boot and saves on exit.
@@ -15,7 +16,7 @@ use cpal::{BufferSize, SampleRate, Stream, StreamConfig};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use minifb::{Key, Scale, Window, WindowOptions};
 use spelpojk::Button;
-use spelpojk_desktop::platform;
+use spelpojk_desktop::{platform, png};
 
 /// One frame = 154 lines x 456 T-cycles. paced to ~60 fps below.
 const FRAME_CYCLES: u64 = 154 * 456;
@@ -208,6 +209,8 @@ fn main() {
 
   // Reused every frame: no per-frame allocation in the hot loop.
   let mut buffer = vec![0u32; 160 * 144];
+  let mut rgb = vec![0u8; 160 * 144 * 3];
+  let mut shots = 0u32;
   let keys = [
     (Key::Right, Button::Right),
     (Key::Left, Button::Left),
@@ -246,6 +249,21 @@ fn main() {
     }
     if window.update_with_buffer(&buffer, 160, 144).is_err() {
       break;
+    }
+    // F12: dump the current framebuffer (u32 buffer reused above).
+    if window.is_key_pressed(Key::F12, minifb::KeyRepeat::No) {
+      std::fs::create_dir_all("screenshots").ok();
+      for (i, &p) in buffer.iter().enumerate() {
+        rgb[i * 3] = (p >> 16) as u8;
+        rgb[i * 3 + 1] = (p >> 8) as u8;
+        rgb[i * 3 + 2] = p as u8;
+      }
+      let path = format!("screenshots/play-{shots:04}.png");
+      match png::write_png(&path, 160, 144, &rgb) {
+        Ok(()) => eprintln!("wrote {path}"),
+        Err(e) => eprintln!("screenshot failed: {e}"),
+      }
+      shots += 1;
     }
 
     let elapsed = frame_start.elapsed();

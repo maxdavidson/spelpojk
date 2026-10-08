@@ -10,3 +10,4 @@
 //! [`FrozenClock`]: spelpojk::FrozenClock
 
 pub mod platform;
+pub mod png;
