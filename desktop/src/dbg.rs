@@ -58,6 +58,9 @@ pub struct DebugSnapshot {
   /// Disassembly at PC (bank-correct bus reads). Sized generously;
   /// the TUI shows as many lines as fit its height.
   pub disasm: Vec<String>,
+  /// Last distinct PCs, newest first: tells an idle loop (HALT/delay,
+  /// where games spend most frames) apart from a stuck CPU.
+  pub pc_trace: [u16; 8],
   /// PPU and interrupt registers.
   pub ppu: PpuRegs,
   /// BG / OBJ palettes as BGR555 words.
@@ -143,7 +146,11 @@ pub const MAX_DISASM: usize = 48;
 
 /// Fill a snapshot from the live engine. Only bus reads plus the
 /// register snapshot: no writes except the palette-index save/restore.
-pub fn snapshot(emu: &mut Engine, frame: u64) -> DebugSnapshot {
+pub fn snapshot(
+  emu: &mut Engine,
+  frame: u64,
+  pc_trace: [u16; 8],
+) -> DebugSnapshot {
   let regs = emu.cpu_regs();
   let mut pc = regs.pc;
   let mut disasm = Vec::with_capacity(MAX_DISASM);
@@ -168,6 +175,7 @@ pub fn snapshot(emu: &mut Engine, frame: u64) -> DebugSnapshot {
   DebugSnapshot {
     frame,
     fps: 0.0,
+    pc_trace,
     regs: Some(regs),
     disasm,
     ppu: PpuRegs {
@@ -217,7 +225,7 @@ mod tests {
   fn snapshot_publishes_without_borrowing() {
     let mut emu = Engine::new(test_rom());
     emu.tick_cycles(1000);
-    let snap = snapshot(&mut emu, 7);
+    let snap = snapshot(&mut emu, 7, [0u16; 8]);
     assert_eq!(snap.frame, 7);
     let regs = snap.regs.expect("regs publish");
     assert_eq!(regs.pc, emu.cpu_regs().pc);

@@ -85,10 +85,21 @@ fn render(frame: &mut Frame, shared: &Shared) {
     }
     None => left.push(Line::from("...")),
   }
+  // Newest-first PC trace: an idle loop (HALT/delay) reads as a
+  // repeating handful, a stuck CPU as one address, live code as churn.
+  let trace_row = |addrs: &[u16]| {
+    addrs
+      .iter()
+      .map(|a| format!(" {a:04X}"))
+      .collect::<String>()
+  };
+  left.push(Line::from(format!("T{}", trace_row(&snap.pc_trace[..4]))));
+  left.push(Line::from(format!(" {}", trace_row(&snap.pc_trace[4..]))));
   left.push(Line::from(""));
-  // Disassembly fills the column: 2 border rows, 2 register rows,
-  // 1 blank row above; the rest is code, first line being PC.
-  let inner = usize::from(area.height).saturating_sub(2 + 1 + 2 + 1);
+  // Disassembly fills the column: 2 border rows, 1 status row,
+  // 2 register rows, 2 trace rows, 1 blank row; the rest is code,
+  // first line being PC.
+  let inner = usize::from(area.height).saturating_sub(2 + 1 + 2 + 2 + 1);
   let (first, rest) = snap.disasm.split_at(1.min(snap.disasm.len()));
   for line in first {
     left.push(Line::from(format!("> {line}")));
@@ -221,6 +232,7 @@ struct DbgApp {
   frame: u64,
   shots: u32,
   shot: Vec<u8>,
+  trace: [u16; 8],
   turbo_applied: bool,
   fps_frames: u32,
   fps_mark: Instant,
@@ -502,7 +514,12 @@ impl ApplicationHandler for DbgApp {
       self.fps = 0.0;
     }
     if let Ok(mut snap) = self.shared.snap.try_lock() {
-      *snap = dbg::snapshot(&mut self.emu, self.frame);
+      let pc = self.emu.cpu_regs().pc;
+      if pc != self.trace[0] {
+        self.trace.rotate_right(1);
+        self.trace[0] = pc;
+      }
+      *snap = dbg::snapshot(&mut self.emu, self.frame, self.trace);
       snap.fps = self.fps;
     }
 
@@ -553,6 +570,7 @@ fn main() {
     frame: 0,
     shots: 0,
     shot: vec![0u8; 160 * 144 * 3],
+    trace: [0u16; 8],
     turbo_applied: false,
     fps_frames: 0,
     fps_mark: Instant::now(),
