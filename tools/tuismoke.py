@@ -137,8 +137,20 @@ drain(1.0)
 send('q')  # quit
 drain(1.0)
 
-_, status = os.waitpid(pid, 0)
-print('exit:', os.waitstatus_to_exitcode(status))
+# Bounded wait: a shutdown that hangs (e.g. the terminal side never
+# seeing the quit flag) must fail the smoke, not block forever.
+deadline = time.time() + 10
+while True:
+  done, status = os.waitpid(pid, os.WNOHANG)
+  if done == pid:
+    print('exit:', os.waitstatus_to_exitcode(status))
+    break
+  if time.time() > deadline:
+    print('FAIL: process did not exit after quit (shutdown hang)')
+    os.kill(pid, 9)
+    os.waitpid(pid, 0)
+    sys.exit(1)
+  time.sleep(0.1)
 print('bytes:', len(out))
 for needle in [b'framebuffer', b'cpu/ppu', b'RUN', b'HALT', b'PC ', b'LCDC']:
   print(f'{needle!r}: {out.count(needle)}')

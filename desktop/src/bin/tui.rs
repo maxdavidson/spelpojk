@@ -7,14 +7,15 @@
 //! disassembly at PC, PPU registers, palettes, and stack — a normal
 //! 80-column window is plenty. Terminal keys: P = run/pause, N = step
 //! one frame, S = step one instruction, F12 = screenshot
-//! (`screenshots/tui-NNNN.png`), Q = quit.
+//! (`screenshots/tui-NNNN.png`), Q or Ctrl-C = quit. Quitting works
+//! from either window, and closing either window exits the app.
 //! Audio plays while running and mutes while paused; battery saves on
 //! exit.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Style};
@@ -25,7 +26,7 @@ use spelpojk_desktop::audio::{AudioOut, MAX_FRAMES_PER_WAKE, TARGET_FRAMES};
 use spelpojk_desktop::dbg::{self, Control, Shared};
 use spelpojk_desktop::{platform, png, video};
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, Modifiers, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode as WKey, PhysicalKey};
 use winit::window::Window;
@@ -358,6 +359,12 @@ fn render(frame: &mut Frame, shared: &Shared) {
 fn tui_thread(shared: Arc<Shared>) {
   let mut terminal = ratatui::init();
   loop {
+    // Check quit every iteration, not only on key events: the video
+    // window (or the OS) can request it, and main joins this thread on
+    // exit. Only checking keys would hang there waiting for input.
+    if shared.ctl.lock().expect("control lock must not fail").quit {
+      break;
+    }
     if event::poll(Duration::from_millis(100)).unwrap_or(false) {
       if let Ok(Event::Key(key)) = event::read() {
         let mut ctl: std::sync::MutexGuard<Control> =
@@ -377,6 +384,12 @@ fn tui_thread(shared: Arc<Shared>) {
               ctl.step_instrs += 1;
             }
             KeyCode::F(12) if !repeat => ctl.screenshot = true,
+            // Raw mode: Ctrl-C arrives as a key, not a signal.
+            KeyCode::Char('c' | 'C')
+              if key.modifiers.contains(KeyModifiers::CONTROL) =>
+            {
+              ctl.quit = true;
+            }
             KeyCode::Char('v' | 'V') if !repeat => {
               ctl.turbo = !ctl.turbo;
             }
@@ -412,6 +425,9 @@ struct DbgApp {
   fps: f32,
   wall_acc: Duration,
   wall_last: Instant,
+  /// Latest modifier state, tracked from ModifiersChanged events:
+  /// winit's KeyboardInput does not carry modifiers itself.
+  mods: Modifiers,
 }
 
 impl DbgApp {
@@ -508,6 +524,7 @@ impl ApplicationHandler for DbgApp {
           }
         }
       }
+      WindowEvent::ModifiersChanged(mods) => self.mods = mods,
       WindowEvent::KeyboardInput { event, .. } => {
         let pressed = event.state == ElementState::Pressed;
         // Debugger keys work here too: stepping must not depend on
@@ -535,6 +552,12 @@ impl ApplicationHandler for DbgApp {
               ctl.screenshot = true;
             }
             PhysicalKey::Code(WKey::KeyQ) if !repeat => {
+              ctl.quit = true;
+            }
+            // Ctrl-C closes the app from either window.
+            PhysicalKey::Code(WKey::KeyC)
+              if pressed && self.mods.state().control_key() =>
+            {
               ctl.quit = true;
             }
             _ => {}
@@ -751,6 +774,7 @@ fn main() {
     fps: 0.0,
     wall_acc: Duration::ZERO,
     wall_last: Instant::now(),
+    mods: Modifiers::default(),
   };
   if app.audio.is_none() {
     eprintln!("(no audio output device; running silent)");
