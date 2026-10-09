@@ -71,8 +71,10 @@ struct Hdma {
   /// destination advance sixteen bytes per block from these bases, so this
   /// counter indexes which block the next drain writes.
   blocks_done: u8,
-  /// 16-byte blocks remaining in the transfer (one to 128; the length
-  /// register is seven bits, so a `u8` holds the count without truncation).
+  /// 16-byte blocks remaining in the transfer: one to 128, because
+  /// FF55's length field is seven bits of blocks-minus-one (Pan Docs
+  /// $FF55: lengths of $10-$800 bytes, defined by values $00-$7F),
+  /// so a `u8` holds the count without truncation.
   blocks_remaining: u8,
   /// A transfer is currently running (GDMA mid-copy or a paced `HBlank` run).
   active: bool,
@@ -85,9 +87,12 @@ struct Hdma {
 }
 
 impl Hdma {
-  /// Readback byte for FF55. While running it reports the remaining length
-  /// (blocks minus one) in the lower seven bits with the active bit clear;
-  /// a manual stop keeps that count but sets the "not active" bit; an idle or
+  /// Readback byte for FF55. Pan Docs $FF55 ("Confirming if the DMA
+  /// Transfer is Active"): bit 7 is the *inverted* active flag, so
+  /// 0 = running and 1 = not active, and bits 6-0 report the remaining
+  /// length as blocks-minus-one. While running it therefore reports
+  /// the remaining length with the active bit clear; a manual stop
+  /// keeps that count but sets the "not active" bit; an idle or
   /// completed transfer reads $FF.
   fn status(&self) -> u8 {
     let remaining = self.blocks_remaining.saturating_sub(1);
@@ -182,9 +187,11 @@ impl Memory {
       speed: Speed::Normal,
       oam: [0u8; 0xA0],
       // Post-boot palette defaults the boot ROM leaves behind: identity
-      // BGP ($FC) and blank OBJ palettes ($FF). On CGB these DMG-compat
-      // registers are vestigial (rendering reads the palette RAM), but
-      // they still read back the boot values; on DMG they are live.
+      // BGP ($FC) and blank OBJ palettes ($FF) (Pan Docs "Power Up
+      // Sequence": the boot ROM writes these on its way out). On CGB
+      // these DMG-compat registers are vestigial (rendering reads the
+      // palette RAM), but they still read back the boot values; on DMG
+      // they are live.
       io: {
         let mut io = [0u8; 0x80];
         io[0x47] = 0xFC; // BGP
@@ -215,6 +222,11 @@ impl Memory {
   /// outside CGB mode every lookup collapses to bank 0.
   pub(crate) fn vram_at(&self, bank: u8, offset: usize) -> u8 {
     debug_assert!(offset < 0x2000);
+    // Pan Docs "VRAM memory map": "Bank 1 does not exist except on
+    // CGB, where it can be switched to (only in CGB Mode) using the
+    // VBK register." So on DMG the mask evaluates to zero and a
+    // request for bank 1 — bank-1 attribute data, say — silently lands
+    // on bank 0's bytes instead of failing loudly.
     let bank = usize::from(bank & 0x01) & self.cgb_bank_mask();
     self.vram[bank][offset]
   }
@@ -240,9 +252,11 @@ impl Memory {
   }
 
   /// Store one HDMA address byte (FF51-FF54), assembling the 16-bit
-  /// source or destination and masking per Pan Docs: source lower four
-  /// bits are ignored; destination keeps bits 12-4, clears the low four,
-  /// and is forced into the VRAM window.
+  /// source or destination and masking per Pan Docs "LCD VRAM DMA
+  /// Transfers": the source's lower four bits "will be ignored and
+  /// treated as 0" (FF51-FF52), and only the destination's bits 12-4
+  /// are respected — "the upper 3 bits are ignored either (destination
+  /// is always in VRAM)" (FF53-FF54).
   pub(crate) fn set_hdma_addr(&mut self, reg: u16, value: u8) {
     let h = &mut self.hdma;
     match reg {
@@ -252,7 +266,14 @@ impl Memory {
       0xFF54 => h.dst = (h.dst & 0xFF00) | u16::from(value),
       _ => {}
     }
+    // Pan Docs "LCD VRAM DMA Transfers" FF51-FF52: the source is
+    // 16-byte aligned, so the low nibble is silently discarded rather
+    // than clamped — a game that writes $1234 still copies from $1230.
     h.src &= 0xFFF0;
+    // Pan Docs FF53-FF54: the destination is *remapped*, not merely
+    // masked — bit 15 is OR'd in, so $0000 reads back as $8000 and every
+    // destination stays inside $8000-$9FF0. Do not "fix" this into a
+    // mask; the OR is what forces the VRAM window.
     h.dst = (h.dst & 0x1FF0) | 0x8000;
   }
 
@@ -407,8 +428,10 @@ impl Memory {
   }
 
   /// Index of the WRAM bank mapped into $D000. SVBK selects banks 1-7;
-  /// the SVBK value 0 selects bank 1 like the MBC bank-0 quirk. Outside
-  /// CGB mode the hardware has a single $D000 bank, modelled as bank 1.
+  /// the value 0 selects bank 1 (Pan Docs $FF70: writing a value maps
+  /// the corresponding bank to D000-DFFF, "except 0, which maps bank 1
+  /// instead"). Outside CGB mode the hardware has a single $D000 bank,
+  /// modelled as bank 1.
   fn wram_index(&self) -> usize {
     if self.mode == SystemMode::Cgb && self.svbk != 0 {
       usize::from(self.svbk)
@@ -444,7 +467,8 @@ impl Memory {
       // OAM (Object Attribute Memory)
       0xFE00..=0xFE9F => self.oam[(address & 0xFF) as usize],
 
-      // KEY1 ($FF4D): bit 7 is the read-only current speed, bit 0 the
+      // KEY1 ($FF4D): Pan Docs $FF4D ("FF4D — KEY1/SPD: Prepare speed
+      // switch"): bit 7 is the read-only current speed, bit 0 the
       // read/write armed flag, bits 1-6 read 1. Unmapped ($FF) on DMG.
       0xFF4D => {
         if self.mode == SystemMode::Cgb {
@@ -456,7 +480,10 @@ impl Memory {
       }
 
       // CGB banking registers: unread high bits read 1; unmapped
-      // ($FF) on DMG hardware.
+      // ($FF) on DMG hardware. Pan Docs $FF4F (VBK): "Only bit 0
+      // matters, all other bits are ignored", and they read back as 1
+      // — hence $FE. Pan Docs $FF70 (SVBK): bits 2-0 are the bank, the
+      // other five are likewise ignored and read 1 — hence $F8.
       0xFF4F => {
         if self.mode == SystemMode::Cgb {
           0xFE | self.vbk
@@ -472,7 +499,11 @@ impl Memory {
         }
       }
       // CGB palette specs: index + auto-increment flag; unmapped
-      // ($FF) on DMG hardware.
+      // ($FF) on DMG hardware. Pan Docs "FF68 — BGPI": bit 7 is the
+      // auto-increment, bits 5-0 the address, and the register is 6
+      // bits wide because palette RAM holds 64 bytes — 8 palettes x 4
+      // colors x 2 bytes (Pan Docs "LCD Color Palettes"). Bit 6 is not
+      // part of either field and reads 0.
       0xFF68 | 0xFF6A => {
         if self.mode == SystemMode::Cgb {
           if address == 0xFF68 {
@@ -485,6 +516,8 @@ impl Memory {
         }
       }
       0xFF69 | 0xFF6B => {
+        // Pan Docs $FF69 (BGPD): the index is six bits because the
+        // palette RAM is 64 bytes, and reads never advance it.
         if self.mode == SystemMode::Cgb {
           let (ram, idx) = if address == 0xFF69 {
             (&self.pal_bg, self.pal_bg_idx)
@@ -497,9 +530,12 @@ impl Memory {
         }
       }
 
-      // RP ($FF56): CGB infrared port. Bit 0 echoes the LED (emitting),
-      // bit 1 is the receiver and reads high (no signal detected); the
-      // read-enable bits echo writes. Unmapped ($FF) on DMG.
+      // RP ($FF56): Pan Docs "FF56 — RP (CGB Mode only): Infrared
+      // communications port": bit 0 is the LED (emitting), bit 1 the
+      // read-only receiver ("0 = Receiving IR signal, 1 = Normal") —
+      // hence the hardwired high, this build has no IR peer to see a
+      // signal from — and bits 7-6 are the read-enable echo. Unmapped
+      // ($FF) on DMG.
       0xFF56 => {
         if self.cgb() {
           self.io[0x56] | 0x02
@@ -550,8 +586,10 @@ impl Memory {
         self.oam[(address & 0xFF) as usize] = value;
       }
 
-      // KEY1: only bit 0 (arm) is writable; the speed bit is hardware-owned
-      // and changes on the STOP handshake, not on a write.
+      // KEY1: Pan Docs $FF4D: only bit 0 (switch armed) is writable;
+      // the speed bit is read-only, and "the actual speed switch is
+      // performed by executing a `stop` instruction" — the STOP
+      // handshake below, never a write.
       0xFF4D => {
         if self.mode == SystemMode::Cgb {
           self.key1_armed = value & 0x01 != 0;
@@ -559,6 +597,10 @@ impl Memory {
       }
 
       // CGB banking registers (masked; ignored outside CGB mode).
+      // Pan Docs $FF4F: only bit 0 matters, so the VRAM-bank width is
+      // masked silently — a written $FF banks in 1, the rest is dropped.
+      // Pan Docs $FF70: bits 2-0 only, same treatment for the WRAM
+      // bank. Both writes are ignored entirely on DMG hardware.
       0xFF4F => {
         if self.mode == SystemMode::Cgb {
           self.vbk = value & 0x01;
@@ -570,8 +612,10 @@ impl Memory {
         }
       }
       // CGB palette specs (index bits 0-5 kept, auto-increment bit 7
-      // kept, bit 6 reads 0) and data. The index auto-increments after
-      // data *writes* only. Ignored outside CGB mode.
+      // kept, bit 6 cleared on write so it reads 0) and data. The index
+      // auto-increments after data *writes* only — Pan Docs $FF69:
+      // "Reads, however, never trigger auto-increment" (pinned by
+      // `palette_reads_do_not_advance_index`). Ignored outside CGB mode.
       0xFF68 | 0xFF6A => {
         if self.mode == SystemMode::Cgb {
           let slot = if address == 0xFF68 {
@@ -591,6 +635,10 @@ impl Memory {
           };
           ram[usize::from(*idx & 0x3F)] = value;
           if *idx & 0x80 != 0 {
+            // Auto-increment wraps the 6-bit address but keeps bit 7,
+            // so the auto-increment flag survives the wrap: Pan Docs
+            // $FF69: the address "is automatically incremented
+            // (wrapping around from 63 back to 0)".
             *idx = (*idx & 0x80) | ((*idx + 1) & 0x3F);
           }
         }

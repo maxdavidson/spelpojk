@@ -68,7 +68,11 @@ impl Bus<'_> {
 
       // CGB PCM readback ($FF76/$FF77): the raw digital outputs of the
       // generation circuits, served by the APU. Read-only; unmapped ($FF)
-      // on DMG.
+      // on DMG. Pan Docs "Hardware Registers" lists PCM12/PCM34 as
+      // CGB-only, so $FF here is DMG's own behaviour — NOT an unused
+      // register defaulting to zero. The CGB exposes 4-bit raw DAC
+      // values there (PCM12 packs CH1 low-nibble / CH2 high-nibble,
+      // PCM34 packs CH3 / CH4).
       0xFF76 | 0xFF77 => {
         if self.mem.cgb() {
           self.apu.pcm(address)
@@ -125,8 +129,21 @@ impl Bus<'_> {
   /// the source through the bus so ROM, VRAM, WRAM, and HRAM all work as
   /// sources. The register is write-only; reads return $FF.
   ///
-  /// Hardware blocks the CPU for 160 M-cycles and restricts access to
-  /// HRAM mid-transfer; this model copies instantly (timing follow-up).
+  /// Pan Docs "OAM DMA Transfer": the transfer takes 160 M-cycles
+  /// (640 dots at normal speed), the source is $XX00-$XX9F with
+  /// XX = $00 to $DF, and the destination is $FE00-$FE9F. This model
+  /// copies instantly (timing follow-up). The instant copy hides all
+  /// of the following, none of which are modelled:
+  ///
+  /// - the 160 M-cycles of blocked CPU time;
+  /// - the CPU being restricted to HRAM throughout (Pan Docs "OAM DMA
+  ///   bus conflicts": "during OAM DMA, the CPU can access only HRAM");
+  /// - the PPU reading corrupted objects — off-screen in mode 2, and a
+  ///   wrong tile/attributes in mode 3;
+  /// - DMG's source-page behaviour for a page in $E000-$FFFF, which is
+  ///   past the documented $00-$DF source range and which this model
+  ///   reads through the ordinary bus like any other page.
+  ///
   /// A write mid-transfer restarts it, which the instant model satisfies
   /// trivially.
   fn oam_dma(&mut self, page: u8) {
@@ -135,6 +152,13 @@ impl Bus<'_> {
       let byte = self.read(base.wrapping_add(i));
       self.mem.set_oam(usize::from(i), byte);
     }
+    // NOT dead code, however much it looks it. $FF46 is write-only on
+    // hardware, so this write does not record state a game can observe
+    // — it *produces* the observable readback: `io[0x46]` is the byte
+    // the bus falls through to for a read of $FF46, and storing $FF
+    // there is the only way this model answers a read with $FF.
+    // Deleting it changes visible behaviour (the read would return
+    // whatever the general I/O array happened to hold).
     self.mem.write(reg::OAM_DMA, 0xFF);
   }
 

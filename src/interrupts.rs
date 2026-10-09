@@ -21,6 +21,14 @@ bitflags! {
 impl Interrupts {
   /// Priority-ordered (flag, vector) dispatch table: lowest set bit
   /// wins, VBLANK first.
+  ///
+  /// Pan Docs "Interrupt priorities": "The priorities follow the order
+  /// of the bits in the IE and IF registers: Bit 0 (VBlank) has the
+  /// highest priority, and Bit 4 (Joypad) has the lowest." The order is
+  /// the bit position, NOT the order the devices raised their requests,
+  /// so the CPU can pick VBLANK over a joypad interrupt that fired
+  /// earlier. Each vector is a slot in the fixed low-memory interrupt
+  /// table, spaced eight bytes apart ($40/$48/$50/$58/$60).
   pub(crate) const VECTORS: [(Self, u16); 5] = [
     (Self::VBLANK, 0x40),
     (Self::STAT, 0x48),

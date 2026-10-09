@@ -4,12 +4,19 @@ use std::debug_assert_matches;
 
 /// Game Boy timer: DIV, TIMA, TMA, TAC.
 ///
-/// DIV ($FF04) ticks at 16384 Hz (every 256 T-cycles); any write resets it
-/// to zero. TIMA ($FF05) ticks at the TAC-selected rate while TAC bit 2
-/// is set; on overflow ($FF -> 00) it reloads from TMA ($FF06) and raises
-/// the timer interrupt (IF bit 2).
+/// DIV ($FF04) ticks at 16384 Hz (every 256 T-cycles at normal speed);
+/// any write resets it to zero. TIMA ($FF05) ticks at the TAC-selected
+/// rate while TAC bit 2 is set; on overflow ($FF -> 00) it reloads from
+/// TMA ($FF06) and raises the timer interrupt (IF bit 2).
 ///
-/// `cycles` is in T-cycles (4.194304 MHz master clocks):
+/// `cycles` is in CPU-clock T-cycles, not master-clock ones. Pan Docs
+/// "Timer and Divider Registers" clocks the timer from the CPU clock,
+/// so a CGB in double speed runs it twice as fast, and
+/// `Engine::tick_cycles` therefore hands us `t.cpu_scaled(speed)`:
+///   normal speed: 4.194304 MHz, one cycle is one master clock
+///   double speed: 8.388608 MHz, the caller pre-doubled the count
+/// The TAC rates below are the normal-speed frequencies; double speed
+/// doubles every one of them.
 ///   TAC 00: 4096 Hz   (every 1024 T)
 ///   TAC 01: 262144 Hz (every 16 T)
 ///   TAC 10: 65536 Hz  (every 64 T)
@@ -61,7 +68,18 @@ impl Timer {
     );
 
     match address {
-      // DIV: any write resets it (and its fractional counter).
+      // DIV: any write resets it (and its fractional counter). The bit
+      // worth spelling out is that the visible $FF04 byte is only the
+      // top half of the internal 16-bit counter, so a write clears the
+      // low bits as well — and with them the phase `div_cycles`
+      // carries, which is why the second store has to be here (Pan Docs
+      // "$FF04 — DIV").
+      //
+      // Not modelled: on hardware that reset can drag the selected
+      // counter bit from 1 to 0, which emits a spurious TIMA tick (Pan
+      // Docs "Timer obscure behaviour") and a spurious DIV-APU frame
+      // step. Nothing here watches an edge, so a DIV write only zeroes
+      // the visible byte.
       0xFF04 => {
         self.div = 0;
         self.div_cycles = 0;
@@ -89,10 +107,27 @@ impl Timer {
     }
 
     // TIMA advances only while enabled (TAC bit 2).
+    //
+    // The enable gate is a deliberate divergence: hardware drives TIMA
+    // from a falling-edge detector watching the selected bit of the
+    // internal 16-bit counter, so clearing TAC bit 2 can still leave a
+    // tick in flight, and rewriting TAC so the selected bit drops
+    // fires one on the spot (Pan Docs "Timer obscure behaviour").
+    // Neither is modelled. The Mooneye acceptance/timer/
+    // tim0X_div_trigger family is what exposes it.
+    //
+    // `div_cycles` survives this early return while `tima_cycles` is
+    // zeroed: a modelling choice, not a documented hardware fact.
     if self.tac & 0x04 == 0 {
       self.tima_cycles = 0;
       return;
     }
+
+    // TAC clock-select table (Pan Docs "Timer and Divider Registers").
+    // Non-monotonic on purpose: 01 is the fastest setting and 00 the
+    // slowest, so a "natural" descending table is off by up to 64x
+    // (1024 T against 16 T) on one entry, and still passes every test
+    // that never selects TAC 01.
     let interval = match self.tac & 0x03 {
       0 => 1024,
       1 => 16,
@@ -100,6 +135,14 @@ impl Timer {
       _ => 256,
     };
 
+    // TIMA overflow. Simplification: hardware takes an M-cycle over
+    // it, so the reload and the interrupt land a cycle late and an
+    // $FF05 read inside that cycle returns $00 (Pan Docs "Timer
+    // overflow behavior"). None of that M-cycle's corollaries are
+    // modelled either: a TIMA write during it cancels the reload and
+    // the interrupt, a TIMA write in the next cycle is ignored, and a
+    // TMA write during it is copied into TIMA (Mooneye acceptance/timer/
+    // tima_reload, tima_write_reloading, tma_write_reloading).
     self.tima_cycles += cycles;
     while self.tima_cycles >= interval {
       self.tima_cycles -= interval;

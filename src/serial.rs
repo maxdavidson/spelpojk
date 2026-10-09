@@ -101,11 +101,27 @@ impl Serial {
         // "poll until transfer done" loop then terminates. The
         // completion interrupt is raised too: ROMs that wait on it
         // (Blargg's shell does) would otherwise hang forever.
+        //
+        // SIMPLIFICATION — Pan Docs "Serial Data Transfer (Link
+        // Cable)": a real transfer runs eight clock cycles, about 1 ms
+        // (4096 T-cycles at the 8192 Hz internal clock), with SC bit 7
+        // held high while SB shifts a bit out and a bit in per clock.
+        // This model drops all of that: there is no duration (the whole
+        // transfer is this one write), no shifting, and no received
+        // byte — nothing ever arrives in SB, so SB keeps reading back
+        // the byte that went out, never what a peer sent.
         if value & 0x80 != 0 {
           self.output.push(self.sb);
           value &= !0x80;
           mem.request_interrupt(Interrupts::SERIAL);
         }
+        // SC bits 1-0 are stored verbatim and handed back by a read of
+        // $FF02, but nothing in this emulator consults them: bit 1 (the
+        // CGB fast clock) and bit 0 ("0 = External clock ("slave"),
+        // 1 = Internal clock ("master")", Pan Docs $FF02) change no
+        // behaviour here, because the model only ever assumes the
+        // internal clock and no peer is modelled to supply an external
+        // one.
         self.sc = value;
       }
       _ => {}

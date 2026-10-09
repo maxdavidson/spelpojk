@@ -34,6 +34,9 @@ pub(crate) enum Speed {
 
 impl Speed {
   /// Master-clock T-cycles per CPU M-cycle: 4 normally, 2 doubled.
+  /// The one place a "constant" is not one — Pan Docs "Clock speeds":
+  /// double speed halves the master clocks an M-cycle spans, so the
+  /// same M-cycle is 2 T-cycles there and 4 at normal speed.
   pub(crate) const fn t_per_m(self) -> u32 {
     match self {
       Speed::Normal => 4,
@@ -42,6 +45,17 @@ impl Speed {
   }
 
   /// How fast CPU-clock devices run per master clock.
+  ///
+  /// Which devices those are is the non-obvious part: the timer (and
+  /// so DIV and TAC), serial and OAM DMA take a `cpu_scaled` count,
+  /// while the PPU, APU and HDMA stay on the master clock and take
+  /// plain [`TCycles`] (Pan Docs "Clock speeds"). That split is why
+  /// `lib.rs` calls `timer.tick(t.cpu_scaled(speed), mem)` while
+  /// `apu.tick(t)` and `ppu.tick(t)` one line away do not.
+  ///
+  /// In double speed DIV therefore runs at 32768 Hz rather than 16384,
+  /// and TAC 00 at 8192 Hz rather than 4096 (Pan Docs $FF04, the
+  /// double-speed note).
   pub(crate) const fn factor(self) -> u32 {
     match self {
       Speed::Normal => 1,

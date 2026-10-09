@@ -40,6 +40,11 @@ impl Joypad {
   pub fn new() -> Self {
     Self {
       pressed: 0,
+      // Powers up with NEITHER group selected (both select bits set),
+      // so an untouched joypad reads $FF — not $CF, the directions-only
+      // read, nor $0F, the buttons-only one. Pan Docs $FF00: "If
+      // neither buttons nor d-pad is selected ($30 was written), then
+      // the low nibble reads $F (all buttons released)."
       select: 0x30,
       last_output: 0x0F,
     }
@@ -57,12 +62,25 @@ impl Joypad {
       // Buttons selected: A/B/Select/Start, active low.
       nibble &= (!(self.pressed >> 4)) & 0x0F;
     }
+    // Gekkio's MMIO findings pin the mixing, which Pan Docs
+    // under-documents: with both groups selected the two nibbles are
+    // ANDed into one, so writing $00 to P1 presents BOTH groups at once
+    // (Right + A held reads $CE), not one or the other. Unselected
+    // groups contribute all-1s — Pan Docs $FF00: "If neither buttons
+    // nor d-pad is selected ($30 was written), then the low nibble
+    // reads $F (all buttons released)."
     nibble
   }
 
   /// Recompute the output nibble, requesting the joypad interrupt on any
-  /// high-to-low transition. Runs on button changes and select writes
-  /// alike: selecting a group while one of its buttons is held fires too.
+  /// high-to-low transition. Pan Docs "INT $60 — Joypad interrupt": the
+  /// request is raised "when any of P1 bits 0-3 change from High to
+  /// Low", so the edge has to be evaluated on every occasion the
+  /// presented nibble can move — button changes *and* select writes.
+  /// That means selecting a group while one of its buttons is held
+  /// fires it too (`select_write_edge_requests_interrupt`), while
+  /// re-pressing an already-held button does not, because that is a
+  /// level and not an edge (`press_edge_requests_interrupt`).
   fn poll(&mut self, mem: &mut crate::mem::Memory) {
     let output = self.output();
     if (self.last_output & !output) != 0 {
@@ -72,6 +90,9 @@ impl Joypad {
   }
 
   pub fn read(&self, _address: u16) -> u8 {
+    // Pan Docs $FF00: bits 7-6 of P1 are unused and read 1 on hardware,
+    // which is what the fixed $C0 contributes — only bits 5-4 (the
+    // select lines) and 3-0 (the status nibble) are meaningful.
     0xC0 | (self.select & 0x30) | self.output()
   }
 

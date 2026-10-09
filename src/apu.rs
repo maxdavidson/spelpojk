@@ -33,7 +33,11 @@ const READ_MASK: [u8; 0x30] = [
   0x00, 0x00, 0x00,
 ];
 
-/// Length-counter capacities per channel (CH1, CH2, CH3, CH4).
+/// Length-counter capacities per channel (CH1, CH2, CH3, CH4). Only CH3
+/// reaches 256: NR31's length field is a full 8 bits, while NR11, NR21
+/// and NR41 keep it in their low 6 bits (Pan Docs NR11/NR21/NR31/NR41;
+/// cf. Pan Docs "Audio" "Length timer": the counter runs to 64 on CH1,
+/// CH2, CH4 and 256 on CH3).
 const MAX_LEN: [u16; 4] = [64, 64, 256, 64];
 
 /// T-cycles per DIV-APU frame-sequencer step (512 Hz).
@@ -179,6 +183,18 @@ impl APU {
     (addr - 0xFF10) as usize
   }
 
+  /// Is this channel's DAC on? Pan Docs "Audio Details" "DACs":
+  /// "Channel x's DAC is enabled if and only if `[NRx2] & $F8 != 0`;
+  /// the exception is CH3, whose DAC is directly controlled by bit 7
+  /// of NR30 instead."
+  ///
+  /// Only the upper five bits matter, so a volume-0 *increasing*
+  /// envelope (`NRx2` = $08, DAC left on, channel playable at silence)
+  /// still counts as on, while a volume-0 *decreasing* one ($00) turns
+  /// both off (Pan Docs NR12: "Setting bits 3-7 of this register all to
+  /// 0 (initial volume = 0, envelope = decreasing) turns the DAC off").
+  /// The envelope moving the *current* volume to 0 never turns either
+  /// off — it does not touch NRx2 (Pan Docs "Audio Details" "DACs").
   fn dac_on(&self, ch: usize) -> bool {
     match ch {
       0 => self.regs[Self::idx(0xFF12)] & 0xF8 != 0,
@@ -335,7 +351,12 @@ impl APU {
           // updating the live counters (the stored bytes still read back
           // clear). CGB ignores them entirely — power-up resets the
           // counters to full (Pan Docs NR52 fn.1; Blargg cgb_sound
-          // tests 08 and 11).
+          // tests 08 and 11). Even powered off the counter loads
+          // `capacity - written field`, not the written field itself:
+          // Pan Docs "Audio" "Length timer" (fn: "the length timer is
+          // inverted when written, and that ticks down until it reaches
+          // 0"), with 6 bits coming from NR11/NR21/NR41 and all 8 from
+          // NR31.
           if !self.cgb {
             match addr {
               0xFF11 => self.len[0] = 64 - u16::from(value & 0x3F),
@@ -378,7 +399,14 @@ impl APU {
             return;
           }
           // Sweep direction quirk: clearing the direction bit after a
-          // subtraction calculation ran disables CH1 immediately.
+          // subtraction calculation ran disables CH1 immediately. This
+          // is hardware, not a bug in the write handler — Pan Docs
+          // "Audio Details" "Obscure Behavior": "Clearing the sweep
+          // direction bit in NR10 after at least one sweep calculation
+          // has been made using the substraction mode since the last
+          // trigger causes the channel to be immediately disabled.
+          // This prevents you from having the sweep lower the frequency
+          // then raise the frequency without a trigger in between."
           0xFF10 => {
             let old = self.regs[Self::idx(addr)];
             self.regs[Self::idx(addr)] = value;
@@ -387,7 +415,12 @@ impl APU {
             }
             return;
           }
-          // Length registers reload the live counter at once.
+          // Length registers reload the live counter at once, storing
+          // the same `capacity - written field` inversion the powered-off
+          // path uses: Pan Docs "Audio" "Length timer" (the timer "is
+          // inverted when written, and that ticks down until it reaches
+          // 0"), so NR11/NR21/NR41 contribute 6 bits of it and NR31 all
+          // 8.
           0xFF11 => {
             self.regs[Self::idx(addr)] = value;
             self.len[0] = 64 - u16::from(value & 0x3F);
@@ -522,12 +555,22 @@ impl APU {
           _ => self.regs[Self::idx(0xFF21)],
         };
         self.env_vol[ch] = nrx2 >> 4;
+        // A zero envelope period is loaded as 8 (Pan Docs "Audio
+        // Details" "Obscure Behavior": "the volume envelope and sweep
+        // timers treat a period of 0 as 8"), even though the 64 Hz step
+        // below skips the update entirely.
         let mut period = nrx2 & 0x07;
         if period == 0 {
           period = 8;
         }
         // Triggering as the envelope is about to be clocked reloads the
-        // timer one higher (hardware quirk).
+        // timer one higher. Hardware, not a bug: Pan Docs "Audio Details"
+        // "Obscure Behavior" — "If a channel is triggered when the DIV-APU
+        // next step will clock the volume envelope, the envelope's timer
+        // is reloaded with one greater than it would have been." The
+        // Blargg `dmg_sound` suite has no envelope-timing ROM; the nearest
+        // family member is 07 (len sweep period sync), which tests the
+        // same DIV-APU phase interaction for the length and sweep units.
         if self.frame_step == 7 {
           period = period.wrapping_add(1);
         }
@@ -579,8 +622,15 @@ impl APU {
         // the stale nibble keeps playing until the first sample is read
         // (Pan Docs Audio Details, CH3). The buffer is cleared on power
         // on/off instead (see the NR52 write path).
-        // The first sample is read one period plus a small hardware
-        // delay after the trigger.
+        // The first sample is read one period after the trigger, plus the
+        // fixed `6`-master-clock offset. That `6` is a calibrated
+        // constant, not a documented hardware delay: Pan Docs pins the
+        // schedule but not the number — "Audio Details" "Wave channel
+        // (CH3)" says sample #0 is skipped when CH3 starts up, and
+        // NR34's "playback delay" note says a trigger does not begin
+        // playback immediately, the stale sample outputting until the
+        // channel reads again. The offset absorbs where the write op
+        // falls inside the master clock; no unit test pins its value.
         self.wave_next = self.master_now() + 6 + self.wave_period_m().max(2);
         self.wave_last = self.wave_next;
       }
@@ -593,6 +643,13 @@ impl APU {
     let pace = self.sweep_pace();
     let shift = self.sweep_shift();
     self.sweep_shadow = self.freq();
+    // A zero pace disables sweep iterations, but the timer still loads 8
+    // — the only zero-period value in the sweep unit that is not "off"
+    // (Pan Docs NR10: "if 0 is written to this field, then iterations
+    // are instantly disabled"; Pan Docs "Audio Details" "Obscure
+    // Behavior": "the volume envelope and sweep timers treat a period
+    // of 0 as 8"). The same 0-as-8 reload is repeated uncited in
+    // clock_frame_step; the two must stay in step.
     self.sweep_timer = if pace == 0 { 8 } else { pace };
     self.sweep_enabled = pace != 0 || shift != 0;
     self.sweep_neg_used = false;
@@ -688,6 +745,12 @@ impl APU {
       return;
     }
     let nr43 = self.regs[Self::idx(0xFF22)];
+    // NR43's clock-divider field is the one place in the APU where a
+    // zero field value is not a zero/disabled period: Pan Docs NR43
+    // says "divider = 0 is treated as divider = 0.5 instead", i.e. twice
+    // as fast as 1, which is 8 master clocks rather than 16 (compare the
+    // envelope and sweep timers, which treat a zero period as 8 to mean
+    // "no automatic update").
     let base = match nr43 & 0x07 {
       0 => 8u32,
       d => u32::from(d) << 4,
@@ -729,6 +792,12 @@ impl APU {
         };
         u32::from(self.wave_buf >> shift)
       }
+      // CH4 is inverted with respect to CH1/CH2, where a duty step of 1
+      // emits the volume: here bit 0 of the LFSR selects between silence
+      // and the envelope volume, so the DAC value is 0 when the bit is 1
+      // and the volume when it is 0 (Pan Docs "Audio Details" "Noise
+      // channel (CH4)": the LFSR is shifted right and "bit 0 selects
+      // between 0 and the chosen volume").
       _ => u32::from(self.lfsr & 1 == 0) * u32::from(self.env_vol[3]),
     }
   }
@@ -750,6 +819,12 @@ impl APU {
   /// left/right, NR50 scales each side 0-7. Each side is emitted
   /// discretely (stereo, no downmix), normalized so per-side full-scale
   /// (4ch x 15 x 7 = 420) maps to i16 full-scale.
+  ///
+  /// Pan Docs "Audio Registers" $FF25 (NR51) splits the two outputs into
+  /// nibbles: bits 3-0 route CH4, CH3, CH2, CH1 to RIGHT (SO1), and bits
+  /// 7-4 route CH1, CH2, CH3, CH4 to LEFT (SO2). So the low nibble feeds
+  /// `right` and the high nibble `left`, which is why the two nibble
+  /// checks below look mirrored with respect to the channel index.
   fn mix_one(&mut self) {
     let nr50 = self.regs[Self::idx(0xFF24)];
     let nr51 = self.regs[Self::idx(0xFF25)];
@@ -857,8 +932,19 @@ impl APU {
 
     // ---- Frame sequencer ----
     // The step index advances regardless of power so the DIV-APU phase
-    // keeps flowing like hardware; the steps themselves (length
-    // counters, envelopes, sweep) only run while powered.
+    // does not freeze while the APU is off (as on hardware, where the
+    // counter is independent of NR52 — Pan Docs NR52: turning the APU
+    // off does not affect the DIV-APU counter); the steps themselves
+    // (length counters, envelopes, sweep) only run while powered.
+    //
+    // Deliberate simplification: the accumulator below is free-running and
+    // untied from the real system counter. Hardware feeds DIV-APU from DIV
+    // bit 4 going 1 -> 0, so a write to $FF04 (which clears DIV and can
+    // force a falling edge), a STOP, or a CGB speed switch shifts its
+    // phase (Pan Docs "Audio Details" "DIV-APU": "the counter can be made
+    // to increase faster by writing to `DIV` while its relevant bit is
+    // set"). None of those events reach the phase here; only an NR52
+    // power-on resets it (see the $FF26 write path).
     self.frame_cycles += cycles;
     while self.frame_cycles >= FRAME_STEP_CYCLES {
       self.frame_cycles -= FRAME_STEP_CYCLES;
@@ -907,8 +993,11 @@ impl APU {
       if self.sweep_timer == 0 {
         let pace = self.sweep_pace();
         let shift = self.sweep_shift();
-        // The timer reloads from the pace (a zero pace counts as 8),
-        // but a calculation only runs with a nonzero pace.
+        // The timer reloads from the pace (a zero pace counts as 8), but
+        // a calculation only runs with a nonzero pace. Same 0-as-8 rule
+        // as the load in trigger_sweep (Pan Docs "Audio Details" "Obscure
+        // Behavior": "the volume envelope and sweep timers treat a period
+        // of 0 as 8"); keep the two in agreement.
         self.sweep_timer = if pace == 0 { 8 } else { pace };
         if pace != 0 && self.chan_on[0] {
           // A new frequency is always calculated and overflow-checked;

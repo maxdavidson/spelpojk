@@ -196,13 +196,23 @@ mod post_boot {
 }
 
 impl CPU {
-  /// Post-boot register state, which differs by hardware mode
-  /// (Gameboy Doctor reference for both; SP/PC are $FFFE/$0100 either
-  /// way). Register names are single letters because the hardware
-  /// names them that way.
+  /// Post-boot register state, which differs by hardware mode (Pan Docs
+  /// "Power Up Sequence" "CPU registers": DMG is `A=$01 F=Z N=0 H=? C=?`,
+  /// CGB is `A=$11 F=Z N=0 H=0 C=0`; SP/PC are $FFFE/$0100 either way).
+  /// Register names are single letters because the hardware names them
+  /// that way.
   #[allow(clippy::many_single_char_names)]
   pub fn new_in_mode(mode: SystemMode) -> Self {
-    // Post-boot-ROM register state (matches the Gameboy Doctor reference).
+    // Post-boot-ROM register state. Pan Docs "Power Up Sequence" "CPU
+    // registers", corroborated by Mooneye acceptance/boot_regs-dmgABC and
+    // misc/boot_regs-cgb. `a` is boot-ROM debris: the boot ROM's last act
+    // is `ldh [$FF50],a`, so whatever it left in A reaches the cartridge —
+    // $01 on DMG, $11 on CGB (Pan Docs "Power Up Sequence": "the A
+    // register is used to write to $FF50, its value is passed to the
+    // cartridge ROM"). The `h`/`c` columns below are data-dependent:
+    // Pan Docs "Power Up Sequence" fn.1 says DMG's H and C are clear only
+    // when the header checksum at $014D is $00, otherwise both are set.
+    // So the DMG row here is the normal non-zero-checksum case.
     let (a, f, b, c, d, e, h, l) = match mode {
       SystemMode::Dmg => (
         0x01,
@@ -472,7 +482,10 @@ impl CPU {
     }
   }
 
-  /// A-rotate flags: Z/N/H cleared, C from the shifted-out bit.
+  /// A-rotate flags: Z/N/H cleared and C from the shifted-out bit. This
+  /// is the *legacy* rotate contract, and it is deliberately not the one
+  /// [`CPU::rot_cb`] implements (Pan Docs "CPU instruction set",
+  /// RLCA/RRCA/RLA/RRA rows: flags "0 0 0 C").
   fn rot_a(&mut self, v: u8, dir: RotDir, carry_in: u8) -> u8 {
     let (result, carry) = Self::barrel(v, dir, carry_in);
     self.f.remove(Flags::Z | Flags::N | Flags::H);
@@ -490,7 +503,11 @@ impl CPU {
     result
   }
 
-  /// BIT b, v: sets Z/N/H only (C untouched).
+  /// BIT b, v: sets Z from the tested bit, clears N, sets H, and leaves
+  /// C alone (Pan Docs "CPU instruction set", BIT b3,r8 row: flags
+  /// "Z 0 1 -"), so this is the one flag-setting opcode here that
+  /// *sets* H rather than clearing it — everything else in the ALU
+  /// clears H.
   fn test_bit(&mut self, v: u8, index: u8) {
     let mask = 1 << index;
     self.f.set(Flags::Z, (v & mask) == 0);
@@ -531,13 +548,23 @@ impl CPU {
   // Special instructions (no clean template fit)
   // ============================================================
 
-  /// DAA: decimal adjust A.
+  /// DAA: decimal adjust A — the most-reimplemented-wrong instruction on
+  /// the platform. It converts A into packed BCD after an `add`/`adc` or
+  /// a `sub`/`sbc`, and the two directions are *asymmetric*: on add the
+  /// corrections add and may set C, on subtract they subtract and C
+  /// passes through untouched. Pan Docs "CPU instruction set" gives its
+  /// flags as "Z - 0 C": Z from the final A, H always cleared, C
+  /// per the tables below.
   fn daa(&mut self) {
     let a = self.a;
     let c = self.f.contains(Flags::C);
     let h = self.f.contains(Flags::H);
     let n = self.f.contains(Flags::N);
     if n {
+      // After a subtraction the corrections subtract ($60 for the high
+      // nibble, $06 for the low), and they never *set* C: the borrow that
+      // DAA is correcting is already in C, so it is passed through below
+      // rather than recomputed.
       if c {
         self.a = a.wrapping_sub(0x60);
       }
@@ -545,6 +572,10 @@ impl CPU {
         self.a = self.a.wrapping_sub(0x06);
       }
     } else {
+      // After an add, C is set when the pre-correction A's high nibble
+      // already overflowed ($99 or $FF) or when C was already set — which
+      // is exactly the `||` below, evaluated against the pre-correction A.
+      // The $06 correction fires on the pre-correction H and low nibble.
       if c || a > 0x99 {
         self.a = a.wrapping_add(0x60);
       }
@@ -552,7 +583,9 @@ impl CPU {
         self.a = self.a.wrapping_add(0x06);
       }
     }
-    // N is preserved; H is cleared.
+    // N is preserved (the subtract direction must survive for a second
+    // DAA); H is always cleared. The C rule above is the asymmetric
+    // half: `if n { c }` keeps C as-is on subtract.
     self.f.set(Flags::Z, self.a == 0);
     self.f.remove(Flags::H);
     self.f.set(Flags::C, if n { c } else { a > 0x99 || c });
@@ -566,9 +599,13 @@ impl CPU {
   }
 
   /// H/C flags for adding a signed byte to a 16-bit base. ADD SP,d8
-  /// and LD HL,SP+r8 share one adder circuit, so they share this:
-  /// computed on the low lanes with the offset as an unsigned byte,
-  /// exactly as the hardware adder sees it. Clears Z and N, as both
+  /// and LD HL,SP+r8 share one adder circuit, so they share this: the
+  /// flags are computed on the low lanes with the offset taken as an
+  /// *unsigned* byte, exactly as the hardware adder sees it (Pan Docs
+  /// "CPU instruction set", ADD SP,e8 and LD HL,SP+e8 rows). This is why
+  /// H and C do not follow the sign of the offset: the offset is never
+  /// sign-extended into the carry computation, so `ADD SP,$FF` sets C
+  /// even though -1 is a decrement. Z and N are cleared, as both
   /// instructions do.
   fn add_sp_flags(&mut self, base: u16, offset: i8) {
     let raw = u8::from_ne_bytes(offset.to_ne_bytes());
@@ -579,14 +616,21 @@ impl CPU {
     self.f.set(Flags::C, (base & 0xFF) + u16::from(raw) > 0xFF);
   }
 
-  /// ADD HL, rr — 16-bit add to HL; sets N=0, H/C from the 16-bit sum.
+  /// ADD HL, rr — 16-bit add to HL; N is cleared and Z is left alone,
+  /// with H from the carry out of bit 11 and C from the carry out of bit
+  /// 15 (Pan Docs "CPU instruction set", ADD HL,r16 row: flags "- 0 H C").
   fn add_hl(&mut self, v: u16) {
     let hl = self.hl();
     self.set_hl(hl.wrapping_add(v));
-    // DMG hardware quirk: Z is *not* affected by 16-bit ADD (verified
-    // against all 2844 ADD HL,rr executions in the reference logs).
+    // Z is not affected by 16-bit ADD. This is *not* a DMG quirk and
+    // there is no DMG/CGB split: Pan Docs "CPU instruction set" lists Z
+    // as "-" for ADD HL,r16 on both models, and the flag row in
+    // `tools/opcodes.json` agrees. (The old note about "reference logs"
+    // was misleading on both counts.)
     self.f.remove(Flags::N);
     let wide = u32::from(hl) + u32::from(v);
+    // Carry-into-bit-n identity: bit 12 of the three-way XOR is 1 iff
+    // there is a carry into bit 12, which is the 16-bit half-carry.
     self.f.set(
       Flags::H,
       (u32::from(hl) ^ u32::from(v) ^ wide) & 0x1000 != 0,
@@ -620,21 +664,33 @@ impl CPU {
   // ============================================================
 
   pub fn tick(&mut self, bus: &mut Bus) -> MCycles {
+    // EI's one-instruction delay lands here: the pending IME set takes
+    // effect only now, after the instruction that followed `ei` has run
+    // (Pan Docs "Interrupts" "IME": "The effect of `ei` is delayed by one
+    // instruction"). `di` clears this latch rather than racing it, which
+    // is what makes `ei; di` interrupt-proof.
     if self.ime_pending {
       self.ime = true;
       self.ime_pending = false;
     }
 
     if self.halt {
-      // HALT wakes when an interrupt is pending (IE and IF agree). With
-      // IME=0 the interrupt is not serviced; execution simply resumes.
-      // With IME=1 the interrupt is dispatched on wake, and hardware
-      // does not run an instruction in between -- so neither do we.
+      // HALT wakes when an interrupt is pending — that is, when IE & IF is
+      // non-zero, whether or not the interrupt is *enabled* (Pan Docs
+      // "HALT": "The CPU wakes up as soon as an interrupt is pending, that
+      // is, when the bitwise AND of IE and IF is non-zero"). Each halted
+      // tick is exactly 1 M-cycle. With IME=1 the handler dispatches at
+      // wake with no instruction in between, so the fetch below is skipped
+      // entirely for that tick; with IME=0 the interrupt is simply not
+      // serviced and execution resumes.
       if (bus.read(0xFF0F) & bus.read(0xFFFF)) == 0 {
         return MCycles(1);
       }
       self.halt = false;
       if self.ime {
+        // Same 5 M-cycle dispatch as the post-instruction case below, and
+        // with no instruction in between (Pan Docs "Interrupts"
+        // "Interrupt handling": the whole transfer "lasts 5 M-cycles").
         self.service_interrupt(bus);
         return MCycles(5);
       }
@@ -651,8 +707,13 @@ impl CPU {
     if op == 0x40 {
       self.magic += 1;
     }
-    // HALT bug: the failing fetch doesn't advance PC, so operand bytes
-    // are re-read one address lower (the opcode doubles as o1).
+    // HALT bug: PC fails to increment on the failing fetch, so the byte
+    // after the HALT is read twice and every later operand is fetched one
+    // address lower (Pan Docs "HALT" "halt bug": "`pc` fails to be
+    // normally incremented"). The behavioural authority is the wired
+    // Mooneye halt_ime0_* set plus Blargg's `halt_bug.gb`; Blargg's is
+    // vendored at tests/roms/blargg/halt_bug.gb but still unwired, since
+    // it reports by neither serial nor cart-RAM (see its UNWIRED.md).
     let bugged = std::mem::replace(&mut self.halt_bug, false);
     let probe_len = Instruction::decode(op, [0, 0]).size();
     let (o1, o2) = if bugged {
@@ -708,7 +769,8 @@ impl CPU {
 
     // A bugged fetch leaves PC one short: 1-byte instructions re-execute
     // next tick (their byte is read twice); longer ones run once with
-    // shifted operands.
+    // shifted operands (Pan Docs "HALT" "halt bug": the byte after the
+    // halt "is read a second time").
     self.pc = start_pc
       .wrapping_add(u16::from(instr.size()))
       .wrapping_sub(u16::from(bugged));
@@ -737,7 +799,14 @@ impl CPU {
     }
 
     // Service the highest-priority pending interrupt, if enabled. The
-    // transfer costs 5 M-cycles (2 wait + push + jump).
+    // transfer costs 5 M-cycles, charged whole to whichever instruction
+    // happens to be executing when the interrupt becomes pending (Pan
+    // Docs "Interrupts" "Interrupt handling": two wait states, then 2
+    // M-cycles to push PC, then 1 M-cycle to set PC — "The entire process
+    // lasts 5 M-cycles"). Do not "tighten" this to 3 or 4: a functional
+    // test that only checks *which* handler runs passes either way, while
+    // Mooneye intr_timing/reti_intr_timing (and Blargg interrupt_time.gb,
+    // which measures the dispatch length but is still unwired) fail.
     if self.ime && (bus.read(0xFF0F) & bus.read(0xFFFF)) != 0 {
       self.service_interrupt(bus);
       cycles.0 += 5;
@@ -749,11 +818,20 @@ impl CPU {
   fn exec(&mut self, bus: &mut Bus, instr: Instruction) -> MCycles {
     match instr {
       // ---- flags / misc control ----
-      // NOP and undefined opcodes execute as 1-byte, 4-cycle no-ops.
+      // SIMPLIFICATION, not hardware behaviour: NOP and the eleven
+      // undefined opcodes are executed as a 1-byte, 4-cycle no-op. Pan
+      // Docs "CPU instruction set" lists $D3, $DB, $DD, $E3, $E4, $EB,
+      // $EC, $ED, $F4, $FC and $FD as invalid opcodes that "hard-lock the
+      // CPU until the console is powered off", so none of them is a plain
+      // NOP, and some of them are not even one byte. Real ROMs never
+      // execute these, so the model is adequate; do not trust it as exact.
       Instruction::Nop | Instruction::Undefined(_) => MCycles(1),
       Instruction::Halt => {
         // HALT bug: with IME=0 and an interrupt already pending, HALT
-        // exits immediately and the next fetch doesn't advance PC.
+        // does not halt at all — it arms the HALT bug below and falls
+        // through in a single M-cycle (Pan Docs "HALT": "If an interrupt
+        // is pending, `halt` immediately exits ... however the 'halt bug'
+        // is triggered").
         if !self.ime && (bus.read(0xFF0F) & bus.read(0xFFFF)) != 0 {
           self.halt_bug = true;
         } else {
@@ -761,6 +839,15 @@ impl CPU {
         }
         MCycles(1)
       }
+      // STOP: modelled here are only two things — it clears IME, and it
+      // runs the CGB speed-switch handshake. Not modelled: DMG's DIV
+      // reset (Pan Docs "$FF04 — DIV": DIV "is reset when executing the
+      // `stop` instruction"), and the instruction's two-byte length
+      // (Pan Docs "Reducing Power Consumption" "Using the STOP
+      // instruction": "STOP is normally a 2-byte instruction where the
+      // second byte is ignored", so `Instruction::Stop` being 1 byte here
+      // is a simplification). Nor is stopping the CPU modelled, which on
+      // DMG is what the instruction actually does.
       Instruction::Stop => {
         self.ime = false;
         // CGB speed-switch handshake: an armed KEY1 flips the CPU
@@ -769,6 +856,11 @@ impl CPU {
         bus.mem.perform_speed_switch();
         MCycles(1)
       }
+      // RETI returns *and* re-enables interrupts in one instruction, and
+      // the IME write is immediate — unlike EI, there is no delay window
+      // (Pan Docs "Interrupts" "IME": `reti` "Enables interrupts and
+      // returns"). Timed at 4 M-cycles (Pan Docs "CPU instruction set",
+      // RETI row: 1 16).
       Instruction::Reti => {
         self.ret(bus);
         self.ime = true;
@@ -779,6 +871,15 @@ impl CPU {
         self.ime_pending = false;
         MCycles(1)
       }
+      // EI does NOT take effect here: IME is set only after the
+      // *following* instruction has run, which is what `ime_pending`
+      // latches at the top of the next `tick` (Pan Docs "Interrupts"
+      // "IME": "The effect of `ei` is delayed by one instruction. This
+      // means that `ei` followed immediately by `di` does not allow any
+      // interrupts between them."). So `ei; di` never services an
+      // interrupt, and a `di` immediately after `ei` is a real idiom
+      // rather than a bug. Mooneye ei_sequence and ei_timing-GS are the
+      // authority; this is the easiest thing in the file to get wrong.
       Instruction::Ei => {
         self.ime_pending = true;
         MCycles(1)
@@ -915,9 +1016,13 @@ impl CPU {
       }
 
       // ---- A rotates (1 byte each) ----
-      // The 1-byte A-rotates always clear Z on the DMG (unlike the CB
-      // rotates, which set Z from the result). N and H are cleared; C is the
-      // rotated-out bit.
+      // The 1-byte A-rotates always clear Z, unconditionally — unlike the
+      // CB rotates, which set Z from the result (Pan Docs "CPU instruction
+      // set", RLCA/RRCA/RLA/RRA rows: flags "0 0 0 C", so Z, N and H are
+      // always 0 and C is the bit rotated out). This asymmetry is not
+      // DMG-specific; it is the Z80-compatible legacy behaviour these four
+      // opcodes keep. Blargg cpu_instrs 01-special asserts the row
+      // per-rotate; the `tools/opcodes.json` flag table pins it too.
       Instruction::Rlca => {
         let v = self.a;
         self.a = self.rot_a(v, RotDir::Left, (v >> 7) & 1);
@@ -942,6 +1047,14 @@ impl CPU {
       }
 
       // ---- control flow ----
+      // Conditional branches cost different amounts depending on the
+      // outcome, and the asymmetry is one M-cycle at the low end, not
+      // three or four (Pan Docs "CPU instruction set", the "N/M" timing
+      // rows; the gb-opcodes optables footnote states the first number is
+      // the one with the condition true). Not-taken costs: JP cc 3 vs 4,
+      // JR cc 2 vs 3, RET cc 2 vs 5, CALL cc 3 vs 6. An implementation
+      // that charges the taken cost in both arms still boots games but
+      // drifts; Mooneye jp_cc/call_cc/ret_cc timing are the checks.
       Instruction::Jp(addr) => {
         self.jump(addr);
         MCycles(4)
@@ -951,6 +1064,8 @@ impl CPU {
           self.jump(addr);
           MCycles(4)
         } else {
+          // Not taken (Pan Docs "CPU instruction set", JP cc,a16 row:
+          // "3 16/12"); the operand fetch is the only work done.
           MCycles(3)
         }
       }
@@ -967,6 +1082,8 @@ impl CPU {
           self.call(bus, addr);
           MCycles(6)
         } else {
+          // Not taken (Pan Docs "CPU instruction set", CALL cc,a16 row:
+          // "3 24/12"): condition test plus the operand fetch, no stack.
           MCycles(3)
         }
       }
@@ -979,6 +1096,10 @@ impl CPU {
           self.ret(bus);
           MCycles(5)
         } else {
+          // Not taken (Pan Docs "CPU instruction set", RET cc row:
+          // "1 20/8"), so 2 M-cycles — the condition test is not paired
+          // with an operand fetch the way JP cc and CALL cc are, which is
+          // why it is 2 and not 3.
           MCycles(2)
         }
       }
@@ -1074,7 +1195,10 @@ impl CPU {
       // ---- CB prefix (r may be (HL)) ----
       Instruction::Cb(cb, r) => {
         let v = self.get_r8(bus, r);
-        // BIT b,(HL) takes 12 T-cycles; all other CB (HL) ops take 16.
+        // BIT b,(HL) takes 12 T-cycles; all other CB (HL) ops take 16
+        // (Pan Docs CB-prefix opcode table: "BIT 0,[HL] 2 12" next to
+        // "RLC [HL] 2 16", "SWAP [HL] 2 16", "SET 0,[HL] 2 16"). BIT is
+        // cheaper because it does not write the byte back.
         let is_bit = matches!(cb, CbOp::Bit(_));
         if let CbOp::Bit(b) = cb {
           self.test_bit(v, b);
@@ -1095,7 +1219,11 @@ impl CPU {
             // feeding it back in as the carry.
             CbOp::Sra => self.rot_cb(v, RotDir::Right, (v >> 7) & 1),
             CbOp::Swap => {
-              // SWAP clears C on the DMG (SM83-unique quirk).
+              // SWAP clears C rather than setting it from a shifted-out
+              // bit, unlike every other rotate/shift here (Pan Docs "CPU
+              // instruction set", SWAP r8 row: flags "Z 0 0 0"). That
+              // "0" in the last column is deliberate, not a typo: the
+              // nibble exchange is not a rotate in the carry sense.
               let r2 = v.rotate_left(4);
               self.f.set(Flags::Z, r2 == 0);
               self.f.remove(Flags::N | Flags::H | Flags::C);

@@ -1,3 +1,18 @@
+//! Game Boy PPU (picture processing unit) — DMG and CGB rendering.
+//!
+//! A timing model plus a per-line renderer: one STAT mode machine, the
+//! LY/LYC counters, the STAT interrupt edge, HDMA's HBlank pacing, and
+//! the window line counter, with each line rendered as it ends. Mode 3
+//! has a fixed length here, so tests that measure the hardware's
+//! variable mode 3 fail; the framebuffer output is otherwise as
+//! described in the sections below.
+//!
+//! Reference: Pan Docs "LCD Control Register", "LCD Status Register",
+//! "Tile Data", "Tile Maps", "Tile Attributes", "Window", "Sprites",
+//! "VRAM DMA (CGB)", plus Mooneye `acceptance/ppu/*` and Gekkio's notes
+//! for sprite priority. The `cycles` passed to [`PPU::tick`] are
+//! T-cycles (4.194304 MHz master clocks).
+
 use bitflags::bitflags;
 
 use crate::interrupts::Interrupts;
@@ -5,14 +20,25 @@ use crate::mem::{reg, Memory};
 use crate::time::TCycles;
 use crate::SystemMode;
 
-/// One scanline in T-cycles (master clocks at 4.194304 MHz).
+/// One scanline in T-cycles at the master clock (4.194304 MHz): 114
+/// M-cycles x 4 T = 456 dots. The PPU's dot clock IS the master clock,
+/// so 1 T-cycle = 1 dot and no dot/T conversion belongs here (Pan Docs
+/// "Clock speeds"). Read the 456 as dots, not as 114 — the mode timings
+/// in `tick` are counted in dots, so an M-cycle reading puts the whole
+/// STAT machine a factor of four early.
 const CYCLES_PER_SCANLINE: u32 = 456;
 
-/// Total lines per frame: 144 visible + 10 VBL.
+/// Total lines per frame: 144 visible + 10 VBL. LY runs 0-153 and wraps
+/// back to 0 rather than saturating (Pan Docs $FF41: LY is 8 bits, so
+/// the counter goes 153 -> 0). One more or one less here desyncs every
+/// LY-polling ROM, which is why the wrap is a `>=` and not a saturate.
 const LINES_PER_FRAME: u8 = 154;
 
 /// DMG shades as BGR555 (white/light/dark/black). The framebuffer always
 /// holds BGR555, even in DMG mode, so CGB color later needs no rework.
+/// The four levels are the DMG LCD's own green shade ramp expressed in
+/// BGR555, not arbitrary greys: DMG has no palette RAM, so this array
+/// *is* the whole DMG palette implementation (Pan Docs "Palettes").
 pub const DMG_GRAY: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000];
 
 /// Display framebuffer: one BGR555 pixel per screen dot, row-major.
@@ -40,7 +66,12 @@ pub struct PPU {
   line: u8,
 
   /// Window internal line counter: advances on lines where the window
-  /// could render (LY >= WY), independently of WX.
+  /// could render (LY >= WY), independently of WX. LCDC bit 5 is *not*
+  /// part of that condition — it gates the draw call, not the counter,
+  /// so the counter keeps stepping while the window is switched off and
+  /// resumes in step with the line, which is what the hardware's
+  /// internal window line counter does (Pan Docs "Window": the internal
+  /// line counter is what WY drives, enable bit aside).
   win_line: u8,
 
   /// T-cycles accumulated toward the next line.
@@ -64,7 +95,10 @@ pub struct PPU {
 
   /// Whether the previous tick ended in a visible-line `HBlank` (mode 0 on
   /// line 0-143), for HDMA's rising-edge pacing: one block per `HBlank`
-  /// period, not one per tick spent inside it.
+  /// period, not one per tick spent inside it. A slow tick that straggles
+  /// through a whole HBlank must still hand over only one 16-byte block
+  /// (Pan Docs "VRAM DMA (CGB)", HDMA mode 2: one 16-byte transfer per
+  /// HBlank).
   hdma_prev_hblank: bool,
 }
 
@@ -143,6 +177,11 @@ impl PPU {
     // dots 80-251), mode 0 (HBlank, dots 252-455). VBL lines: mode 1.
     // Mode 3 length is fixed at 172 dots (hardware varies it with
     // sprites/scroll; follow-up).
+    // Pan Docs $FF41 is the source for the dot ranges and the
+    // mode-2/mode-3/mode-0 order. The fixed 172-dot mode 3 is ours
+    // alone; the Mooneye checks that measure the hardware's variable
+    // length - acceptance/ppu/intr_2_mode3_timing and
+    // intr_2_mode0_timing_sprites - fail on it today.
     let dot = self.scanline_cycles;
     let mode = if in_vbl {
       1
@@ -156,6 +195,10 @@ impl PPU {
 
     // STAT compose: ROM owns bits 3-6 (IRQ enables) and bit 7
     // (passthrough); hardware drives the mode bits and the LYC flag.
+    // The bit-7 passthrough is a deliberate divergence from Pan Docs
+    // $FF41, where STAT bit 7 always reads back as a hardwired 1. Here
+    // the mask keeps it in, so the ROM's own write survives; forcing it
+    // to 1 instead is the fix if a test ever needs the hardware value.
     let lyc = mem.read(reg::LYC);
     let lyc_eq = ly == lyc;
     let mut stat = mem.read(reg::STAT) & 0b1111_1000;
@@ -168,7 +211,9 @@ impl PPU {
     // STAT interrupt (IF bit 1): the level condition is latched on its
     // rising edge. Sampling is instruction-granular (once per tick call),
     // not per-dot; every mode window is far wider than one tick, so no
-    // window is missed entirely.
+    // window is missed entirely. The edge-triggering is Pan Docs "STAT
+    // Interrupt"; Mooneye acceptance/ppu/intr_2_0_timing and
+    // acceptance/ppu/intr_2_mode0_timing are the checks this serves.
     let cond = (lyc_eq && (stat & 0x40 != 0))
       || (mode == 0 && (stat & 0x08 != 0))
       || (mode == 1 && (stat & 0x10 != 0))
@@ -238,7 +283,9 @@ impl PPU {
     // CGB: the tile-map attribute bytes are a second map in VRAM bank 1
     // at the same offset (bank 1 $9800-$9FFF). They select the palette,
     // tile bank, and flips. DMG has no attributes, so it takes the DMG
-    // gray path unchanged.
+    // gray path unchanged. Pan Docs "Tile Attributes": bit 0-2 palette,
+    // bit 3 tile bank, bit 5 X flip, bit 6 Y flip, bit 7 BG-to-OAM
+    // priority (bits are consumed below).
     let attr = match mem.mode() {
       SystemMode::Cgb => mem.vram_at(1, map_off),
       SystemMode::Dmg => 0,
@@ -255,7 +302,12 @@ impl PPU {
       pixel_bit
     };
 
-    // Tile data: unsigned $8000-bank, or signed $9000-bank.
+    // Tile data: unsigned $8000-bank, or signed $9000-bank. Pan Docs
+    // "Tile Data": LCDC bit 4 picks the block. The signed $8800 block
+    // holds tiles 0-127 forward from $9000 and 128-255 backwards, so
+    // `0x1000 - (0x100 - tile) * 16` is the backward reach, and one
+    // tile is 16 bytes (two bit planes). The attribute's bank bit picks
+    // which of the two VRAM banks those 16 bytes come from.
     let tile_off = if lcdc.contains(Lcdc::TILE_DATA) {
       usize::from(tile) * 16
     } else if tile < 0x80 {
@@ -290,6 +342,9 @@ impl PPU {
     let scy = usize::from(mem.read(reg::SCY));
     let scx = usize::from(mem.read(reg::SCX));
     let bgp = mem.read(reg::BGP);
+    // Pan Docs "Tile Maps": the two 32x32 maps are $9800 and $9C00,
+    // given here as VRAM-relative offsets with the invisible $8000 base
+    // already subtracted ($9800 - $8000 = $1800, $9C00 - $8000 = $1C00).
     let map_base: usize = if lcdc.contains(Lcdc::BG_MAP) {
       0x1C00
     } else {
@@ -334,12 +389,19 @@ impl PPU {
       return;
     }
     let wx = mem.read(reg::WX);
-    // Window pixels appear at screen x >= WX-7.
+    // Window pixels appear at screen x >= WX-7. The -7 is Pan Docs
+    // "Window": the window is drawn starting 7 pixels left of WX, so
+    // WX < 7 pushes the window's left columns off-screen and
+    // `saturating_sub` is what keeps that arithmetic unsigned.
     let start_x = usize::from(wx.saturating_sub(7));
     if start_x >= Framebuffer::WIDTH {
       return;
     }
     let bgp = mem.read(reg::BGP);
+    // Same two map offsets as the background (Pan Docs "Tile Maps"),
+    // LCDC bit 6 choosing $9C00 here. The window map starts at row
+    // `win_line / 8` because the window's own line counter, not LY, is
+    // the vertical coordinate inside the window.
     let map_base: usize = if lcdc.contains(Lcdc::WINDOW_MAP) {
       0x1C00
     } else {
@@ -349,7 +411,9 @@ impl PPU {
     let pixel_row = usize::from(self.win_line) % 8;
     for x in start_x..Framebuffer::WIDTH {
       // Window-internal column (0 at the window's left edge, which may
-      // sit left of the screen when WX < 7).
+      // sit left of the screen when WX < 7). Pan Docs "Window": the
+      // horizontal fetch coordinate is screen x plus the same 7-pixel
+      // offset, so a window pushed off-screen starts past column 0.
       let wx_px = x + 7 - usize::from(wx);
       let px = Self::map_pixel(
         TileFetch {
@@ -389,7 +453,12 @@ impl PPU {
     let tall = lcdc.contains(Lcdc::TALL_SPRITES);
     let height: u8 = if tall { 16 } else { 8 };
 
-    // OAM scan (order matters: first 10 covering the line win).
+    // OAM scan (order matters: first 10 covering the line win). The
+    // ten-sprite-per-line cap is a hardware pipeline limit, and the
+    // winners are chosen during the scan in OAM index order, not by X:
+    // a later, lower-X sprite that falls outside the cap is simply
+    // dropped (Pan Docs "Sprites": up to ten sprites per line, the
+    // first ten found in OAM order).
     let mut selected = [0u8; 10];
     let mut count = 0usize;
     for i in 0..40u8 {
@@ -404,6 +473,10 @@ impl PPU {
 
     for x in 0u8..160 {
       // Lowest X wins; earlier OAM index breaks ties (strict compare).
+      // The strict `<` below is that tie order: Pan Docs "Sprites" has
+      // the lowest-X sprite drawn, and equal X keeps the lower OAM
+      // index. Swapping it for `<=` silently reverses the tie without
+      // moving any pixel of an untied sprite.
       let mut winner: Option<usize> = None;
       let mut winner_x = 0u8;
       for &sel in selected.iter().take(count) {
@@ -422,16 +495,32 @@ impl PPU {
       if flags & 0x40 != 0 {
         row = height - 1 - row;
       }
+      // 8x16 sprites (Pan Docs "Sprites"): bit 0 of the tile index is
+      // ignored, so a pair always starts at the even tile and the odd
+      // tile is its bottom half. The Y flip above mirrors the whole
+      // 16-pixel sprite *before* this split, which is why it is written
+      // as `height - 1 - row` rather than as a per-tile `7 - row`: a
+      // Y-flipped 8x16 sprite's top screen row comes from the odd tile's
+      // bottom row. Flipping inside each tile instead would show the
+      // even tile's bottom row there, and the sprite would read as the
+      // wrong tile upside down.
       let mut tile = tile_index;
       if tall {
         tile = (tile & 0xFE) | u8::from(row >= 8);
         row %= 8;
       }
-      // Leftmost column reads bit 7; X-flip mirrors the column.
+      // Leftmost column reads bit 7; X-flip mirrors the column. Pan
+      // Docs "Sprites": OAM byte 1 stores screen X + 8, so sprite X 0
+      // is byte value 8 and bit 7 of a bit plane is the sprite's
+      // leftmost column; OAM byte 3 bit 5 is the X flip. The `- 8`
+      // below strips that offset back into screen space.
       let col = x.wrapping_sub(mem.sprite(i).1.wrapping_sub(8));
       let bit = if flags & 0x20 != 0 { col } else { 7 - col };
       let cgb = mem.mode() == SystemMode::Cgb;
       // CGB sprites carry a VRAM bank bit; DMG sprites read bank 0.
+      // Pan Docs "Sprites" OAM byte 3: bit 3 is "Tile VRAM-Bank", and
+      // it is a CGB-mode-only bit. DMG leaves it unused, so reading it
+      // there would fetch sprites from a bank no DMG title fills.
       let bank = if cgb { (flags >> 3) & 0x01 } else { 0 };
       let off = usize::from(tile) * 16 + usize::from(row) * 2;
       let byte = mem.vram_at(bank, off);
@@ -445,6 +534,9 @@ impl PPU {
       // background/window color 1-3 when it claims so *or* when the
       // background pixel's own priority attribute does. DMG uses only
       // the OAM flag, against any nonzero background ID.
+      // Pan Docs "Sprites" gives both matrices; Gekkio's notes pin the
+      // CGB detail that only BG colors 1-3 beat a sprite (BG color 0
+      // is transparent itself, so it never wins either way).
       let bg = usize::from(x);
       let behind = if cgb {
         lcdc.contains(Lcdc::BG_ON)
@@ -456,6 +548,10 @@ impl PPU {
       if behind {
         continue;
       }
+      // Pan Docs "Sprites" OAM byte 3 splits by mode: bits 0-2 are the
+      // CGB object palette (0-7) and bit 4 is the DMG OBP0/OBP1
+      // select. The same byte therefore means two different things,
+      // which is why the two branches read different fields of it.
       let out = if cgb {
         mem.obj_palette_color(flags & 0x07, color)
       } else {
@@ -466,6 +562,8 @@ impl PPU {
         });
         DMG_GRAY[usize::from((pal >> (color * 2)) & 0x03)]
       };
+      // The bare 160 below (and the loop bound above) is
+      // Framebuffer::WIDTH spelled out; both are 160 today.
       self.framebuffer.pixels[usize::from(ly) * 160 + bg] = out;
     }
   }
