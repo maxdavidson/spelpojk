@@ -14,7 +14,7 @@
 //! GPLv3+ (Joonas Javanainen) — see `tests/roms/mooneye/README.md`, which
 //! flags that this is copyleft unlike the Blargg set.
 //!
-//! Current state: 16 of 51 pass. Among the failures, only the 16384 Hz
+//! Current state: 18 of 52 pass. Among the failures, only the 16384 Hz
 //! timer rate passes while 4096/65536/262144 Hz fail, which points at
 //! TIMA being modelled with its own accumulator instead of as a falling
 //! bit of DIV's internal counter. `oam_dma_timing` failing next to
@@ -101,6 +101,7 @@ mooneye_tests! {
   tma_write_reloading: "tests/roms/mooneye/acceptance/timer/tma_write_reloading.gb",
   bits_mem_oam: "tests/roms/mooneye/acceptance/bits/mem_oam.gb",
   bits_reg_f: "tests/roms/mooneye/acceptance/bits/reg_f.gb",
+  bits_unused_hwio: "tests/roms/mooneye/acceptance/bits/unused_hwio-GS.gb",
   instr_daa: "tests/roms/mooneye/acceptance/instr/daa.gb",
   oam_dma_basic: "tests/roms/mooneye/acceptance/oam_dma/basic.gb",
   oam_dma_reg_read: "tests/roms/mooneye/acceptance/oam_dma/reg_read.gb",

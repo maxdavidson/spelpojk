@@ -14,13 +14,21 @@ impl Mbc5 {
     (u32::from(self.rom_high) << 8) | u32::from(self.rom_low)
   }
 
-  /// RAM byte index, or `None` when the RAM is disabled.
+  /// RAM byte index, or `None` when the RAM is disabled. Bit 3 of the
+  /// register is the rumble motor on rumble carts, not a bank bit
+  /// (Pan Docs MBC5 "Rumble": "bit 3 of the RAM Bank register is
+  /// connected to the Rumble circuitry instead of the RAM chip"), and
+  /// no MBC5 cart carries more than 8 RAM banks (128 KiB) anyway — so
+  /// mask it out here. Otherwise a rumble pulse relocates RAM bank 0
+  /// to the nonexistent bank 8 mid-save: reads go $FF and writes are
+  /// dropped while the motor runs.
   fn ram_index(&self, offset: u16) -> Option<usize> {
     if !self.ram_enabled {
       return None;
     }
     Some(
-      ((u32::from(self.ram_bank) << 13) | u32::from(offset & 0x1FFF)) as usize,
+      ((u32::from(self.ram_bank & 0x07) << 13)
+        | u32::from(offset & 0x1FFF)) as usize,
     )
   }
 
@@ -84,7 +92,8 @@ impl Mapper for Mbc5 {
   fn debug_state(&self) -> super::MapperState {
     super::MapperState {
       rom_bank: self.rom_bank(),
-      ram_bank: Some(self.ram_bank),
+      // Effective RAM bank (bit 3 is the motor, never a bank).
+      ram_bank: Some(self.ram_bank & 0x07),
       ram_enabled: self.ram_enabled,
     }
   }
@@ -151,5 +160,27 @@ mod tests {
     assert!(m.rumble());
     m.write_rom(0x4000, 0x00);
     assert!(!m.rumble());
+  }
+
+  #[test]
+  fn rumble_bit_does_not_relocate_ram() {
+    // Bit 3 drives the motor, not the RAM chip (Pan Docs MBC5
+    // "Rumble"): a pulse must leave the selected RAM bank alone, or a
+    // game rumbling mid-save loses its data to bank 8 ($FF reads,
+    // dropped writes).
+    let mut ram = vec![0u8; 0x8000];
+    let mut m = Mbc5::default();
+    m.write_rom(0x0000, 0x0A); // enable RAM
+    m.write_ram(&mut ram, 0x0000, 0x42);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x42);
+    m.write_rom(0x4000, 0x08); // rumble on, still RAM bank 0
+    assert!(m.rumble());
+    assert_eq!(
+      m.read_ram(&ram, 0x0000),
+      0x42,
+      "rumble pulse must not move RAM bank 0"
+    );
+    m.write_ram(&mut ram, 0x0000, 0x11);
+    assert_eq!(ram[0], 0x11, "writes must still land in bank 0");
   }
 }

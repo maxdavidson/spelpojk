@@ -9,10 +9,9 @@
 //!
 //! MIT-licensed by its author; the vendored ROM carries its own LICENSE.
 //!
-//! Current state: 818 of 23040 pixels differ (3.5%), all inside rows
-//! 112-128 -- one rectangular band, not a wash. That is a real PPU gap
-//! localised by the test rather than a broad failure. `cgb_acid2` misses
-//! in rows 56-87 as well, plus the same 112-128 band.
+//! Passes pixel-exact today (as shade indices). Its history is the
+//! window line-counter fix: hidden lines must not advance `win_line`,
+//! which had smeared the shared 112-128 band.
 
 mod acid2_common;
 

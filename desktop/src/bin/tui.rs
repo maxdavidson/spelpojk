@@ -148,9 +148,11 @@ fn apu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
     let mut spans = vec![Span::from(format!("CH{} ", ch + 1))];
     let live = if ch % 2 == 0 { 5 } else { 4 };
     if live == 4 {
+      // CH2/CH4 have no sweep/wave slot: pad the column so NRx1-NRx4
+      // line up under CH1/CH3's NRx0-NRx4.
       spans.push(Span::from("-- "));
     }
-    for b in regs.iter().take(live).skip(5 - live) {
+    for b in regs.iter().take(live) {
       spans.push(Span::from(format!("{b:02X} ")));
     }
     right.push(Line::from(spans));
@@ -636,6 +638,14 @@ impl ApplicationHandler for DbgApp {
     if let Some(audio) = &self.audio {
       audio.set_muted(paused && step_f == 0 && step_i == 0);
     }
+    // No-audio wall clock: exact-GB-rate accumulator. Refreshed here so
+    // a pause does not bank wall time: without this, `wall_last` goes
+    // stale while paused and the first resume tick would add the whole
+    // pause duration (clamped away below, but only by accident).
+    if paused && step_f == 0 && step_i == 0 {
+      self.wall_acc = Duration::ZERO;
+      self.wall_last = Instant::now();
+    }
     if step_f > 0 {
       // Single-stepping is immediate, never clock-gated.
       for _ in 0..step_f.min(600) {
@@ -735,12 +745,15 @@ impl ApplicationHandler for DbgApp {
       if let Some(window) = &self.window {
         window.request_redraw();
       }
-    } else if !turbo {
-      // Nothing produced (paused / frame not due): yield briefly
-      // instead of spinning. Self-driven: never wait on the OS for
-      // the next wakeup (with ControlFlow::Wait the loop only
-      // advances on window events).
-      // (Turbo never sleeps: it always produces above.)
+    } else {
+      // Nothing produced (paused / frame not due / queue full): yield
+      // briefly instead of spinning. Self-driven: never wait on the OS
+      // for the next wakeup (with ControlFlow::Wait the loop only
+      // advances on window events). Unconditional: turbo always produces
+      // while unpaused (it takes effect on resume when paused), so this
+      // branch is only reachable when nothing advanced — including
+      // paused-with-turbo-armed, which used to spin at 100% CPU on a
+      // frozen screen.
       std::thread::sleep(Duration::from_millis(1));
     }
     elwt.set_control_flow(winit::event_loop::ControlFlow::Poll);

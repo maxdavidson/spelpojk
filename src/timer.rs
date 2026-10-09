@@ -55,7 +55,11 @@ impl Timer {
       0xFF04 => self.div,
       0xFF05 => self.tima,
       0xFF06 => self.tma,
-      0xFF07 => self.tac,
+      // TAC: only bits 2-0 exist; bits 7-3 read 1 (Mooneye
+      // acceptance/bits/unused_hwio-GS writes $00 and expects $F8).
+      // The tick below masks what it uses, so forcing here only
+      // affects the read-back.
+      0xFF07 => self.tac | 0xF8,
       _ => 0xFF,
     }
   }
@@ -91,7 +95,9 @@ impl Timer {
         self.tma = value;
       }
       0xFF07 => {
-        self.tac = value;
+        // Only the low 3 bits are stored; the rest read back as 1
+        // (see `read` above).
+        self.tac = value & 0x07;
       }
       _ => {}
     }

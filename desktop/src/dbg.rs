@@ -14,33 +14,33 @@ use std::sync::Mutex;
 /// PPU/video registers of interest, sampled between frames.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PpuRegs {
-  /// LCDC / STAT / LY / LYC.
+  /// LCDC ($FF40).
   pub lcdc: u8,
-  /// LCDC / STAT / LY / LYC.
+  /// STAT ($FF41).
   pub stat: u8,
-  /// LCDC / STAT / LY / LYC.
+  /// LY ($FF44).
   pub ly: u8,
-  /// LCDC / STAT / LY / LYC.
+  /// LYC ($FF45).
   pub lyc: u8,
-  /// SCY / SCX / WY / WX.
+  /// SCY ($FF42).
   pub scy: u8,
-  /// SCY / SCX / WY / WX.
+  /// SCX ($FF43).
   pub scx: u8,
-  /// SCY / SCX / WY / WX.
+  /// WY ($FF4A).
   pub wy: u8,
-  /// SCY / SCX / WY / WX.
+  /// WX ($FF4B).
   pub wx: u8,
-  /// VBK / BGP / OBP0 / OBP1.
+  /// VBK ($FF4F).
   pub vbk: u8,
-  /// VBK / BGP / OBP0 / OBP1.
+  /// BGP ($FF47).
   pub bgp: u8,
-  /// VBK / BGP / OBP0 / OBP1.
+  /// OBP0 ($FF48).
   pub obp0: u8,
-  /// VBK / BGP / OBP0 / OBP1.
+  /// OBP1 ($FF49).
   pub obp1: u8,
-  /// IE / IF.
+  /// IE ($FFFF).
   pub ie: u8,
-  /// IE / IF.
+  /// IF ($FF0F).
   pub iff: u8,
 }
 
@@ -54,42 +54,41 @@ pub struct DebugSnapshot {
   pub fps: f32,
   /// CPU registers (`None` before the first publish).
   pub regs: Option<CpuRegs>,
-  /// Disassembly at PC (bank-correct bus reads).
   /// Disassembly at PC (bank-correct bus reads). Sized generously;
   /// the TUI shows as many lines as fit its height.
   pub disasm: Vec<String>,
   /// Last distinct PCs, newest first: tells an idle loop (HALT/delay,
   /// where games spend most frames) apart from a stuck CPU.
   pub pc_trace: [u16; 8],
-  /// APU mixer/global regs and per-channel NR blocks (bus reads).
+  /// APU mixer/global regs (NR50-NR52) and per-channel NR blocks.
   pub apu_nr50: u8,
-  /// APU mixer/global regs and per-channel NR blocks (bus reads).
+  /// NR51 ($FF25).
   pub apu_nr51: u8,
-  /// APU mixer/global regs and per-channel NR blocks (bus reads).
+  /// NR52 ($FF26).
   pub apu_nr52: u8,
   /// Four channels x five NR slots (CH2/CH4 have four; last stays 0).
   pub apu_ch: [[u8; 5]; 4],
   /// Wave RAM ($FF30-$FF3F).
   pub apu_wave: [u8; 16],
-  /// Cartridge header metadata (static per ROM).
+  /// Cartridge title from the header (static per ROM).
   pub cart_title: String,
-  /// Cartridge header metadata (static per ROM).
+  /// Mapper type from the header (static per ROM).
   pub cart_mapper: String,
   /// Feature bits (RAM=1 BATTERY=2 RTC=4 RUMBLE=8 MOTION=16).
   pub cart_feat: u8,
-  /// ROM/RAM bank counts and battery presence.
+  /// ROM bank count from the header.
   pub cart_rom_banks: usize,
-  /// ROM/RAM bank counts and battery presence.
+  /// RAM bank count from the header.
   pub cart_ram_banks: usize,
-  /// ROM/RAM bank counts and battery presence.
+  /// Battery presence (feature bit 1).
   pub cart_battery: bool,
   /// Live mapper bank selection.
   pub mapper: MapperState,
-  /// DIV/TIMA/TMA/TAC, SVBK, CGB mode.
+  /// DIV/TIMA/TMA/TAC.
   pub timer: [u8; 4],
-  /// DIV/TIMA/TMA/TAC, SVBK, CGB mode.
+  /// SVBK ($FF70).
   pub svbk: u8,
-  /// DIV/TIMA/TMA/TAC, SVBK, CGB mode.
+  /// CGB mode flag.
   pub cgb: bool,
   /// PPU and interrupt registers.
   pub ppu: PpuRegs,

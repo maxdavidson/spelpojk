@@ -5,6 +5,26 @@ use std::debug_assert_matches;
 mod tests {
   use super::*;
 
+  /// SC read-back: unused bits 6-2 read 1 (SameBoy stores
+  /// `value | (~0x83)`); on DMG the nonexistent fast-clock bit 1
+  /// reads 1 as well.
+  #[test]
+  fn sc_readback_masks_unused_bits() {
+    let mut mem = crate::mem::Memory::new(); // DMG
+    let mut s = Serial::new();
+    s.write(0xFF02, 0x00, &mut mem);
+    assert_eq!(s.read(0xFF02), 0x7E);
+    // A transfer clears bit 7 instantly; stored bits survive.
+    s.write(0xFF02, 0x81, &mut mem);
+    assert_eq!(s.read(0xFF02), 0x7F);
+    let mut cgb = crate::mem::Memory::new_in_mode(crate::SystemMode::Cgb);
+    let mut s2 = Serial::new();
+    s2.write(0xFF02, 0x00, &mut cgb);
+    assert_eq!(s2.read(0xFF02), 0x7C);
+    s2.write(0xFF02, 0x03, &mut cgb);
+    assert_eq!(s2.read(0xFF02), 0x7F);
+  }
+
   /// Drain-into appends to (and reuses) the caller's buffer.
   #[test]
   fn drain_into_reuses_caller_buffer() {
@@ -115,14 +135,15 @@ impl Serial {
           value &= !0x80;
           mem.request_interrupt(Interrupts::SERIAL);
         }
-        // SC bits 1-0 are stored verbatim and handed back by a read of
-        // $FF02, but nothing in this emulator consults them: bit 1 (the
-        // CGB fast clock) and bit 0 ("0 = External clock ("slave"),
-        // 1 = Internal clock ("master")", Pan Docs $FF02) change no
-        // behaviour here, because the model only ever assumes the
-        // internal clock and no peer is modelled to supply an external
-        // one.
-        self.sc = value;
+        // SC bits 6-2 are unused and read 1: SameBoy stores
+        // `value | (~0x83)` on an SC write, and Pan Docs $FF02 marks
+        // those cells blank. SameBoy also forces bit 1 on non-CGB
+        // (`value |= 2`), where the fast-clock bit does not exist —
+        // reads high like other unconnected bits. Bits 1-0 are stored
+        // but change no behaviour here: the model only ever assumes
+        // the internal clock, and no peer supplies an external one.
+        let unused = 0x7C | u8::from(!mem.cgb()) << 1;
+        self.sc = value | unused;
       }
       _ => {}
     }

@@ -10,12 +10,12 @@
 //! decoder and stays hermetic.
 //!
 //! acid2's scene depends on CGB palette RAM, double-speed and sprite
-//! priority, so this is a broad PPU gate rather than a narrow one.
-//!
-//! Current state: 4332 of 23040 pixels differ (19%), in two rectangular
-//! bands (rows 56-87 and 112-128) rather than spread over the image, so
-//! the PPU is broadly right and something specific is wrong. `dmg_acid2`
-//! misses only in rows 112-128, the band the two share.
+//! priority, so this is a broad PPU gate rather than a narrow one. It
+//! passes pixel-exact today; its history is a tour of the PPU fixes —
+//! the window line counter (hidden lines must not advance it), CGB
+//! LCDC.0 as priority-not-blank, and CGB sprite priority as OAM-order
+//! only (the "mole" sprite at OAM 28 loses to the yellow square at OAM
+//! 27 despite its lower X).
 
 use spelpojk::{Engine, SystemMode};
 

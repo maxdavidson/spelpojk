@@ -3,8 +3,14 @@ use super::Mapper;
 #[derive(Default)]
 pub struct Mbc1 {
   low_bank: u8,
-  high_bank: u8,
-  ram_bank: u8,
+  /// The single secondary 2-bit register ($4000-$5FFF). One latch,
+  /// reinterpreted by MODE at access time — not two latches chosen at
+  /// write time. Pan Docs MBC1 "Banking Mode Select": the mode
+  /// "control[s] the behaviour of the secondary 2-bit banking
+  /// register", and "the program may freely switch between the two
+  /// modes at any time" — which only works if the value survives the
+  /// switch (a write-time split strands it in the inactive latch).
+  bank2: u8,
   ram_mode: bool,
   ram_enabled: bool,
 }
@@ -16,37 +22,52 @@ impl Mbc1 {
     if low == 0 { 1 } else { low }
   }
 
-  /// Switchable-window bank: full bank number in ROM mode, low bits
-  /// only in RAM mode.
+  /// Switchable-window bank. The secondary register feeds the high
+  /// bits in BOTH modes (Pan Docs MBC1 4000–7FFF addressing diagram:
+  /// "Mode 0 / Mode 1" share one row — "From 4000–5FFF bank register"
+  /// plus "From 2000–3FFF bank register"). Do not "fix" RAM mode to
+  /// `low()` alone: that drops the high bits and breaks 1 MiB+ carts.
   fn upper_bank(&self) -> u32 {
-    if self.ram_mode {
-      self.low()
-    } else {
-      (u32::from(self.high_bank) << 5) | self.low()
-    }
+    (u32::from(self.bank2) << 5) | self.low()
   }
 
-  /// Fixed-window bank: bank 0 in ROM mode, `high << 5` in RAM mode
+  /// Fixed-window bank: bank 0 in ROM mode, `bank2 << 5` in RAM mode
   /// (matters for 1 MiB+ ROMs).
   fn lower_bank(&self) -> u32 {
     if self.ram_mode {
-      u32::from(self.high_bank) << 5
+      u32::from(self.bank2) << 5
     } else {
       0
     }
   }
 
-  /// RAM byte index, or `None` when the RAM is disabled.
+  /// RAM byte index, or `None` when the RAM is disabled. In RAM mode
+  /// the secondary register banks RAM; in ROM mode RAM is bank 0 (the
+  /// AND-gate behaviour Pan Docs describes under "Banking Mode
+  /// Select").
   fn ram_index(&self, offset: u16) -> Option<usize> {
     if !self.ram_enabled {
       return None;
     }
     let bank = if self.ram_mode {
-      u32::from(self.ram_bank)
+      u32::from(self.bank2)
     } else {
       0
     };
     Some(((bank << 13) | u32::from(offset & 0x1FFF)) as usize)
+  }
+
+  /// Bank-number mask for this ROM image. Pan Docs MBC1: "If the ROM
+  /// Bank Number is set to a higher value than the number of banks in
+  /// the cart, the bank number is masked to the required number of
+  /// bits." Counts are powers of two (header $0148); a short test
+  /// image rounds up, and any bank that still misses reads $FF below.
+  /// Applied AFTER the 00→01 quirk, which compares the full 5-bit
+  /// register (so bank 0 stays reachable on small ROMs by setting bit
+  /// 4 with the low bits clear).
+  fn bank_mask(rom: &[u8]) -> u32 {
+    let banks = rom.len() / 0x4000;
+    (banks.max(1).next_power_of_two() as u32).saturating_sub(1)
   }
 }
 
@@ -54,14 +75,17 @@ impl Mapper for Mbc1 {
   fn read_rom(&self, rom: &[u8], offset: u16) -> u8 {
     let addr = u32::from(offset);
     // MBC1 memory map (16 KiB banks):
-    //   0x0000-0x3FFF -> lower bank (fixed 0, or high << 5 in RAM mode)
+    //   0x0000-0x3FFF -> lower bank (fixed 0, or bank2 << 5 in RAM mode)
     //   0x4000-0x7FFF -> upper bank (switchable)
+    let mask = Self::bank_mask(rom);
     let index = if addr < 0x4000 {
-      (self.lower_bank() << 14) + addr
+      ((self.lower_bank() & mask) << 14) + addr
     } else {
-      (self.upper_bank() << 14) + (addr - 0x4000)
+      ((self.upper_bank() & mask) << 14) + (addr - 0x4000)
     };
-    // Out-of-range bank: real hardware returns 0xFF.
+    // Past the image end (only reachable for odd-sized test images):
+    // real hardware mirrors or floats the lines, neither of which a
+    // ROM can depend on; $FF is the safe backstop.
     rom.get(index as usize).copied().unwrap_or(0xFF)
   }
 
@@ -83,14 +107,11 @@ impl Mapper for Mbc1 {
       0x2000..=0x3FFF => {
         self.low_bank = value & 0x1F;
       }
-      // RAM mode: RAM bank (2 bits). ROM mode: high 2 bits of ROM bank.
-      // Interpreted under the mode latched at write time.
+      // Secondary 2-bit register: one latch, whatever the mode. MODE
+      // decides at access time whether it feeds ROM high bits, the
+      // fixed window, RAM, or several at once — never here.
       0x4000..=0x5FFF => {
-        if self.ram_mode {
-          self.ram_bank = value & 0x03;
-        } else {
-          self.high_bank = value & 0x03;
-        }
+        self.bank2 = value & 0x03;
       }
       // Banking mode select: 0 = ROM mode, 1 = RAM mode.
       0x6000..=0x7FFF => {
@@ -111,7 +132,8 @@ impl Mapper for Mbc1 {
   fn debug_state(&self) -> super::MapperState {
     super::MapperState {
       rom_bank: self.upper_bank(),
-      ram_bank: Some(self.ram_bank),
+      // Effective RAM bank (mode-gated), matching `ram_index`.
+      ram_bank: Some(if self.ram_mode { self.bank2 } else { 0 }),
       ram_enabled: self.ram_enabled,
     }
   }
@@ -193,11 +215,61 @@ mod tests {
   }
 
   #[test]
-  fn out_of_range_bank_returns_ff() {
+  fn bank_number_masked_to_cart_size() {
+    // Pan Docs MBC1: "If the ROM Bank Number is set to a higher value
+    // than the number of banks in the cart, the bank number is masked
+    // to the required number of bits." 64 KiB = 4 banks needs 2 bits,
+    // so bank 4 selects bank 0 — not $FF. (The quirk compares the full
+    // 5-bit register: 4 != 0, so no bump to 1 either.)
     let rom = test_rom();
     let mut m = Mbc1::default();
     m.write_rom(0x2000, 0x04); // bank 4: beyond 64 KiB
-    assert_eq!(m.read_rom(&rom, 0x4000), 0xFF);
+    assert_eq!(
+      m.read_rom(&rom, 0x4000),
+      rom[0x0000],
+      "bank 4 on a 4-bank cart must wrap to bank 0"
+    );
+  }
+
+  #[test]
+  #[allow(clippy::cast_possible_truncation)]
+  fn secondary_register_survives_mode_switch() {
+    // Hardware has ONE secondary register reinterpreted by MODE at
+    // access time (Pan Docs MBC1 "Banking Mode Select": the mode
+    // "control[s] the behaviour of the secondary 2-bit banking
+    // register"). A BANK2 write in one mode must take effect in the
+    // other after a switch — a write-time split strands it.
+    let rom: Vec<u8> = (0..0x88000u32)
+      .map(|i| (i.wrapping_mul(7) >> 3) as u8)
+      .collect();
+    let mut ram = vec![0u8; 0x8000];
+    let mut m = Mbc1::default();
+    m.write_rom(0x2000, 0x01); // low = 1
+    m.write_rom(0x4000, 0x01); // bank2 = 1, written in ROM mode
+    // ROM mode: the switchable window sees the high bits.
+    assert_eq!(
+      m.read_rom(&rom, 0x4000),
+      rom[(0x21u32 << 14) as usize],
+      "bank2 must feed the upper window in ROM mode"
+    );
+    // Switch to RAM mode: the SAME latch now banks RAM...
+    m.write_rom(0x0000, 0x0A); // enable RAM
+    m.write_rom(0x6000, 0x01); // RAM mode
+    m.write_ram(&mut ram, 0x0000, 0x77);
+    assert_eq!(ram[0x2000], 0x77, "bank2 must bank RAM in RAM mode");
+    // ...and the fixed window (bank2 << 5), while the switchable
+    // window keeps its high bits in both modes (Pan Docs 4000–7FFF
+    // diagram: one shared "Mode 0 / Mode 1" row).
+    assert_eq!(
+      m.read_rom(&rom, 0x0000),
+      rom[(0x20u32 << 14) as usize],
+      "bank2 must feed the fixed window in RAM mode"
+    );
+    assert_eq!(
+      m.read_rom(&rom, 0x4000),
+      rom[(0x21u32 << 14) as usize],
+      "bank2 must still feed the upper window in RAM mode"
+    );
   }
 
   #[test]

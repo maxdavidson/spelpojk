@@ -57,19 +57,22 @@ impl Mbc3 {
   }
 
   /// Bring the live RTC registers up to the current wall-clock time.
-  /// Halted or never-started timers do not advance.
+  /// Halted timers do not advance. A timer with no base yet (never
+  /// latched or written since construction) starts at now instead of
+  /// refusing forever: hardware runs from power-on, and the first
+  /// contact is the earliest observable point — otherwise a timer
+  /// that is only ever latched would never start.
   fn tick_rtc(&mut self) {
     if self.rtc[4] & RTC_DH_HALT != 0 {
       return;
     }
-    let Some(base) = self.rtc_base_secs else {
-      return;
-    };
-    let elapsed = u64::from(self.clock.current_seconds().saturating_sub(base));
+    let now = self.clock.current_seconds();
+    let base = *self.rtc_base_secs.get_or_insert(now);
+    let elapsed = u64::from(now.saturating_sub(base));
     if elapsed == 0 {
       return;
     }
-    self.rtc_base_secs = Some(self.clock.current_seconds());
+    self.rtc_base_secs = Some(now);
     let mut carry = elapsed;
     for (i, modulus) in [(0, 60), (1, 60), (2, 24)] {
       let total = u64::from(self.rtc[i]) + carry;

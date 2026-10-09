@@ -839,8 +839,12 @@ impl APU {
         left += d;
       }
     }
-    self.mix_sum_l += left * u32::from((nr50 >> 4) & 7);
-    self.mix_sum_r += right * u32::from(nr50 & 7);
+    // Pan Docs "Audio Registers" $FF24 (NR51): a value of 0 is treated as
+    // volume 1 (very quiet), never mute; 7 is volume 8 (max). The +1 below
+    // maps bits 0-7 → multipliers 1-8 instead of 0-7, so NR50=0 is quiet
+    // but not silent, matching hardware.
+    self.mix_sum_l += left * u32::from(((nr50 >> 4) & 7) + 1);
+    self.mix_sum_r += right * u32::from((nr50 & 7) + 1);
     self.mix_count += 1;
     self.res_acc += 44_100;
     while self.res_acc >= 4_194_304 {
@@ -851,9 +855,9 @@ impl APU {
       self.mix_sum_l = 0;
       self.mix_sum_r = 0;
       self.mix_count = 0;
-      // Each `avg` cannot exceed 420, so this always fits; saturate anyway.
-      let l = i16::try_from(avg_l * 32_767 / 420).unwrap_or(i16::MAX);
-      let r = i16::try_from(avg_r * 32_767 / 420).unwrap_or(i16::MAX);
+      // Each `avg` cannot exceed 480 = 4ch × 15 × 8, so this always fits; saturate anyway.
+      let l = i16::try_from(avg_l * 32_767 / 480).unwrap_or(i16::MAX);
+      let r = i16::try_from(avg_r * 32_767 / 480).unwrap_or(i16::MAX);
       self.samples.push(l);
       self.samples.push(r);
     }

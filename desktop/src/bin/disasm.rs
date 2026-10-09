@@ -19,7 +19,12 @@ fn main() {
   let mut i = 4;
   while i < args.len() {
     if args[i] == "--bank" {
-      bank = args[i + 1].parse().expect("bad bank");
+      let Some(val) = args.get(i + 1) else {
+        eprintln!("--bank needs a value");
+        std::process::exit(1);
+      };
+      bank = val.parse().expect("bad bank");
+      i += 1;
     }
     i += 1;
   }
@@ -30,7 +35,9 @@ fn main() {
     } else {
       (bank as usize) << 14 | ((addr - 0x4000) as usize)
     };
-    rom[file]
+    // Out-of-range bank/address: past the file end. Report $FF like
+    // open bus rather than panicking on an out-of-range index.
+    rom.get(file).copied().unwrap_or(0xFF)
   };
 
   for _ in 0..count {

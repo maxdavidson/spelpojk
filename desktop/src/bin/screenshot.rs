@@ -1,6 +1,6 @@
 //! Visual debugging: run a ROM headless and dump framebuffer PNGs.
 //!
-//! Usage: screenshot <rom> <frames> <every> <out-prefix>
+//! Usage: screenshot <rom> <frames> <every> <out-prefix> [--press=BTN@FROM-TO]...
 //! Runs <frames> frames (70224 T-cycles each) and writes
 //! `<out-prefix>-<frame>.png` every <every> frames. ROMs and screenshots
 //! live outside the repo (`roms-local/`, `screenshots/`).
@@ -38,7 +38,7 @@ fn main() {
   let args: Vec<String> = env::args().collect();
   if args.len() < 5 {
     eprintln!(
-      "Usage: screenshot <rom> <frames> <every> <out-prefix> [--press BTN@FROM-TO]..."
+      "Usage: screenshot <rom> <frames> <every> <out-prefix> [--press=BTN@FROM-TO]..."
     );
     std::process::exit(1);
   }

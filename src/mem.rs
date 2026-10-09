@@ -544,6 +544,32 @@ impl Memory {
         }
       }
 
+      // Interrupt Flags ($FF0F): bits 5–7 are hardwired 1 (Pan Docs "Interrupt
+      // Flags"; the lower 5 bits hold the request flags). Mask accordingly.
+      0xFF0F => (self.io[0x0F] & 0x1F) | 0xE0,
+      // STAT ($FF41): bit 7 is unused and always reads 1 (Pan Docs
+      // $FF41; Mooneye acceptance/bits/unused_hwio-GS writes $00 and
+      // expects bit 7 set). The PPU composes the low bits each tick;
+      // only the read-back is forced here, so stored enables survive.
+      0xFF41 => self.io[0x41] | 0x80,
+      // Unused HWIO: no storage on hardware, reads $FF on all models
+      // (Mooneye acceptance/bits/unused_hwio-GS, verified on
+      // DMG/MGB/SGB/SGB2: writes $00 and $FF to each address and
+      // expects $FF back both times). Listed explicitly so a future
+      // register cannot silently fall into $FF. In-range CGB-only
+      // registers ($FF4D/$FF4F/$FF51-$FF56/$FF68-$FF6B/$FF70) are
+      // handled above and already read $FF outside CGB mode.
+      0xFF03
+      | 0xFF08..=0xFF0E
+      | 0xFF15
+      | 0xFF1F
+      | 0xFF27..=0xFF29
+      | 0xFF4C
+      | 0xFF4E
+      | 0xFF50
+      | 0xFF57..=0xFF67
+      | 0xFF6C..=0xFF6F
+      | 0xFF71..=0xFF7F => 0xFF,
       // Miscellaneous I/O registers
       0xFF00..=0xFF7F => self.io[(address & 0x7F) as usize],
 
@@ -658,7 +684,12 @@ impl Memory {
         self.hram[(address & 0x7F) as usize] = value;
       }
 
-      // Interrupt Enable register
+      // Interrupt Enable register: stored verbatim. Only bits 0-4 are
+      // interrupt lines, but the high bits are real storage: Mooneye
+      // acceptance/bits/unused_hwio-GS writes $E0 to IE and expects
+      // it back (DMG/MGB/SGB/SGB2). The CPU's pending checks mask to
+      // the five lines (`irq_pending`), so stored high bits can never
+      // alias as a request against IF's hardwired-1 upper bits.
       0xFFFF => {
         self.ie = value;
       }

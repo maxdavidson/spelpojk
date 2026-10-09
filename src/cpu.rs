@@ -638,6 +638,17 @@ impl CPU {
     self.f.set(Flags::C, wide > 0xFFFF);
   }
 
+  /// Any of the five interrupt lines pending? Only bits 0-4 are
+  /// hardware lines, so the check masks to them: IF's upper bits read
+  /// 1 (Pan Docs "Interrupt Flags") and IE stores written high bits
+  /// (Mooneye acceptance/bits/unused_hwio-GS writes $E0 to IE and
+  /// expects it back), so a raw `IE & IF` byte can be nonzero with no
+  /// line raised. All three call sites (HALT wake, post-instruction
+  /// service, HALT-bug arm) must use this, never the raw AND.
+  fn irq_pending(bus: &Bus) -> bool {
+    bus.read(0xFF0F) & bus.read(0xFFFF) & 0x1F != 0
+  }
+
   fn service_interrupt(&mut self, bus: &mut Bus) {
     let iflag = bus.read(0xFF0F);
     let ie = bus.read(0xFFFF);
@@ -683,7 +694,7 @@ impl CPU {
       // wake with no instruction in between, so the fetch below is skipped
       // entirely for that tick; with IME=0 the interrupt is simply not
       // serviced and execution resumes.
-      if (bus.read(0xFF0F) & bus.read(0xFFFF)) == 0 {
+      if !Self::irq_pending(bus) {
         return MCycles(1);
       }
       self.halt = false;
@@ -807,7 +818,7 @@ impl CPU {
     // test that only checks *which* handler runs passes either way, while
     // Mooneye intr_timing/reti_intr_timing (and Blargg interrupt_time.gb,
     // which measures the dispatch length but is still unwired) fail.
-    if self.ime && (bus.read(0xFF0F) & bus.read(0xFFFF)) != 0 {
+    if self.ime && Self::irq_pending(bus) {
       self.service_interrupt(bus);
       cycles.0 += 5;
     }
@@ -832,7 +843,7 @@ impl CPU {
         // through in a single M-cycle (Pan Docs "HALT": "If an interrupt
         // is pending, `halt` immediately exits ... however the 'halt bug'
         // is triggered").
-        if !self.ime && (bus.read(0xFF0F) & bus.read(0xFFFF)) != 0 {
+        if !self.ime && Self::irq_pending(bus) {
           self.halt_bug = true;
         } else {
           self.halt = true;
