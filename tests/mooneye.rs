@@ -27,9 +27,6 @@ use spelpojk::{Engine, SystemMode};
 /// ceiling only bounds a broken run.
 const CHUNKS: u64 = 400;
 
-/// One frame in master-clock T-cycles.
-const FRAME_CYCLES: u64 = 154 * 456;
-
 /// Verdict.
 enum Outcome {
   Pass,

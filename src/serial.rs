@@ -6,7 +6,7 @@ mod tests {
   use super::*;
 
   /// SC read-back: unused bits 6-2 read 1 (SameBoy stores
-  /// `value | (~0x83)`); on DMG the nonexistent fast-clock bit 1
+  /// `value | (~0x83)`); on `DMG` the nonexistent fast-clock bit 1
   /// reads 1 as well.
   #[test]
   fn sc_readback_masks_unused_bits() {
@@ -149,13 +149,6 @@ impl Serial {
     }
   }
 
-  pub fn take_output(&mut self) -> Vec<u8> {
-    std::mem::take(&mut self.output)
-  }
-
-  /// Append pending output bytes into a caller-owned buffer, reusing
-  /// its capacity across polls (no per-call allocation for repeat
-  /// callers that keep their buffer alive).
   pub fn take_output_into(&mut self, out: &mut Vec<u8>) {
     out.extend_from_slice(&self.output);
     self.output.clear();

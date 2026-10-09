@@ -31,8 +31,3 @@ impl RealTimeClock for FrozenClock {
     0
   }
 }
-
-pub trait MotionSensor {
-  fn read_x(&self) -> i16;
-  fn read_y(&self) -> i16;
-}

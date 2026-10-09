@@ -66,7 +66,7 @@ fn rgb555(pixel: u16) -> Color {
 }
 
 /// CPU registers plus newest-first PC trace (no disassembly).
-fn cpu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
+fn cpu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line<'_>> {
   let mut left: Vec<Line> = Vec::new();
   match snap.regs {
     Some(r) => {
@@ -119,7 +119,7 @@ fn content_rows(height: u16) -> usize {
 }
 
 /// Right-column sections (each fits ~30 cols, no scrolling).
-fn apu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
+fn apu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line<'_>> {
   let mut right: Vec<Line> = Vec::new();
   // Audio: channel NR blocks plus wave RAM, all bus reads.
   let on = |bit: u8| {
@@ -170,7 +170,7 @@ fn apu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
   right
 }
 
-fn cart_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
+fn cart_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line<'_>> {
   let mut right: Vec<Line> = Vec::new();
   // Cartridge: header metadata, live banks, timer, banking.
   let mut title = snap.cart_title.clone();
@@ -213,7 +213,7 @@ fn cart_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
   right
 }
 
-fn ppu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line> {
+fn ppu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line<'_>> {
   let mut right: Vec<Line> = Vec::new();
   // PPU registers, palettes, stack.
   let p = snap.ppu;

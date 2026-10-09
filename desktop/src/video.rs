@@ -51,7 +51,7 @@ pub fn build_pixels(
 ) -> (pixels::Pixels<'static>, &'static str) {
   use pixels::wgpu::PresentMode;
   let size = window.inner_size();
-  let mut pixels = pixels::PixelsBuilder::new(WIDTH, HEIGHT, {
+  let pixels = pixels::PixelsBuilder::new(WIDTH, HEIGHT, {
     pixels::SurfaceTexture::new(
       size.width,
       size.height,

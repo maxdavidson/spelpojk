@@ -24,9 +24,15 @@ pub const ROM_BUDGET_CHUNKS: u64 = 2_000;
 
 /// Run a Blargg ROM and panic with a descriptive message on failure/timeout.
 ///
+/// Shared by every Blargg suite through the `blargg_tests!` macros, but
+/// each suite compiles this module separately — so a suite that only
+/// uses `assert_rom_passes_in` (via `blargg_tests_in!`) would flag this
+/// as dead. The allow keeps the shared helper warning-free everywhere.
+///
 /// # Panics
 ///
 /// Panics when the ROM reports failure or exhausts the cycle budget.
+#[allow(dead_code)]
 pub fn assert_rom_passes(name: &str, rom: &'static [u8]) {
   assert_rom_passes_in(name, rom, None);
 }
@@ -90,15 +96,6 @@ macro_rules! blargg_tests_in {
 /// via SB/SC; the `dmg_sound` singles never touch serial and report via
 /// cartridge RAM ($A000 status / $A004 text with a $DE,$B0,$61 signature).
 /// Both channels are merged before looking for the verdict.
-pub fn run_rom(rom: &'static [u8], max_chunks: u64) -> RomResult {
-  run_rom_in(rom, max_chunks, None)
-}
-
-/// [`run_rom`] with the system mode forced rather than auto-detected.
-///
-/// Several of these suites test DMG hardware behaviour yet the mirrors
-/// ship them with a CGB flag, so auto-detect boots them in CGB mode and
-/// the bug they probe (HALT, OAM corruption) is absent there.
 pub fn run_rom_in(
   rom: &'static [u8],
   max_chunks: u64,

@@ -17,7 +17,7 @@
 //! only (the "mole" sprite at OAM 28 loses to the yellow square at OAM
 //! 27 despite its lower X).
 
-use spelpojk::{Engine, SystemMode};
+use spelpojk::SystemMode;
 
 /// One frame in master-clock T-cycles.
 const FRAME_CYCLES: u64 = 154 * 456;

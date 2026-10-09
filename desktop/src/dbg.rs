@@ -224,7 +224,8 @@ pub fn snapshot(
   }
   let header = emu.header();
   // Owned copies up front: the header borrows the engine while later
-  // reads need it mutably.
+  // reads need it mutably. (NLL ends that borrow at the last use
+  // above, so no explicit drop is needed.)
   let cart_title = header.title().unwrap_or("<?>").to_string();
   let cart_mapper = header
     .mapper_type()
@@ -234,7 +235,6 @@ pub fn snapshot(
   let cart_rom_banks = header.rom_banks().unwrap_or(0);
   let cart_ram_banks = header.ram_banks().unwrap_or(0);
   let cart_battery = cart_feat & 0x02 != 0;
-  drop(header);
   DebugSnapshot {
     frame,
     fps: 0.0,
