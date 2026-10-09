@@ -369,6 +369,14 @@ impl Engine {
     self.cartridge.rumble()
   }
 
+  /// Magic breakpoints hit so far. `ld b,b` is a no-op real code never
+  /// emits, so test suites use it to say "the run is over, read the
+  /// registers". Reported rather than acted on: the core holds no
+  /// opinion about what the registers mean.
+  pub fn debug_magic_breakpoints(&self) -> u64 {
+    self.cpu.magic
+  }
+
   /// Live mapper bank selection for debuggers (see [`MapperState`]).
   /// Powers the desktop TUI's cartridge pane.
   pub fn debug_mapper(&self) -> MapperState {

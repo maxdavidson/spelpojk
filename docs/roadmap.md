@@ -108,7 +108,15 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
   internal/read/write sequences (Gekkio tables), per-M-cycle subsystem
   interleave, PPU VRAM/OAM contention. Phase 0 done (no phantom
   bus reads; fetch reads exactly its operands).
-- PPU refinements (mode-3 variable length)
+  Tests now drive this from three directions: Blargg `mem_timing`
+  (times out), `mem_timing2` (per-instruction failure list), and 51
+  Mooneye acceptance ROMs, of which 16 pass. `oam_dma_timing` fails
+  while `oam_dma/basic` passes — the transfer is right, its duration
+  is not — and only the 16384 Hz timer rate passes, pointing at TIMA
+  as its own accumulator rather than a falling bit of DIV.
+- PPU refinements (mode-3 variable length). `dmg-acid2` and
+  `cgb-acid2` are now automated pixel gates and fail localised to
+  sprite bands, which is a sharper target than "refinements".
 - Save states
 
 ## Clippy triage (91 -> 18 warnings, all remaining accepted)

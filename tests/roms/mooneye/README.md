@@ -1,0 +1,34 @@
+# Mooneye Test Suite — licence and provenance
+
+GPLv3+. Copyright (C) 2014-2020 Joonas Javanainen
+<joonas.javanainen@gmail.com>. See the `LICENSE` file in the upstream
+repository: https://github.com/Gekkio/mooneye-test-suite
+
+**This is a copyleft licence, unlike the Blargg ROMs in `../blargg/`
+(which state no licence at all).** Linking or distributing these ROMs
+with a non-GPL project has implications the Blargg set does not. They
+are vendored here for local testing only; treat any redistribution as
+needing its own review.
+
+## What was vendored
+
+The upstream repository ships **sources only** (built with `wla-dx`),
+so these ROMs came from a third-party mirror
+(`yusenthebot/gameboy-emu`, `roms/mooneye/acceptance/`) rather than from
+an official build. Two ROMs referenced by the upstream suite
+(`oam_dma/oam_dma_start`, `ppu/stat_lyc_onoff`) are absent from that
+mirror and are therefore not vendored.
+
+`acceptance/` holds the hardware-accurate subset. The `emulator-only/`
+(MBC banking) and `manual-only/` suites are not vendored: the first is
+a mapper concern and the second needs human judgement.
+
+## How the suite reports
+
+Not text. A test loads its result into B, C, D, E, H and L and executes
+`ld b,b` (opcode `$40`) — a no-op real code never emits — then halts.
+The signature is Fibonacci on success (3, 5, 8, 13, 21, 34) and `$42`
+in every register on failure.
+
+The core counts breakpoints and stops there; it does not interpret the
+registers. See `Engine::debug_magic_breakpoints`.

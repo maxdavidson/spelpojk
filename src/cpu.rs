@@ -55,6 +55,11 @@ pub struct CPU {
   /// Set when HALT executes with IME=0 and an interrupt pending: the
   /// next fetch doesn't advance PC (HALT bug).
   pub halt_bug: bool,
+  /// Count of magic breakpoints executed. `ld b,b` is a no-op real code
+  /// never emits, so Mooneye's test suite uses it to signal "the test is
+  /// over, read the registers". Counting it here keeps the core free of
+  /// any frontend-specific notion.
+  pub(crate) magic: u64,
 }
 
 /// Shift direction for the barrel shifter ([`CPU::rot`]).
@@ -235,6 +240,7 @@ impl CPU {
       ime_pending: false,
       halt: false,
       halt_bug: false,
+      magic: 0,
     }
   }
 
@@ -641,6 +647,10 @@ impl CPU {
     // size never depends on operand values (pinned by test).
     let start_pc = self.pc;
     let op = bus.read(start_pc);
+    // Magic breakpoint: `ld b,b` is a no-op real code never emits.
+    if op == 0x40 {
+      self.magic += 1;
+    }
     // HALT bug: the failing fetch doesn't advance PC, so operand bytes
     // are re-read one address lower (the opcode doubles as o1).
     let bugged = std::mem::replace(&mut self.halt_bug, false);
