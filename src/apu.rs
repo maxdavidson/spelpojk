@@ -50,74 +50,74 @@ const MAX_PENDING_SAMPLES: usize = 2 * 44_100 * 2;
 
 pub(crate) struct APU {
   /// NR52 bit 7: APU powered.
-  power: bool,
+  pub(crate) power: bool,
   /// Behaving as CGB hardware. Gates the model-specific quirks: CGB ignores
   /// length-register writes while powered off and resets the length counters
   /// on power-up (Pan Docs NR52 fn.1: the NRx1 length timers survive power
   /// off on *monochrome* only), and on CGB wave-RAM accesses during playback
   /// hit the byte CH3 is reading instead of returning $FF (Pan Docs
   /// FF30-FF3F).
-  cgb: bool,
+  pub(crate) cgb: bool,
   /// Stored register values for `$FF10`-`$FF3F` (wave RAM included).
   /// NR52 itself is not stored here; its read value is composed.
-  regs: [u8; 0x30],
+  pub(crate) regs: [u8; 0x30],
 
   /// Live length counters per channel.
-  len: [u16; 4],
+  pub(crate) len: [u16; 4],
   /// Length-enable flags (`NRx4` bit 6) per channel.
-  len_enabled: [bool; 4],
+  pub(crate) len_enabled: [bool; 4],
   /// Channel active flags (NR52 bits 0-3) per channel.
-  chan_on: [bool; 4],
+  pub(crate) chan_on: [bool; 4],
 
   /// Frame-sequencer state: index of the *next* step to execute (0-7),
   /// and T-cycles accumulated toward it.
-  frame_step: u8,
-  frame_cycles: u32,
+  pub(crate) frame_step: u8,
+  pub(crate) frame_cycles: u32,
   /// Total T-cycles elapsed (for wave-RAM access coincidence).
-  t_cycles: u64,
+  pub(crate) t_cycles: u64,
 
   // ---- CH1 sweep ----
-  sweep_timer: u8,
-  sweep_enabled: bool,
-  sweep_shadow: u16,
+  pub(crate) sweep_timer: u8,
+  pub(crate) sweep_enabled: bool,
+  pub(crate) sweep_shadow: u16,
   /// A subtraction sweep calculation has run since the last trigger.
   /// Clearing NR10's direction bit afterwards disables CH1 (hardware quirk).
-  sweep_neg_used: bool,
+  pub(crate) sweep_neg_used: bool,
 
   // ---- Envelopes (CH1, CH2, CH4; CH3 has fixed output levels) ----
-  env_vol: [u8; 4],
-  env_timer: [u8; 4],
+  pub(crate) env_vol: [u8; 4],
+  pub(crate) env_timer: [u8; 4],
 
   // ---- Wave channel (CH3) ----
   /// Sample index (0-31) of the most recently read sample. Reset to 0
   /// on trigger; the first read after triggering yields index 1.
-  wave_pos: u8,
+  pub(crate) wave_pos: u8,
   /// Master-clock time of the next scheduled sample read.
-  wave_next: u64,
+  pub(crate) wave_next: u64,
   /// Master-clock time of the most recent sample read.
-  wave_last: u64,
+  pub(crate) wave_last: u64,
   /// A sample has been read since the last trigger.
-  wave_fired: bool,
+  pub(crate) wave_fired: bool,
   /// Last sample read (output buffer; cleared on power-off).
-  wave_buf: u8,
+  pub(crate) wave_buf: u8,
 
   // ---- Synthesis (oscillators + mixer; timing model above drives them) ----
   /// Square duty position (0-7) and T-cycles left in the current step.
-  sq_step: [u8; 2],
-  sq_timer: [u32; 2],
+  pub(crate) sq_step: [u8; 2],
+  pub(crate) sq_timer: [u32; 2],
   /// Noise LFSR (15-bit) and master-clock accumulator toward the next step.
-  lfsr: u16,
-  noise_m_acc: u32,
+  pub(crate) lfsr: u16,
+  pub(crate) noise_m_acc: u32,
   /// Mixer: running sums/count for the current output sample window,
   /// kept per side (no downmixing: frontends receive true stereo).
-  mix_sum_l: u32,
-  mix_sum_r: u32,
-  mix_count: u32,
+  pub(crate) mix_sum_l: u32,
+  pub(crate) mix_sum_r: u32,
+  pub(crate) mix_count: u32,
   /// Resample accumulator: `44_100` Hz out of `4_194_304` T-cycles.
-  res_acc: u32,
+  pub(crate) res_acc: u32,
   /// Mixed stereo frames (44.1 kHz `i16` L,R interleaved) since the
   /// last drain.
-  samples: Vec<i16>,
+  pub(crate) samples: Vec<i16>,
 }
 
 /// Options for building an [`APU`].
@@ -1372,5 +1372,84 @@ mod tests {
     power(&mut bus);
     bus.apu.tick(TCycles(10_000));
     assert!(bus.apu.take_samples().iter().all(|s| *s == 0));
+  }
+}
+
+impl APU {
+  /// Snapshot the APU: register file, per-channel timers and envelopes,
+  /// the frame sequencer, the wave channel, the synthesis accumulators,
+  /// and the pending audio buffer.
+  ///
+  /// The audio buffer is part of the snapshot so a restored state keeps
+  /// whatever had been mixed but not yet drained; dropping it would make
+  /// the restored audio stream click where the original was continuous.
+  ///
+  /// Fixed arrays wider than serde's own 32-element impls become boxed
+  /// slices here (see [`crate::save_state::fixed`] for the way back).
+  pub(crate) fn snapshot(&self) -> crate::save_state::ApuSaveState {
+    crate::save_state::ApuSaveState {
+      power: self.power,
+      cgb: self.cgb,
+      regs: self.regs.into(),
+      len: self.len.into(),
+      len_enabled: self.len_enabled.into(),
+      chan_on: self.chan_on.into(),
+      frame_step: self.frame_step,
+      frame_cycles: self.frame_cycles,
+      t_cycles: self.t_cycles,
+      sweep_timer: self.sweep_timer,
+      sweep_enabled: self.sweep_enabled,
+      sweep_shadow: self.sweep_shadow,
+      sweep_neg_used: self.sweep_neg_used,
+      env_vol: self.env_vol.into(),
+      env_timer: self.env_timer.into(),
+      wave_pos: self.wave_pos,
+      wave_next: self.wave_next,
+      wave_last: self.wave_last,
+      wave_fired: self.wave_fired,
+      wave_buf: self.wave_buf,
+      sq_step: self.sq_step.into(),
+      sq_timer: self.sq_timer.into(),
+      lfsr: self.lfsr,
+      noise_m_acc: self.noise_m_acc,
+      mix_sum_l: self.mix_sum_l,
+      mix_sum_r: self.mix_sum_r,
+      mix_count: self.mix_count,
+      res_acc: self.res_acc,
+      samples: self.samples.clone(),
+    }
+  }
+
+  /// Restore the APU from a snapshot.
+  pub(crate) fn restore(&mut self, state: crate::save_state::ApuSaveState) {
+    self.power = state.power;
+    self.cgb = state.cgb;
+    self.regs = crate::save_state::fixed(&state.regs);
+    self.len = crate::save_state::fixed(&state.len);
+    self.len_enabled = crate::save_state::fixed(&state.len_enabled);
+    self.chan_on = crate::save_state::fixed(&state.chan_on);
+    self.frame_step = state.frame_step;
+    self.frame_cycles = state.frame_cycles;
+    self.t_cycles = state.t_cycles;
+    self.sweep_timer = state.sweep_timer;
+    self.sweep_enabled = state.sweep_enabled;
+    self.sweep_shadow = state.sweep_shadow;
+    self.sweep_neg_used = state.sweep_neg_used;
+    self.env_vol = crate::save_state::fixed(&state.env_vol);
+    self.env_timer = crate::save_state::fixed(&state.env_timer);
+    self.wave_pos = state.wave_pos;
+    self.wave_next = state.wave_next;
+    self.wave_last = state.wave_last;
+    self.wave_fired = state.wave_fired;
+    self.wave_buf = state.wave_buf;
+    self.sq_step = crate::save_state::fixed(&state.sq_step);
+    self.sq_timer = crate::save_state::fixed(&state.sq_timer);
+    self.lfsr = state.lfsr;
+    self.noise_m_acc = state.noise_m_acc;
+    self.mix_sum_l = state.mix_sum_l;
+    self.mix_sum_r = state.mix_sum_r;
+    self.mix_count = state.mix_count;
+    self.res_acc = state.res_acc;
+    self.samples = state.samples;
   }
 }

@@ -2,10 +2,10 @@ use super::Mapper;
 
 #[derive(Default)]
 pub struct Mbc5 {
-  rom_low: u8,
-  rom_high: bool,
-  ram_bank: u8,
-  ram_enabled: bool,
+  pub(crate) rom_low: u8,
+  pub(crate) rom_high: bool,
+  pub(crate) ram_bank: u8,
+  pub(crate) ram_enabled: bool,
 }
 
 impl Mbc5 {
@@ -27,8 +27,8 @@ impl Mbc5 {
       return None;
     }
     Some(
-      ((u32::from(self.ram_bank & 0x07) << 13)
-        | u32::from(offset & 0x1FFF)) as usize,
+      ((u32::from(self.ram_bank & 0x07) << 13) | u32::from(offset & 0x1FFF))
+        as usize,
     )
   }
 
@@ -100,6 +100,24 @@ impl Mapper for Mbc5 {
 
   fn rumble(&self) -> bool {
     self.rumble_bit()
+  }
+
+  fn save_state(&self) -> super::MapperSaveState {
+    super::MapperSaveState::Mbc5(super::Mbc5SaveState {
+      rom_low: self.rom_low,
+      rom_high: self.rom_high,
+      ram_bank: self.ram_bank,
+      ram_enabled: self.ram_enabled,
+    })
+  }
+
+  fn load_state(&mut self, state: &super::MapperSaveState) {
+    if let super::MapperSaveState::Mbc5(s) = state {
+      self.rom_low = s.rom_low;
+      self.rom_high = s.rom_high;
+      self.ram_bank = s.ram_bank;
+      self.ram_enabled = s.ram_enabled;
+    }
   }
 }
 

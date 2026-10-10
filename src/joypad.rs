@@ -120,6 +120,27 @@ impl Joypad {
   }
 }
 
+impl Joypad {
+  /// Snapshot the joypad's latch state.
+  ///
+  /// `last_output` matters: it is the edge-detection baseline, and restoring
+  /// without it would replay one stale edge on the next read.
+  pub(crate) fn snapshot(&self) -> crate::save_state::JoypadSaveState {
+    crate::save_state::JoypadSaveState {
+      pressed: self.pressed,
+      select: self.select,
+      last_output: self.last_output,
+    }
+  }
+
+  /// Restore the joypad's latch state.
+  pub(crate) fn restore(&mut self, state: &crate::save_state::JoypadSaveState) {
+    self.pressed = state.pressed;
+    self.select = state.select;
+    self.last_output = state.last_output;
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

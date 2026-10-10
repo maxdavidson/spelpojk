@@ -40,6 +40,46 @@ pub struct MapperState {
   pub ram_enabled: bool,
 }
 
+// ---------------------------------------------------------------------------
+// Save-state snapshot of mapper registers (for full engine save states).
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Mbc1SaveState {
+  pub low_bank: u8,
+  pub bank2: u8,
+  pub ram_mode: bool,
+  pub ram_enabled: bool,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Mbc3SaveState {
+  pub rom_bank: u8,
+  pub ram_bank: u8,
+  pub ram_enabled: bool,
+  pub rtc: [u8; 5],
+  pub rtc_latched: [u8; 5],
+  pub latch_armed: bool,
+  pub rtc_base_secs: Option<u32>,
+  pub rtc_select: Option<u8>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Mbc5SaveState {
+  pub rom_low: u8,
+  pub rom_high: bool,
+  pub ram_bank: u8,
+  pub ram_enabled: bool,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub enum MapperSaveState {
+  None,
+  Mbc1(Mbc1SaveState),
+  Mbc3(Mbc3SaveState),
+  Mbc5(Mbc5SaveState),
+}
+
 #[enum_dispatch(AnyMapper)]
 pub trait Mapper {
   /// Read from ROM at the given offset (15-bit, 32 KiB window)
@@ -65,6 +105,12 @@ pub trait Mapper {
 
   /// Install the wall clock driving MBC3's RTC. No-op by default.
   fn set_clock(&mut self, _clock: Box<dyn super::RealTimeClock>) {}
+
+  /// Snapshot the mapper's register state for save states.
+  fn save_state(&self) -> MapperSaveState;
+
+  /// Restore the mapper's register state from a save state.
+  fn load_state(&mut self, state: &MapperSaveState);
 }
 
 #[enum_dispatch]

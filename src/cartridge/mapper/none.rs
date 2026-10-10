@@ -29,4 +29,10 @@ impl Mapper for NoneMapper {
       ram_enabled: false,
     }
   }
+
+  fn save_state(&self) -> super::MapperSaveState {
+    super::MapperSaveState::None
+  }
+
+  fn load_state(&mut self, _state: &super::MapperSaveState) {}
 }

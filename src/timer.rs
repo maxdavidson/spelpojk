@@ -22,14 +22,14 @@ use std::debug_assert_matches;
 ///   TAC 10: 65536 Hz  (every 64 T)
 ///   TAC 11: 16384 Hz  (every 256 T)
 pub(crate) struct Timer {
-  div: u8,
-  tima: u8,
-  tma: u8,
-  tac: u8,
+  pub(crate) div: u8,
+  pub(crate) tima: u8,
+  pub(crate) tma: u8,
+  pub(crate) tac: u8,
   /// Fractional cycle count toward the next DIV increment.
-  div_cycles: u32,
+  pub(crate) div_cycles: u32,
   /// Fractional cycle count toward the next TIMA increment.
-  tima_cycles: u32,
+  pub(crate) tima_cycles: u32,
 }
 
 impl Timer {
@@ -159,5 +159,33 @@ impl Timer {
         self.tima += 1;
       }
     }
+  }
+}
+
+impl Timer {
+  /// Snapshot the timer's visible registers and its fractional counters.
+  ///
+  /// The fractional counters matter: restoring the registers without the
+  /// phase would make the reload timing diverge within a frame of the
+  /// state it was taken from.
+  pub(crate) fn snapshot(&self) -> crate::save_state::TimerSaveState {
+    crate::save_state::TimerSaveState {
+      div: self.div,
+      tima: self.tima,
+      tma: self.tma,
+      tac: self.tac,
+      div_cycles: self.div_cycles,
+      tima_cycles: self.tima_cycles,
+    }
+  }
+
+  /// Restore the timer from a snapshot.
+  pub(crate) fn restore(&mut self, state: &crate::save_state::TimerSaveState) {
+    self.div = state.div;
+    self.tima = state.tima;
+    self.tma = state.tma;
+    self.tac = state.tac;
+    self.div_cycles = state.div_cycles;
+    self.tima_cycles = state.tima_cycles;
   }
 }

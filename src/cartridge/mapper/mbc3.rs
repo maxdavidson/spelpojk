@@ -13,21 +13,21 @@ const RTC_DH_CARRY: u8 = 0x80;
 const RTC_DH_WRITABLE: u8 = RTC_DH_DAY_HIGH | RTC_DH_HALT;
 
 pub struct Mbc3 {
-  rom_bank: u8,
-  ram_bank: u8,
+  pub(crate) rom_bank: u8,
+  pub(crate) ram_bank: u8,
   /// Selected RTC register (0x08-0x0C) when `Some`; otherwise the RAM
   /// bank above is selected.
-  rtc_select: Option<u8>,
-  ram_enabled: bool,
+  pub(crate) rtc_select: Option<u8>,
+  pub(crate) ram_enabled: bool,
   /// Live RTC registers; advanced from the wall clock on latch.
-  rtc: [u8; RTC_SIZE],
+  pub(crate) rtc: [u8; RTC_SIZE],
   /// Latched snapshot; reads return these.
-  rtc_latched: [u8; RTC_SIZE],
+  pub(crate) rtc_latched: [u8; RTC_SIZE],
   /// Latch sequence state: set by writing 0x00 to 0x6000-0x7FFF.
-  latch_armed: bool,
+  pub(crate) latch_armed: bool,
   /// Wall-clock time the live registers were last brought up to date,
   /// in `clock` seconds. `None` until the first latch or RTC write.
-  rtc_base_secs: Option<u32>,
+  pub(crate) rtc_base_secs: Option<u32>,
   /// Time source for RTC ticking. System clock natively, frozen on
   /// wasm32 (no OS clock), injectable by hosts and tests.
   clock: Box<dyn RealTimeClock>,
@@ -207,6 +207,32 @@ impl Mapper for Mbc3 {
     self.clock = clock;
     // Rebase so the next tick advances from the new source's now.
     self.rtc_base_secs = Some(self.clock.current_seconds());
+  }
+
+  fn save_state(&self) -> super::MapperSaveState {
+    super::MapperSaveState::Mbc3(super::Mbc3SaveState {
+      rom_bank: self.rom_bank,
+      ram_bank: self.ram_bank,
+      ram_enabled: self.ram_enabled,
+      rtc: self.rtc,
+      rtc_latched: self.rtc_latched,
+      latch_armed: self.latch_armed,
+      rtc_base_secs: self.rtc_base_secs,
+      rtc_select: self.rtc_select,
+    })
+  }
+
+  fn load_state(&mut self, state: &super::MapperSaveState) {
+    if let super::MapperSaveState::Mbc3(s) = state {
+      self.rom_bank = s.rom_bank;
+      self.ram_bank = s.ram_bank;
+      self.ram_enabled = s.ram_enabled;
+      self.rtc = s.rtc;
+      self.rtc_latched = s.rtc_latched;
+      self.latch_armed = s.latch_armed;
+      self.rtc_base_secs = s.rtc_base_secs;
+      self.rtc_select = s.rtc_select;
+    }
   }
 }
 

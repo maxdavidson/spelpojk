@@ -33,3 +33,11 @@ workspace = true
 bitflags = "2.11.0"
 enum_dispatch = "0.3.13"
 thiserror = "2.0.9"
+
+# Save states: the engine's state is plain data, so derive the (de)serializer
+# and encode with a compact, self-describing-enough binary codec. Deriving from
+# each device's own module means the private fields stay private: serde's
+# generated impls live where the struct is defined, so no sibling module needs
+# access, and nothing has to be widened to `pub` to be snapshotted.
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["alloc"] }

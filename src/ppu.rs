@@ -297,6 +297,49 @@ impl PPU {
     }
     self.hdma_prev_hblank = now_hblank;
   }
+
+  /// Snapshot the PPU's timing and line-buffer state.
+  ///
+  /// Defined here so it can read the private fields; the framebuffer is
+  /// cloned into the snapshot as owned `Vec`s, because `Box<[u16]>` in a
+  /// snapshot would alias the live one and any later render would write
+  /// through it.
+  pub(crate) fn snapshot(&self) -> crate::save_state::PpuSaveState {
+    crate::save_state::PpuSaveState {
+      line: self.line,
+      win_line: self.win_line,
+      scanline_cycles: self.scanline_cycles,
+      framebuffer: self.framebuffer.pixels.clone(),
+      line_ids: self.line_ids.into(),
+      line_prio: self.line_prio.into(),
+      stat_irq_line: self.stat_irq_line,
+      hdma_prev_hblank: self.hdma_prev_hblank,
+    }
+  }
+
+  /// Restore timing and line-buffer state. The framebuffer is copied back
+  /// into the live buffer rather than swapped, so a restored state draws
+  /// over the same allocation the engine handed out.
+  ///
+  /// # Panics
+  ///
+  /// Panics if the snapshot's framebuffer length differs from the live
+  /// one, which cannot happen for a state produced by this engine.
+  pub(crate) fn restore(&mut self, state: &crate::save_state::PpuSaveState) {
+    self.line = state.line;
+    self.win_line = state.win_line;
+    self.scanline_cycles = state.scanline_cycles;
+    assert_eq!(
+      self.framebuffer.pixels.len(),
+      state.framebuffer.len(),
+      "PPU snapshot framebuffer length does not match the live one"
+    );
+    self.framebuffer.pixels.copy_from_slice(&state.framebuffer);
+    self.line_ids = crate::save_state::fixed(&state.line_ids);
+    self.line_prio = crate::save_state::fixed(&state.line_prio);
+    self.stat_irq_line = state.stat_irq_line;
+    self.hdma_prev_hblank = state.hdma_prev_hblank;
+  }
 }
 
 /// Tile-map coordinates for one background/window pixel fetch.

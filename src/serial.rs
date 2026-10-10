@@ -1,6 +1,25 @@
 use crate::interrupts::Interrupts;
 use std::debug_assert_matches;
 
+impl Serial {
+  /// Snapshot the serial registers and the pending output queue.
+  pub(crate) fn snapshot(&self) -> crate::save_state::SerialSaveState {
+    crate::save_state::SerialSaveState {
+      sb: self.sb,
+      sc: self.sc,
+      output: self.output.clone(),
+    }
+  }
+
+  /// Restore the serial registers and output queue. Takes the state by value
+  /// so the output queue moves into the engine rather than being copied.
+  pub(crate) fn restore(&mut self, state: crate::save_state::SerialSaveState) {
+    self.sb = state.sb;
+    self.sc = state.sc;
+    self.output = state.output;
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

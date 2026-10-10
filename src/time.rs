@@ -26,8 +26,10 @@ pub(crate) struct TCycles(pub u32);
 /// Everything on the master clock (PPU, APU, HDMA) is unaffected, which
 /// is why double speed only changes the CPU boundary: subsystem ticks
 /// still receive plain master-clock [`TCycles`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Speed {
+#[derive(
+  Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
+pub enum Speed {
   Normal,
   Double,
 }

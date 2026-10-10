@@ -31,8 +31,8 @@ pub enum CartridgeError {
 
 pub struct Cartridge<'a> {
   rom: Cow<'a, [u8]>,
-  ram: Box<[u8]>,
-  mapper: AnyMapper,
+  pub(crate) ram: Box<[u8]>,
+  pub(crate) mapper: AnyMapper,
 }
 
 impl<'a> Cartridge<'a> {
@@ -140,5 +140,36 @@ impl Cartridge<'_> {
   /// time source; a no-op for mappers without an RTC).
   pub fn set_clock(&mut self, clock: Box<dyn RealTimeClock>) {
     self.mapper.set_clock(clock);
+  }
+}
+
+impl Cartridge<'_> {
+  /// Battery RAM contents. Borrowed, so a snapshot copies it rather than
+  /// taking ownership of the live array.
+  pub(crate) fn ram(&self) -> &[u8] {
+    &self.ram
+  }
+
+  /// The mapper's register snapshot (ROM/RAM bank selection, RTC state).
+  pub(crate) fn save_state(&self) -> MapperSaveState {
+    self.mapper.save_state()
+  }
+
+  /// Restore battery RAM and the mapper registers.
+  ///
+  /// A `ram` that is not exactly this cartridge's size is resized rather
+  /// than rejected, so a snapshot taken under a different RAM
+  /// configuration still restores as much as this cartridge can hold and
+  /// zero-pads the rest.
+  pub(crate) fn restore(&mut self, ram: &[u8], mapper: MapperSaveState) {
+    if ram.len() == self.ram.len() {
+      self.ram.copy_from_slice(ram);
+    } else {
+      let mut resized = vec![0u8; self.ram.len()];
+      let copy = ram.len().min(resized.len());
+      resized[..copy].copy_from_slice(&ram[..copy]);
+      self.ram = resized.into_boxed_slice();
+    }
+    self.mapper.load_state(&mapper);
   }
 }

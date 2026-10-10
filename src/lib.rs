@@ -31,6 +31,7 @@ mod interrupts;
 mod joypad;
 mod mem;
 mod ppu;
+pub mod save_state;
 mod serial;
 mod time;
 mod timer;
@@ -51,6 +52,7 @@ use mem::Memory;
 pub use ppu::DMG_GRAY;
 pub use ppu::Framebuffer;
 use ppu::PPU;
+pub use save_state::SaveState;
 use serial::Serial;
 use timer::Timer;
 
@@ -78,7 +80,9 @@ pub struct EngineOptions {
 /// the hardware boot choice. Later CGB phases branch render, memory
 /// banking and speed on this; DMG behavior is identical either way for
 /// DMG paths.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+  Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
 pub enum SystemMode {
   Dmg,
   Cgb,
@@ -269,6 +273,154 @@ impl Engine {
     }
 
     cycles_advanced
+  }
+
+  /// Trace up to `count` instructions from the current PC, printing each
+  /// one with its mnemonic, size in M-cycles, and a register snapshot.
+  /// Interrupt dispatches are flagged with a `-> <vector>` annotation, and
+  /// an infinite loop (a repeated PC+SP state) is detected and reported.
+  ///
+  /// Intended for the `save_state trace` CLI so a stuck or halted CPU can be
+  /// watched step by step. Reads the opcode/operands through a short-lived
+  /// read-only bus borrow, then executes one instruction via the mutable
+  /// bus. Stops early on a HALT stall (no pending interrupt) or a detected
+  /// loop rather than printing thousands of repeated lines.
+  pub fn trace_instructions(&mut self, count: usize) {
+    let Self {
+      cpu,
+      joypad,
+      apu,
+      timer,
+      serial,
+      cartridge,
+      mem,
+      ..
+    } = self;
+
+    // The five interrupt vectors ($40/$48/$50/$58/$60). A PC landing here
+    // without matching the just-executed instruction's natural fallthrough
+    // means an interrupt was serviced.
+    const VECTORS: [u16; 5] = [0x0040, 0x0048, 0x0050, 0x0058, 0x0060];
+
+    // Track (PC, SP) states to detect infinite loops.
+    let mut seen: Vec<(u16, u16)> = Vec::new();
+
+    for _ in 0..count {
+      let pc_start = cpu.pc;
+
+      // Decode the instruction we are about to run so we can label it.
+      // Read the opcode and operands through a read-only bus borrow, then
+      // drop it before the mutable tick below.
+      let op = Bus {
+        joypad,
+        apu,
+        timer,
+        serial,
+        cartridge,
+        mem,
+      }
+      .read(pc_start);
+      let o1 = Bus {
+        joypad,
+        apu,
+        timer,
+        serial,
+        cartridge,
+        mem,
+      }
+      .read(pc_start.wrapping_add(1));
+      let o2 = Bus {
+        joypad,
+        apu,
+        timer,
+        serial,
+        cartridge,
+        mem,
+      }
+      .read(pc_start.wrapping_add(2));
+      let instr = crate::instr::Instruction::decode(op, [o1, o2]);
+
+      let iflag = Bus {
+        joypad,
+        apu,
+        timer,
+        serial,
+        cartridge,
+        mem,
+      }
+      .read(0xFF0F);
+      let ie = Bus {
+        joypad,
+        apu,
+        timer,
+        serial,
+        cartridge,
+        mem,
+      }
+      .read(0xFFFF);
+      let pending = iflag & ie & 0x1F;
+
+      // HALT stall: with no pending interrupt the CPU burns one M-cycle per
+      // tick without moving PC -- an infinite hang. Report and stop rather
+      // than printing the same line forever.
+      if cpu.halt && pending == 0 {
+        eprintln!(
+          "{:>4}: HALT (stalled, no pending interrupt) IF={:02X} IE={:02X}",
+          pc_start, iflag, ie
+        );
+        break;
+      }
+
+      let ime_before = cpu.ime;
+      let cycles = cpu.tick(&mut Bus {
+        joypad,
+        apu,
+        timer,
+        serial,
+        cartridge,
+        mem,
+      });
+
+      let pc_end = cpu.pc;
+      let sp_end = cpu.sp;
+      let fallthrough = pc_start.wrapping_add(u16::from(instr.size()));
+      // IME was set and the PC jumped to a vector without matching the
+      // instruction's natural fallthrough -> an interrupt was serviced.
+      let interrupted =
+        ime_before && pc_end != fallthrough && VECTORS.contains(&pc_end);
+
+      eprintln!(
+        "{:>04X}: {:<22} {:>3}cyc  A={:02X} F={:02X} BC={:04X} DE={:04X} HL={:04X} SP={:04X} IME={} HALT={} IF={:02X} IE={:02X}{}",
+        pc_start,
+        instr,
+        cycles.0,
+        cpu.a,
+        cpu.f.bits(),
+        (u16::from(cpu.b) << 8) | u16::from(cpu.c),
+        (u16::from(cpu.d) << 8) | u16::from(cpu.e),
+        (u16::from(cpu.h) << 8) | u16::from(cpu.l),
+        sp_end,
+        cpu.ime,
+        cpu.halt,
+        iflag,
+        ie,
+        if interrupted {
+          format!("   <-- INT -> {:04X}", pc_end)
+        } else {
+          String::new()
+        },
+      );
+
+      // Loop detection: a repeated (PC, SP) means we are stuck.
+      if seen.contains(&(pc_start, sp_end)) {
+        eprintln!(
+          "  [LOOP: PC={:04X} SP={:04X} seen before]",
+          pc_start, sp_end
+        );
+        break;
+      }
+      seen.push((pc_start, sp_end));
+    }
   }
 
   pub fn take_serial(&mut self) -> Box<[u8]> {

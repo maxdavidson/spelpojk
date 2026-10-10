@@ -761,6 +761,107 @@ impl Memory {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Snapshot / restore
+// ---------------------------------------------------------------------------
+
+impl Memory {
+  /// Snapshot all of RAM and the I/O register file, plus the banking and
+  /// clock state that decides where the next access lands.
+  ///
+  /// The two RAM blocks are flattened: `[[u8; N]; BANKS]` is laid out
+  /// contiguously, so one `Box<[u8]>` holds it and `fixed` can split it
+  /// back into banks on restore. serde also stops at 32-element arrays,
+  /// which a bank block exceeds by two orders of magnitude.
+  ///
+  /// `speed` and `mode` are carried as their real enums: both are
+  /// copy-semantics values, so `Copy` makes the snapshot `Clone`, and
+  /// serde derives from that for free.
+  pub(crate) fn snapshot(&self) -> crate::save_state::MemorySaveState {
+    crate::save_state::MemorySaveState {
+      vram: self.vram.iter().flatten().copied().collect(),
+      wram: self.wram.iter().flatten().copied().collect(),
+      vbk: self.vbk,
+      svbk: self.svbk,
+      pal_bg: self.pal_bg.into(),
+      pal_obj: self.pal_obj.into(),
+      pal_bg_idx: self.pal_bg_idx,
+      pal_obj_idx: self.pal_obj_idx,
+      key1_armed: self.key1_armed,
+      speed: self.speed,
+      mode: self.mode,
+      oam: self.oam.into(),
+      io: self.io.into(),
+      hram: self.hram.into(),
+      ie: self.ie,
+      hdma: self.hdma.snapshot(),
+    }
+  }
+
+  /// Restore RAM and the I/O registers from a snapshot.
+  ///
+  /// # Panics
+  ///
+  /// Panics if the snapshot's RAM blocks are not the exact size this
+  /// memory's banks add up to, which means the snapshot came from a
+  /// different memory configuration.
+  pub(crate) fn restore(&mut self, state: &crate::save_state::MemorySaveState) {
+    assert_eq!(state.vram.len(), 2 * 0x2000, "VRAM snapshot is 2 x 8 KiB");
+    assert_eq!(state.wram.len(), 8 * 0x1000, "WRAM snapshot is 8 x 4 KiB");
+    // as_chunks yields (banks, remainder); the asserts above fix the lengths,
+    // so the remainder is always empty and the destructure can name it _.
+    let (banks, _) = state.vram.as_chunks::<0x2000>();
+    for (bank, chunk) in banks.iter().enumerate() {
+      self.vram[bank].copy_from_slice(chunk);
+    }
+    let (banks, _) = state.wram.as_chunks::<0x1000>();
+    for (bank, chunk) in banks.iter().enumerate() {
+      self.wram[bank].copy_from_slice(chunk);
+    }
+    self.vbk = state.vbk;
+    self.svbk = state.svbk;
+    self.pal_bg = crate::save_state::fixed(&state.pal_bg);
+    self.pal_obj = crate::save_state::fixed(&state.pal_obj);
+    self.pal_bg_idx = state.pal_bg_idx;
+    self.pal_obj_idx = state.pal_obj_idx;
+    self.key1_armed = state.key1_armed;
+    self.speed = state.speed;
+    self.mode = state.mode;
+    self.oam = crate::save_state::fixed(&state.oam);
+    self.io = crate::save_state::fixed(&state.io);
+    self.hram = crate::save_state::fixed(&state.hram);
+    self.ie = state.ie;
+    self.hdma.restore(&state.hdma);
+  }
+}
+
+impl Hdma {
+  /// Snapshot the DMA bookkeeping: bases, block counters, and the latched
+  /// `HBlank` request the engine has not drained yet.
+  pub(crate) fn snapshot(&self) -> crate::save_state::HdmaSaveState {
+    crate::save_state::HdmaSaveState {
+      src: self.src,
+      dst: self.dst,
+      blocks_done: self.blocks_done,
+      blocks_remaining: self.blocks_remaining,
+      active: self.active,
+      terminated: self.terminated,
+      hblank_pending: self.hblank_pending,
+    }
+  }
+
+  /// Restore the DMA bookkeeping.
+  pub(crate) fn restore(&mut self, state: &crate::save_state::HdmaSaveState) {
+    self.src = state.src;
+    self.dst = state.dst;
+    self.blocks_done = state.blocks_done;
+    self.blocks_remaining = state.blocks_remaining;
+    self.active = state.active;
+    self.terminated = state.terminated;
+    self.hblank_pending = state.hblank_pending;
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

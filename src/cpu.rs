@@ -49,12 +49,12 @@ pub struct CPU {
   pub l: u8,
   pub sp: u16,
   pub pc: u16,
-  pub ime: bool,
-  pub ime_pending: bool,
-  pub halt: bool,
+  pub(crate) ime: bool,
+  pub(crate) ime_pending: bool,
+  pub(crate) halt: bool,
   /// Set when HALT executes with IME=0 and an interrupt pending: the
   /// next fetch doesn't advance PC (HALT bug).
-  pub halt_bug: bool,
+  pub(crate) halt_bug: bool,
   /// Count of magic breakpoints executed. `ld b,b` is a no-op real code
   /// never emits, so Mooneye's test suite uses it to signal "the test is
   /// over, read the registers". Counting it here keeps the core free of
@@ -657,7 +657,10 @@ impl CPU {
       return;
     }
     // Lowest set bit wins; anything outside the five flags falls
-    // through to the joypad vector, as before.
+    // through to the joypad vector. The joypad vector is $60, the same
+    // slot as the RST/$60 vector and the Joypad handler every GB ROM
+    // places there (Pan Docs "Interrupt Sources": VBlank $40,
+    // LCD STAT $48, Timer $50, Serial $58, Joypad $60).
     let (flag, vector) = Interrupts::VECTORS
       .iter()
       .find(|(flag, _)| pending.contains(*flag))
@@ -714,6 +717,7 @@ impl CPU {
     // size never depends on operand values (pinned by test).
     let start_pc = self.pc;
     let op = bus.read(start_pc);
+
     // Magic breakpoint: `ld b,b` is a no-op real code never emits.
     if op == 0x40 {
       self.magic += 1;
@@ -1255,6 +1259,52 @@ impl CPU {
         }
       }
     }
+  }
+
+  /// Snapshot the register file into a portable, plain-data copy.
+  ///
+  /// Lives here, in the module that owns the fields, so the snapshot can
+  /// read private state without anything being widened to `pub`: `Flags`
+  /// becomes its raw bits and every other field is copied verbatim.
+  pub(crate) fn snapshot(&self) -> crate::save_state::CpuSaveState {
+    crate::save_state::CpuSaveState {
+      a: self.a,
+      f: self.f.bits(),
+      b: self.b,
+      c: self.c,
+      d: self.d,
+      e: self.e,
+      h: self.h,
+      l: self.l,
+      sp: self.sp,
+      pc: self.pc,
+      ime: self.ime,
+      ime_pending: self.ime_pending,
+      halt: self.halt,
+      halt_bug: self.halt_bug,
+      magic: self.magic,
+    }
+  }
+
+  /// Restore the register file from a snapshot. `magic` (the Mooneye
+  /// breakpoint counter) is restored too, so a state taken mid-suite keeps
+  /// counting from where it was.
+  pub(crate) fn restore(&mut self, state: &crate::save_state::CpuSaveState) {
+    self.a = state.a;
+    self.f = Flags::from_bits_truncate(state.f);
+    self.b = state.b;
+    self.c = state.c;
+    self.d = state.d;
+    self.e = state.e;
+    self.h = state.h;
+    self.l = state.l;
+    self.sp = state.sp;
+    self.pc = state.pc;
+    self.ime = state.ime;
+    self.ime_pending = state.ime_pending;
+    self.halt = state.halt;
+    self.halt_bug = state.halt_bug;
+    self.magic = state.magic;
   }
 }
 
