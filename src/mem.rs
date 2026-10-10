@@ -197,6 +197,16 @@ impl Memory {
         io[0x47] = 0xFC; // BGP
         io[0x48] = 0xFF; // OBP0
         io[0x49] = 0xFF; // OBP1
+        // Post-boot hardware state (Pan Docs "Power Up Sequence"
+        // "Hardware registers", at PC=$0100): the boot ROM leaves the
+        // LCD on ($91) after playing the logo animation, so the game
+        // starts with a running PPU. Starting with LCDC=$00 instead
+        // freezes the PPU under the LCD-off gate (no LY advance, no
+        // VBLANK) and hangs boot in `Init.wait` polling LY — a black
+        // screen. IF=$01 reads back $E1 (VBlank pending, upper bits
+        // hardwired 1).
+        io[0x40] = 0x91; // LCDC: LCD on, unsigned tiles, map $9800, BG on
+        io[0x0F] = 0x01; // IF: VBlank pending at handoff
         io
       },
       hram: [0u8; 0x7F],
@@ -771,6 +781,21 @@ mod tests {
     mem.write(0xD000, 0x24);
     assert_eq!(mem.read(0x8000), 0x42);
     assert_eq!(mem.read(0xD000), 0x24);
+  }
+
+  /// Post-boot hardware defaults (Pan Docs "Power Up Sequence"
+  /// "Hardware registers", at PC=$0100): the boot ROM leaves the LCD on,
+  /// and reads back IF with the VBLANK flag set (upper bits hardwired 1).
+  /// Starting with LCDC=$00 instead would leave the PPU permanently
+  /// frozen under the LCD-off gate, hanging boot — Crystal black-screens
+  /// in `Init.wait`'s LY poll.
+  #[test]
+  fn boot_leaves_lcd_on_and_vblank_pending() {
+    let mem = Memory::new();
+    assert_eq!(mem.read(reg::LCDC), 0x91);
+    assert_eq!(mem.read(reg::LY), 0);
+    // Bit 0 is VBlank pending; bits 5-7 read 1 on hardware.
+    assert_eq!(mem.read(0xFF0F), 0xE1);
   }
 
   #[test]

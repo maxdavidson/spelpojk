@@ -55,7 +55,8 @@ fn run(emu: &mut Engine, chunks: u64) {
 /// interrupted instruction, and leave IME clear.
 #[test]
 fn dispatch_vectors() {
-  // (IF/IE bit, vector, handler marker)
+  // (IF/IE bit, vector, handler marker). Vectors are the fixed low-memory
+  // table slots $40/$48/$50/$58/$60.
   for (bit, vector, mark) in [
     (0x01u8, 0x40u16, 0x11u8),
     (0x02, 0x48, 0x22),

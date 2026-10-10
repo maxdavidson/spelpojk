@@ -18,10 +18,10 @@
 
 use bitflags::bitflags;
 
-use crate::interrupts::Interrupts;
-use crate::mem::{reg, Memory};
-use crate::time::TCycles;
 use crate::SystemMode;
+use crate::interrupts::Interrupts;
+use crate::mem::{Memory, reg};
+use crate::time::TCycles;
 
 /// One scanline in T-cycles at the master clock (4.194304 MHz): 114
 /// M-cycles x 4 T = 456 dots. The PPU's dot clock IS the master clock,
@@ -158,6 +158,29 @@ impl PPU {
   }
 
   pub fn tick(&mut self, cycles: TCycles, mem: &mut Memory) {
+    // LCD off (LCDC bit 7 clear): the PPU is idle. Hardware freezes the
+    // scanline counter and resets LY to 0 on disable, so no new frames
+    // begin and neither VBLANK nor STAT edges can fire — the STAT line
+    // holds its last level (edge-triggered below, so at most the level
+    // is re-latched, never a fresh request). Without this gate the
+    // emulator keeps ticking scanlines through LCD-off map loads and
+    // delivers VBLANK/STAT interrupts real hardware never raises; a
+    // VBLANK landing mid-transition re-enters the sound engine on top
+    // of the main thread's synchronous sound update, corrupts its
+    // channel cursor, and the runaway that follows scribbles the stack
+    // (observed: Crystal's Pokemon-Center staircase hanging on a white
+    // screen, then rebooting into the GBC-only screen). Pan Docs LCDC:
+    // "Setting [bit 7] to 0 turns both [LCD and PPU] off"; "When the
+    // LCDC goes from ON to OFF, LY is reset to 0".
+    if !Lcdc::from_bits_truncate(mem.read(reg::LCDC)).contains(Lcdc::LCD_ON) {
+      self.line = 0;
+      self.scanline_cycles = 0;
+      self.win_line = 0;
+      self.stat_irq_line = false;
+      self.hdma_prev_hblank = false;
+      mem.write(reg::LY, 0);
+      return;
+    }
     let cycles_t = cycles.0;
     self.scanline_cycles += cycles_t;
     while self.scanline_cycles >= CYCLES_PER_SCANLINE {
@@ -604,8 +627,7 @@ impl PPU {
       // non-transparent pixel encountered when iterating over objects
       // sorted by their drawing priority", Pan Docs "Object Priority
       // and Conflicts"). Ordered by the helper above; fetched below.
-      let (ord, nord) =
-        Self::sprite_draw_order(&selected, count, x, cgb, mem);
+      let (ord, nord) = Self::sprite_draw_order(&selected, count, x, cgb, mem);
       // First opaque pixel in priority order wins the object layer.
       let mut obj: Option<(u8, u8)> = None; // (color, flags)
       for &sel in ord.iter().take(nord) {
@@ -728,9 +750,11 @@ mod tests {
     mem.write(reg::LCDC, 0x91);
     mem.write(reg::BGP, 0xE4);
     run_lines(&mut ppu, &mut mem, 10);
-    assert!(ppu.framebuffer.pixels[..10 * 160]
-      .iter()
-      .all(|&p| p == 0x7FFF));
+    assert!(
+      ppu.framebuffer.pixels[..10 * 160]
+        .iter()
+        .all(|&p| p == 0x7FFF)
+    );
   }
 
   #[test]
@@ -854,7 +878,7 @@ mod tests {
     let mut ppu = PPU::new();
     let mut mem = sprite_mem();
     mem.write(reg::LCDC, 0x97); // + 8x16 sprites
-                                // Odd index pairs down: top = tile 0 (white), bottom = tile 1.
+    // Odd index pairs down: top = tile 0 (white), bottom = tile 1.
     put_sprite(&mut mem, 0, 0, 0, 1, 0);
     run_lines(&mut ppu, &mut mem, 16);
     assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
@@ -891,7 +915,7 @@ mod tests {
     ppu.tick(TCycles(204), &mut mem);
     assert_eq!(mem.read(reg::STAT) & 0x03, 2); // line 1, dot 0
     assert_eq!(mem.read(reg::LY), 1); // LY advanced
-                                      // VBL lines read mode 1.
+    // VBL lines read mode 1.
     run_lines(&mut ppu, &mut mem, 143);
     assert_eq!(mem.read(reg::LY), 144);
     assert_eq!(mem.read(reg::STAT) & 0x03, 1);
@@ -933,10 +957,63 @@ mod tests {
     ppu.tick(TCycles(251), &mut mem); // dot 252: mode 0
     assert_eq!(mem.read(reg::STAT) & 0x03, 0);
     assert_eq!(mem.interrupt_flags() & 0x02, 0x02); // edge fired
-                                                    // Level held, no new edge: clear IF, tick within mode 0, stays clear.
+    // Level held, no new edge: clear IF, tick within mode 0, stays clear.
     mem.clear_interrupts();
     ppu.tick(TCycles(1), &mut mem);
     assert_eq!(mem.interrupt_flags() & 0x02, 0);
+  }
+
+  /// Regression test for the Crystal staircase/menu white screen: with
+  /// LCDC bit 7 clear the PPU must not advance the scanline counter or
+  /// raise interrupts. Hardware freezes it, and a game that blanks the
+  /// screen for a map load then polls LY hangs if we keep ticking.
+  /// Pan Docs LCDC: setting bit 7 to 0 "turns both [LCD and PPU] off",
+  /// and on that transition "LY is reset to 0".
+  #[test]
+  fn lcd_off_freezes_line_counter_and_raises_no_interrupts() {
+    let mut ppu = PPU::new();
+    let mut mem = Memory::new();
+    mem.write(reg::LCDC, 0x91); // LCD on
+    mem.clear_interrupts();
+    // Run into the middle of a frame, so LY is mid-scanline.
+    run_lines(&mut ppu, &mut mem, 60);
+    assert!(mem.read(reg::LY) > 0);
+
+    // Blank the screen the way a map-load fade does, then run what would
+    // be several whole frames of PPU time.
+    mem.write(reg::LCDC, 0x11); // LCD off, everything else unchanged
+    mem.clear_interrupts();
+    run_lines(&mut ppu, &mut mem, 400);
+
+    // LY stays reset to 0 and the PPU requested no interrupt.
+    assert_eq!(mem.read(reg::LY), 0);
+    assert_eq!(ppu.line, 0);
+    assert_eq!(mem.interrupt_flags(), 0);
+
+    // VBLANK must also stop arriving: a stray VBLANK mid-transition
+    // re-enters the game's VBLANK handler on top of a running one (this
+    // is what corrupted Crystal's sound-engine channel cursor).
+    run_lines(&mut ppu, &mut mem, 154);
+    assert_eq!(mem.interrupt_flags() & 0x01, 0);
+  }
+
+  /// The PPU restarts the frame from line 0 when the LCD is switched
+  /// back on, rather than resuming from wherever it froze.
+  #[test]
+  fn lcd_back_on_starts_a_fresh_frame() {
+    let mut ppu = PPU::new();
+    let mut mem = checker_mem();
+    mem.clear_interrupts();
+    mem.write(reg::LCDC, 0x00); // off
+    run_lines(&mut ppu, &mut mem, 100);
+    assert_eq!(mem.read(reg::LY), 0);
+
+    mem.write(reg::LCDC, 0x91); // back on
+    run_lines(&mut ppu, &mut mem, 8);
+    // The line counter advances again once the LCD is re-enabled, and
+    // line 0's pixel is re-rendered from the (white) tile at screen (0,0).
+    assert_eq!(mem.read(reg::LY), 8);
+    assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
   }
 
   #[test]
@@ -1125,7 +1202,7 @@ mod tests {
     dmg.write(reg::LCDC, 0x93);
     dmg.write(reg::BGP, 0xE4); // BGP identity
     dmg.write(reg::OBP0, 0xE4); // OBP0 identity
-                                // All-zero flags are the point here, so put_sprite with flags 0.
+    // All-zero flags are the point here, so put_sprite with flags 0.
     put_sprite(&mut dmg, 0, 8, 8, 1, 0x00);
     run_lines(&mut ppu, &mut dmg, 16);
     // Sprite draws over the black checker pixel; the bank-1 attribute

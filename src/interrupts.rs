@@ -27,8 +27,16 @@ impl Interrupts {
   /// highest priority, and Bit 4 (Joypad) has the lowest." The order is
   /// the bit position, NOT the order the devices raised their requests,
   /// so the CPU can pick VBLANK over a joypad interrupt that fired
-  /// earlier. Each vector is a slot in the fixed low-memory interrupt
-  /// table, spaced eight bytes apart ($40/$48/$50/$58/$60).
+  /// earlier. The five vectors are the fixed low-memory interrupt table
+  /// slots at $40/$48/$50/$58/$60.
+  ///
+  /// These are the addresses the CPU jumps to on dispatch; Pan Docs'
+  /// prose and memory map agree on them. Genuine GB ROMs put their
+  /// handlers there (Pokemon Crystal's VBLANK handler is at $40 =
+  /// `JP $0283`, its STAT handler at $48 = `JP $0552`); the RST slots
+  /// at $08/$10/$18/$20/$28 hold unrelated utility code. Dispatch to an
+  /// RST slot and a game's interrupt lands in data, so the slot choice
+  /// is a hardware fact, not a per-ROM option.
   pub(crate) const VECTORS: [(Self, u16); 5] = [
     (Self::VBLANK, 0x40),
     (Self::STAT, 0x48),
