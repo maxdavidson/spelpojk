@@ -7,7 +7,7 @@
 //! [`Control`] (pause/step/screenshot/quit). All locks are held for
 //! microseconds; poisoning is treated as fatal like elsewhere.
 
-use spelpojk::instr::Instruction;
+use spelpojk::disassemble;
 use spelpojk::{CpuRegs, Engine, MapperState};
 use std::sync::Mutex;
 
@@ -191,15 +191,15 @@ pub fn snapshot(
     let op = emu.read(pc);
     let o1 = emu.read(pc.wrapping_add(1));
     let o2 = emu.read(pc.wrapping_add(2));
-    let instr = Instruction::decode(op, [o1, o2]);
+    let dis = disassemble([op, o1, o2]);
     // Only the bytes this instruction actually occupies.
-    let bytes = match instr.size() {
+    let bytes = match dis.size() {
       1 => format!("{op:02X}"),
       2 => format!("{op:02X} {o1:02X}"),
       _ => format!("{op:02X} {o1:02X} {o2:02X}"),
     };
-    disasm.push(format!("#{pc:04X} {bytes:<8}  {instr}"));
-    pc = pc.wrapping_add(u16::from(instr.size()));
+    disasm.push(format!("#{pc:04X} {bytes:<8}  {}", dis.text()));
+    pc = pc.wrapping_add(u16::from(dis.size()));
   }
   let mut stack = [0u8; 32];
   for (i, b) in stack.iter_mut().enumerate() {

@@ -3,7 +3,7 @@
 //! Every one of the 512 opcodes (256 base + 256 CB) is pinned here:
 //! `decode` must produce the canonical Display text and size from the JSON.
 
-use spelpojk::instr::Instruction;
+use crate::instr::Instruction;
 
 // (op, sub, operand_bytes, expected_display, size)
 const TABLE: &[(u8, u8, [u8; 2], &str, u8)] = &[
@@ -528,14 +528,22 @@ fn opcode_reference_table() {
       operands[0] = *sub;
     }
     let instr = Instruction::decode(*op, operands);
-    assert_eq!(instr.size(), *size,
-      "size mismatch for op={op:#04x} sub={sub:#04x}");
-    assert_eq!(instr.to_string(), *expected,
-      "display mismatch for op={op:#04x} sub={sub:#04x}: got {instr}");
+    assert_eq!(
+      instr.size(),
+      *size,
+      "size mismatch for op={op:#04x} sub={sub:#04x}"
+    );
+    assert_eq!(
+      instr.to_string(),
+      *expected,
+      "display mismatch for op={op:#04x} sub={sub:#04x}: got {instr}"
+    );
     let encoded: Vec<u8> = instr.encoding().collect();
     let mut expected_bytes = vec![*op];
     expected_bytes.extend_from_slice(&operands[..*size as usize - 1]);
-    assert_eq!(encoded, expected_bytes,
-      "encode mismatch for op={op:#04x} sub={sub:#04x}");
+    assert_eq!(
+      encoded, expected_bytes,
+      "encode mismatch for op={op:#04x} sub={sub:#04x}"
+    );
   }
 }

@@ -571,6 +571,7 @@ impl fmt::Display for Instruction {
 ///
 /// Iterates without allocating, so programs assemble with
 /// `program.iter().flat_map(Instruction::encoding)`.
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub struct Encoding {
   bytes: [u8; 3],
@@ -578,6 +579,7 @@ pub struct Encoding {
   pos: u8,
 }
 
+#[cfg(test)]
 impl From<[u8; 1]> for Encoding {
   fn from(bytes: [u8; 1]) -> Self {
     Self {
@@ -588,6 +590,7 @@ impl From<[u8; 1]> for Encoding {
   }
 }
 
+#[cfg(test)]
 impl From<[u8; 2]> for Encoding {
   fn from(bytes: [u8; 2]) -> Self {
     Self {
@@ -598,6 +601,7 @@ impl From<[u8; 2]> for Encoding {
   }
 }
 
+#[cfg(test)]
 impl From<[u8; 3]> for Encoding {
   fn from(bytes: [u8; 3]) -> Self {
     Self {
@@ -608,6 +612,7 @@ impl From<[u8; 3]> for Encoding {
   }
 }
 
+#[cfg(test)]
 impl Iterator for Encoding {
   type Item = u8;
 
@@ -629,6 +634,7 @@ impl Iterator for Encoding {
 
 /// 3-bit register code shared by most families.
 /// Register index in opcode bit fields. Pure table, const-usable.
+#[cfg(test)]
 const fn reg_code(r: Reg8) -> u8 {
   match r {
     Reg8::B => 0,
@@ -643,6 +649,7 @@ const fn reg_code(r: Reg8) -> u8 {
 }
 
 /// 3-bit ALU operation code.
+#[cfg(test)]
 const fn alu_code(a: Alu) -> u8 {
   match a {
     Alu::Add => 0,
@@ -657,6 +664,7 @@ const fn alu_code(a: Alu) -> u8 {
 }
 
 /// 2-bit condition code.
+#[cfg(test)]
 const fn cond_code(c: Cond) -> u8 {
   match c {
     Cond::Nz => 0,
@@ -667,6 +675,7 @@ const fn cond_code(c: Cond) -> u8 {
 }
 
 /// 2-bit code for the LD/ADD/INC/DEC 16-bit families (no AF slot).
+#[cfg(test)]
 fn rr16_code(rr: Reg16) -> u8 {
   match rr {
     Reg16::BC => 0,
@@ -678,6 +687,7 @@ fn rr16_code(rr: Reg16) -> u8 {
 }
 
 /// 2-bit code for PUSH/POP (no SP slot).
+#[cfg(test)]
 fn stk_code(rr: Reg16) -> u8 {
   match rr {
     Reg16::BC => 0,
@@ -688,6 +698,7 @@ fn stk_code(rr: Reg16) -> u8 {
   }
 }
 
+#[cfg(test)]
 impl Instruction {
   /// Byte encoding, mirroring the `Display` arms one for one. Register
   /// combinations with no hardware encoding (e.g. `Push(SP)`,
@@ -924,5 +935,36 @@ mod tests {
         }
       }
     }
+  }
+}
+
+/// One decoded instruction as a debugger shows it: its text and length.
+pub struct Disassembly {
+  text: String,
+  size: u8,
+}
+
+impl Disassembly {
+  /// The mnemonic and operands, e.g. `LD A,$12`.
+  #[must_use]
+  pub fn text(&self) -> &str {
+    &self.text
+  }
+
+  /// Bytes the instruction occupies, opcode included.
+  #[must_use]
+  pub fn size(&self) -> u8 {
+    self.size
+  }
+}
+
+/// Decode the instruction at the start of `bytes`: the opcode followed by up
+/// to two operand bytes. Bytes past the instruction's length are ignored.
+#[must_use]
+pub fn disassemble(bytes: [u8; 3]) -> Disassembly {
+  let instr = Instruction::decode(bytes[0], [bytes[1], bytes[2]]);
+  Disassembly {
+    text: instr.to_string(),
+    size: instr.size(),
   }
 }

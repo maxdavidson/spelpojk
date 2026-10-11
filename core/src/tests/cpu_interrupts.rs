@@ -6,8 +6,8 @@
 //! `Engine::read`. Each vector handler is
 //! `LD A,mark; LD (mem),A; RETI` (6 bytes; vectors are 8 apart).
 
-use spelpojk::Engine;
-use spelpojk::instr::{Alu, Cond, Instruction, Reg8, Reg16};
+use crate::Engine;
+use crate::instr::{Alu, Cond, Instruction, Reg8, Reg16};
 
 /// Assemble a program into bytes.
 fn asm(program: &[Instruction]) -> Vec<u8> {

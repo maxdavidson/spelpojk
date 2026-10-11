@@ -10,8 +10,8 @@
 //! These tests pin that shape down so the fix (a back buffer that swaps in on
 //! VBlank, like an LCD latching its row drivers) has something to fail against.
 
-use spelpojk::Engine;
-use spelpojk::instr::{Instruction as I, Reg8};
+use crate::Engine;
+use crate::instr::{Instruction as I, Reg8};
 
 /// Assemble a program into bytes.
 fn asm(program: &[I]) -> Vec<u8> {

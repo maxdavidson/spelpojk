@@ -3,7 +3,7 @@
 //! Linear sweep from a CPU address (bank 0 fixed, or bank N for 0x4000+).
 //! For reverse-engineering game logic during debugging sessions.
 
-use spelpojk::instr::Instruction;
+use spelpojk::disassemble;
 
 fn main() {
   let args: Vec<String> = std::env::args().collect();
@@ -44,8 +44,8 @@ fn main() {
     let op = byte_at(pc);
     let o1 = byte_at(pc.wrapping_add(1));
     let o2 = byte_at(pc.wrapping_add(2));
-    let instr = Instruction::decode(op, [o1, o2]);
-    eprintln!("{pc:04X}: {op:02X} {o1:02X} {o2:02X}  {instr}");
-    pc = pc.wrapping_add(u16::from(instr.size()));
+    let dis = disassemble([op, o1, o2]);
+    eprintln!("{pc:04X}: {op:02X} {o1:02X} {o2:02X}  {}", dis.text());
+    pc = pc.wrapping_add(u16::from(dis.size()));
   }
 }

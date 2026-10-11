@@ -5,7 +5,7 @@ Source of truth: lmmendes/game-boy-opcodes (pastraiser.com data).
 
 Outputs:
   tools/opcode_table.txt    human-readable reference (512 entries)
-  core/tests/opcode_reference.rs integration test pinning decode() + size() + Display
+  core/src/tests/opcode_reference.rs integration test pinning decode() + size() + Display
   tools/generated_decode.rs Rust match arms for Instruction::decode
 
 Run: python3 tools/gen_opcodes.py
@@ -284,14 +284,14 @@ for i, (op, sub, t, size, _) in enumerate(entries):
 with open(os.path.join(ROOT, "tools", "opcode_table.txt"), "w") as f:
     f.write("\n".join(lines) + "\n")
 
-# ---- emit core/tests/opcode_reference.rs --------------------------------------
+# ---- emit core/src/tests/opcode_reference.rs --------------------------------------
 ref = []
 ref.append('//! Reference table generated from `tools/opcodes.json` — do not edit by hand.')
 ref.append('//! Regenerate with: `python3 tools/gen_opcodes.py`')
 ref.append('//! Every one of the 512 opcodes (256 base + 256 CB) is pinned here:')
 ref.append('//! `decode` must produce the canonical Display text and size from the JSON.')
 ref.append("")
-ref.append("use spelpojk::instr::Instruction;")
+ref.append("use crate::instr::Instruction;")
 ref.append("")
 ref.append("// (op, sub, operand_bytes, expected_display, size)")
 ref.append("const TABLE: &[(u8, u8, [u8; 2], &str, u8)] = &[")

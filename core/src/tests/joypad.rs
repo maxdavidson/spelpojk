@@ -4,9 +4,9 @@
 //! Programs are assembled from `Instruction` values (see `instr.rs`);
 //! results are observed in WRAM through `Engine::read`.
 
-use spelpojk::Button;
-use spelpojk::Engine;
-use spelpojk::instr::{Alu, Cond, Instruction as I, Reg8, Reg16};
+use crate::Button;
+use crate::Engine;
+use crate::instr::{Alu, Cond, Instruction as I, Reg8, Reg16};
 
 /// Assemble a program into bytes.
 fn asm(program: &[I]) -> Vec<u8> {

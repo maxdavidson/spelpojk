@@ -23,7 +23,7 @@ mod bus;
 mod cartridge;
 mod cpu;
 mod engine;
-pub mod instr;
+mod instr;
 mod interrupts;
 mod joypad;
 mod mem;
@@ -32,7 +32,11 @@ mod serial;
 mod time;
 mod timer;
 
+#[cfg(test)]
+mod tests;
+
 pub use cartridge::{CartridgeError, ColorGameBoy, MapperState, RealTimeClock};
+pub use instr::{Disassembly, disassemble};
 pub use engine::{
   CpuRegs, Engine, EngineOptions, SaveState, SaveStateError, SystemMode,
 };
