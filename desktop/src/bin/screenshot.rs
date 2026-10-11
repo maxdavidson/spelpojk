@@ -80,9 +80,11 @@ fn main() {
     }
     emu.tick_cycles(FRAME_CYCLES);
     if frame % every == 0 {
-      let fb = emu.framebuffer();
-      let mut rgb = Vec::with_capacity(fb.pixels.len() * 3);
-      for &pixel in &fb.pixels {
+      // The completed frame: taken after a whole frame of emulation, so the
+      // buffer has just been swapped in and cannot be half-drawn.
+      let fb = emu.completed_frame();
+      let mut rgb = Vec::with_capacity(fb.len() * 3);
+      for &pixel in fb {
         rgb.extend_from_slice(&to_rgb(pixel));
       }
       let path = format!("{}-{:04}.png", args[4], frame);

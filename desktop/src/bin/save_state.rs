@@ -513,9 +513,9 @@ fn main() {
         }
         emu.tick_cycles(154 * 456);
         if frame % every == 0 {
-          let fb = emu.framebuffer();
-          let mut rgb = Vec::with_capacity(fb.pixels.len() * 3);
-          for &pixel in &fb.pixels {
+          let fb = emu.completed_frame();
+          let mut rgb = Vec::with_capacity(fb.len() * 3);
+          for &pixel in fb {
             rgb.extend_from_slice(&to_rgb(pixel));
           }
           let path = format!("{out_prefix}-{frame:04}.png");

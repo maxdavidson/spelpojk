@@ -12,9 +12,9 @@
 //!   playback without per-frame allocation, use
 //!   [`Engine::audio_frames_available`] + [`Engine::copy_audio_stereo`]
 //!   + [`Engine::consume_audio`] instead: one host copy, zero core churn.
-//! - Time: the MBC3 RTC defaults to a frozen clock on wasm32 (no OS
-//!   clock). Drive it from `performance.now()` with
-//!   [`Engine::set_time_seconds`].
+//! - Time: the MBC3 real-time clock reads the browser's own wall clock via
+//!   `Date::now()` (see [`JsClock`]), so RTC games keep real time with no
+//!   frontend involvement.
 //! - Battery RAM travels as plain bytes ([`Engine::save_battery`],
 //!   [`Engine::load_battery`]); persistence (`IndexedDB`,
 //!   `localStorage`) is the frontend's job.
@@ -37,22 +37,29 @@ const BUTTONS: [spelpojk::Button; 8] = [
 /// One emulated frame: 154 lines x 456 T-cycles.
 const FRAME_CYCLES: u64 = 154 * 456;
 
-/// Host-driven wall clock (seconds in an arbitrary epoch; only
-/// differences reach the MBC3 RTC).
-struct HostClock {
-  now: std::sync::Arc<std::sync::Mutex<u32>>,
-}
+/// Wall clock read straight from JS: the MBC3 real-time clock keeps real
+/// time in the browser without the frontend having to drive it.
+///
+/// `Date::now()` is milliseconds since the UNIX epoch, so this is the web
+/// counterpart of the desktop frontend's `SystemClock` — the same
+/// wall-clock source, one layer lower. Sampling it on demand rather than
+/// on a timer matters: the mapper only asks when the game touches an RTC
+/// register, so a suspended tab costs nothing, and there is no interval to
+/// drift against the APU.
+struct JsClock;
 
-impl spelpojk::RealTimeClock for HostClock {
+impl spelpojk::RealTimeClock for JsClock {
   fn current_seconds(&self) -> u32 {
-    *self.now.lock().expect("host clock lock must not fail")
+    // The core saturates when subtracting, so a clock that jumps backwards
+    // (NTP correction, user changing the date) is treated as no time
+    // passing rather than as an underflow.
+    (js_sys::Date::now() / 1000.0) as u32
   }
 }
 
 #[wasm_bindgen]
 pub struct Engine {
   inner: spelpojk::Engine,
-  time: std::sync::Arc<std::sync::Mutex<u32>>,
 }
 
 #[wasm_bindgen]
@@ -67,21 +74,63 @@ impl Engine {
   pub fn new(rom: &[u8]) -> Result<Engine, String> {
     let mut inner =
       spelpojk::Engine::try_new(rom.to_vec()).map_err(|e| e.to_string())?;
-    let time = std::sync::Arc::new(std::sync::Mutex::new(0));
-    inner.set_clock(Box::new(HostClock { now: time.clone() }));
-    Ok(Self { inner, time })
+    inner.set_clock(Box::new(JsClock));
+    Ok(Self { inner })
   }
 
-  /// Advance one 60 fps frame.
+  /** Advance one 60 fps frame. */
   pub fn step_frame(&mut self) {
     self.inner.tick_cycles(FRAME_CYCLES);
   }
 
-  /// Copy the 160x144 BGR555 framebuffer into `out` (must hold at
-  /// least `23_040` entries). Returns entries written, or 0 when `out`
-  /// is too short.
-  pub fn copy_frame_bgr555(&self, out: &mut [u16]) -> usize {
-    let pixels = &self.inner.framebuffer().pixels;
+  /// Advance emulation by at least `cycles` T-cycles, and return how many
+  /// actually ran.
+  ///
+  /// The pacing hook: a frontend that measures elapsed wall-clock time and
+  /// converts it into master clocks (4 194 304 per second) stays at hardware
+  /// speed whatever the display's refresh rate, instead of tying game speed
+  /// to `requestAnimationFrame`'s cadence. The core runs whole instructions,
+  /// so the returned count can overshoot slightly; a caller carrying the
+  /// remainder forward is unaffected.
+  ///
+  /// `u32` rather than the core's `u64`: it reaches past 1 000 seconds of
+  /// emulation, so a frontend that wants more than that calls again rather
+  /// than passing a `BigInt` (which the JS side cannot use without conversion
+  /// on every call, and it paces the loop once per animation frame).
+  pub fn tick_cycles(&mut self, cycles: u32) -> u32 {
+    u32::try_from(self.inner.tick_cycles(u64::from(cycles))).unwrap_or(u32::MAX)
+  }
+
+  /// Advance until the PPU finishes a frame, or until `max_cycles` elapse.
+  /// Returns the T-cycles actually run.
+  ///
+  /// Use this rather than `tick_cycles` when the goal is to *present*: it
+  /// returns at the frame boundary, where the published framebuffer has just
+  /// been swapped in as a whole frame, instead of at whatever instant a
+  /// wall-clock budget happened to run out.
+  ///
+  /// The bound is required because there is nothing to wait for when the LCD
+  /// is off — the PPU neither renders nor publishes — so waiting for a frame
+  /// would never return.
+  pub fn tick_to_vblank(&mut self, max_cycles: u32) -> u32 {
+    u32::try_from(self.inner.tick_to_vblank(u64::from(max_cycles))).unwrap_or(u32::MAX)
+  }
+
+  /// Completed frames since power-on. Advancing by one means a whole new
+  /// frame is available to present.
+  pub fn frames_completed(&self) -> u32 {
+    self.inner.frames_completed() as u32
+  }
+
+  /// Copy the last *complete* frame (160x144 BGR555) into `out` (must hold
+  /// at least 23_040 entries). Returns entries written, or 0 when `out` is
+  /// too short.
+  ///
+  /// This is the frame to present. See the module comment on double
+  /// buffering: the buffer `tick_cycles` writes to is still being drawn and
+  /// holding a half-old, half-new image mid-frame, which is what tears.
+  pub fn copy_completed_frame_bgr555(&self, out: &mut [u16]) -> usize {
+    let pixels = self.inner.completed_frame();
     if out.len() < pixels.len() {
       return 0;
     }
@@ -89,11 +138,11 @@ impl Engine {
     pixels.len()
   }
 
-  /// Freshly allocated 160x144 RGBA copy (upload into `ImageData`).
-  /// Expands BGR555 the same way the desktop frontend does.
-  pub fn frame_rgba(&self) -> Vec<u8> {
+  /// Freshly allocated 160x144 RGBA copy of the last complete frame (upload
+  /// into `ImageData`). Expands BGR555 the same way the desktop frontend does.
+  pub fn completed_frame_rgba(&self) -> Vec<u8> {
     let mut rgba = Vec::with_capacity(160 * 144 * 4);
-    for pixel in &self.inner.framebuffer().pixels {
+    for pixel in self.inner.completed_frame() {
       // 5-bit channels widened exactly; every value fits `u8`.
       let r5 = u8::try_from(pixel & 0x1F).unwrap_or(0x1F);
       let g5 = u8::try_from((pixel >> 5) & 0x1F).unwrap_or(0x1F);
@@ -140,17 +189,6 @@ impl Engine {
   /// Call after [`Engine::copy_audio_stereo`] once the host owns the data.
   pub fn consume_audio(&mut self, frames: usize) {
     self.inner.consume_audio(frames);
-  }
-
-  /// Advance the host-driven RTC clock (e.g. from `performance.now`).
-  /// Pass whole seconds; only differences matter to the MBC3 RTC.
-  ///
-  /// # Panics
-  ///
-  /// Panics if the clock mutex is poisoned (only after another thread
-  /// panicked while holding it, which never happens in practice).
-  pub fn set_time_seconds(&mut self, seconds: u32) {
-    *self.time.lock().expect("host clock lock must not fail") = seconds;
   }
 
   /// Rumble motor state (MBC5 rumble carts only). Poll per frame;

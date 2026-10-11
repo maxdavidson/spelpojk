@@ -461,7 +461,7 @@ impl DbgApp {
 
   fn screenshot(&mut self) {
     std::fs::create_dir_all("screenshots").ok();
-    for (i, pixel) in self.emu.framebuffer().pixels.iter().enumerate() {
+    for (i, pixel) in self.emu.completed_frame().iter().enumerate() {
       let expand = |c: u16| (((c << 3) | (c >> 2)) & 0xFF) as u8;
       self.shot[i * 3] = expand(pixel & 0x1F);
       self.shot[i * 3 + 1] = expand((pixel >> 5) & 0x1F);
@@ -527,10 +527,7 @@ impl ApplicationHandler for DbgApp {
           // between the two and the surface would show a frame that
           // was never the one requested.
           if window.is_minimized() != Some(true) {
-            video::blit_bgr555(
-              pixels.frame_mut(),
-              &self.emu.framebuffer().pixels,
-            );
+            video::blit_bgr555(pixels.frame_mut(), self.emu.completed_frame());
             if pixels.render().is_err() {
               elwt.exit();
             }
