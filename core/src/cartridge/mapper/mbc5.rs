@@ -2,10 +2,10 @@ use super::Mapper;
 
 #[derive(Default)]
 pub struct Mbc5 {
-  pub(crate) rom_low: u8,
-  pub(crate) rom_high: bool,
-  pub(crate) ram_bank: u8,
-  pub(crate) ram_enabled: bool,
+  rom_low: u8,
+  rom_high: bool,
+  ram_bank: u8,
+  ram_enabled: bool,
 }
 
 impl Mbc5 {

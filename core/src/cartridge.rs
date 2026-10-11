@@ -31,8 +31,8 @@ pub enum CartridgeError {
 
 pub struct Cartridge<'a> {
   rom: Cow<'a, [u8]>,
-  pub(crate) ram: Box<[u8]>,
-  pub(crate) mapper: AnyMapper,
+  ram: Box<[u8]>,
+  mapper: AnyMapper,
 }
 
 impl<'a> Cartridge<'a> {

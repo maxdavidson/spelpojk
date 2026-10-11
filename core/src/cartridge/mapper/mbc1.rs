@@ -2,7 +2,7 @@ use super::Mapper;
 
 #[derive(Default)]
 pub struct Mbc1 {
-  pub(crate) low_bank: u8,
+  low_bank: u8,
   /// The single secondary 2-bit register ($4000-$5FFF). One latch,
   /// reinterpreted by MODE at access time — not two latches chosen at
   /// write time. Pan Docs MBC1 "Banking Mode Select": the mode
@@ -10,9 +10,9 @@ pub struct Mbc1 {
   /// register", and "the program may freely switch between the two
   /// modes at any time" — which only works if the value survives the
   /// switch (a write-time split strands it in the inactive latch).
-  pub(crate) bank2: u8,
-  pub(crate) ram_mode: bool,
-  pub(crate) ram_enabled: bool,
+  bank2: u8,
+  ram_mode: bool,
+  ram_enabled: bool,
 }
 
 impl Mbc1 {

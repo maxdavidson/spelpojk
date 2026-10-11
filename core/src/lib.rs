@@ -36,9 +36,10 @@ mod timer;
 mod tests;
 
 pub use cartridge::{CartridgeError, ColorGameBoy, MapperState, RealTimeClock};
-pub use instr::{Disassembly, disassemble};
+pub use cpu::CpuRegs;
 pub use engine::{
-  CpuRegs, Engine, EngineOptions, SaveState, SaveStateError, SystemMode,
+  Engine, EngineOptions, SaveState, SaveStateError, SystemMode,
 };
+pub use instr::{Disassembly, disassemble};
 pub use joypad::Button;
 pub use ppu::DMG_GRAY;

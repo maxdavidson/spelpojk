@@ -14,7 +14,6 @@ use crate::serial::SerialSaveState;
 use crate::timer::TimerSaveState;
 
 use crate::apu::APU;
-use crate::apu::APUOptions;
 use crate::bus::Bus;
 use crate::cartridge::Cartridge;
 use crate::cartridge::CartridgeHeader;
@@ -22,6 +21,7 @@ use crate::cartridge::{
   CartridgeError, ColorGameBoy, MapperState, RealTimeClock,
 };
 use crate::cpu::CPU;
+use crate::cpu::CpuRegs;
 use crate::joypad::Button;
 use crate::joypad::Joypad;
 use crate::mem::Memory;
@@ -61,108 +61,6 @@ pub enum SystemMode {
 }
 
 /// Snapshot of CPU registers (see [`Engine::cpu_regs`]).
-#[derive(Clone, Copy, Debug)]
-pub struct CpuRegs {
-  /// Program counter.
-  pc: u16,
-  /// Stack pointer.
-  sp: u16,
-  /// Accumulator.
-  a: u8,
-  /// Flags (`Z N H C` in bits 7-4).
-  f: u8,
-  /// Register B.
-  b: u8,
-  /// Register C.
-  c: u8,
-  /// Register D.
-  d: u8,
-  /// Register E.
-  e: u8,
-  /// Register H.
-  h: u8,
-  /// Register L.
-  l: u8,
-  /// Interrupt master enable.
-  ime: bool,
-  /// CPU halted.
-  halt: bool,
-}
-
-impl CpuRegs {
-  /// The `pc` register.
-  #[inline]
-  pub fn pc(&self) -> u16 {
-    self.pc
-  }
-
-  /// The `sp` register.
-  #[inline]
-  pub fn sp(&self) -> u16 {
-    self.sp
-  }
-
-  /// The `a` register.
-  #[inline]
-  pub fn a(&self) -> u8 {
-    self.a
-  }
-
-  /// The `f` register.
-  #[inline]
-  pub fn f(&self) -> u8 {
-    self.f
-  }
-
-  /// The `b` register.
-  #[inline]
-  pub fn b(&self) -> u8 {
-    self.b
-  }
-
-  /// The `c` register.
-  #[inline]
-  pub fn c(&self) -> u8 {
-    self.c
-  }
-
-  /// The `d` register.
-  #[inline]
-  pub fn d(&self) -> u8 {
-    self.d
-  }
-
-  /// The `e` register.
-  #[inline]
-  pub fn e(&self) -> u8 {
-    self.e
-  }
-
-  /// The `h` register.
-  #[inline]
-  pub fn h(&self) -> u8 {
-    self.h
-  }
-
-  /// The `l` register.
-  #[inline]
-  pub fn l(&self) -> u8 {
-    self.l
-  }
-
-  /// The `ime` register.
-  #[inline]
-  pub fn ime(&self) -> bool {
-    self.ime
-  }
-
-  /// The `halt` register.
-  #[inline]
-  pub fn halt(&self) -> bool {
-    self.halt
-  }
-}
-
 impl Engine {
   /// Builds an engine from a ROM image.
   ///
@@ -205,7 +103,7 @@ impl Engine {
       cpu: CPU::new_in_mode(mode),
       ppu: PPU::new(),
       joypad: Joypad::new(),
-      apu: APU::new(APUOptions { mode }),
+      apu: APU::new(mode),
       timer: Timer::new(),
       serial: Serial::new(),
       cartridge,
@@ -222,20 +120,7 @@ impl Engine {
   /// Snapshot of CPU registers for debuggers (read-only, no side
   /// effects). Powers the desktop TUI's register pane.
   pub fn cpu_regs(&self) -> CpuRegs {
-    CpuRegs {
-      pc: self.cpu.pc,
-      sp: self.cpu.sp,
-      a: self.cpu.a,
-      f: self.cpu.f.bits(),
-      b: self.cpu.b,
-      c: self.cpu.c,
-      d: self.cpu.d,
-      e: self.cpu.e,
-      h: self.cpu.h,
-      l: self.cpu.l,
-      ime: self.cpu.ime,
-      halt: self.cpu.halt,
-    }
+    self.cpu.regs()
   }
 
   pub fn header(&self) -> CartridgeHeader<'_> {
@@ -267,14 +152,8 @@ impl Engine {
       // One instruction per iteration, reported in whole M-cycles and
       // expanded to T-cycles for the subsystems. The bus borrows end
       // with the call, freeing the devices to tick.
-      let cycles = cpu.tick(&mut Bus {
-        joypad,
-        apu,
-        timer,
-        serial,
-        cartridge,
-        mem,
-      });
+      let cycles =
+        cpu.tick(&mut Bus::new(joypad, apu, timer, serial, cartridge, mem));
       // Double speed halves the T-cycles an M-cycle occupies, so the
       // master-clock subsystems see less time per instruction while
       // the CPU executes twice as many. The timer hangs off the CPU
@@ -300,15 +179,8 @@ impl Engine {
           mem.finish_gdma();
         } else {
           for j in 0..16u16 {
-            let byte = Bus {
-              joypad,
-              apu,
-              timer,
-              serial,
-              cartridge,
-              mem,
-            }
-            .read(src.wrapping_add(j));
+            let byte = Bus::new(joypad, apu, timer, serial, cartridge, mem)
+              .read(src.wrapping_add(j));
             mem.write(dst.wrapping_add(j), byte);
           }
           mem.advance_hdma_block();
@@ -356,64 +228,29 @@ impl Engine {
     let mut seen: Vec<(u16, u16)> = Vec::new();
 
     for _ in 0..count {
-      let pc_start = cpu.pc;
+      let pc_start = cpu.regs().pc();
 
       // Decode the instruction we are about to run so we can label it.
       // Read the opcode and operands through a read-only bus borrow, then
       // drop it before the mutable tick below.
-      let op = Bus {
-        joypad,
-        apu,
-        timer,
-        serial,
-        cartridge,
-        mem,
-      }
-      .read(pc_start);
-      let o1 = Bus {
-        joypad,
-        apu,
-        timer,
-        serial,
-        cartridge,
-        mem,
-      }
-      .read(pc_start.wrapping_add(1));
-      let o2 = Bus {
-        joypad,
-        apu,
-        timer,
-        serial,
-        cartridge,
-        mem,
-      }
-      .read(pc_start.wrapping_add(2));
+      let op =
+        Bus::new(joypad, apu, timer, serial, cartridge, mem).read(pc_start);
+      let o1 = Bus::new(joypad, apu, timer, serial, cartridge, mem)
+        .read(pc_start.wrapping_add(1));
+      let o2 = Bus::new(joypad, apu, timer, serial, cartridge, mem)
+        .read(pc_start.wrapping_add(2));
       let instr = crate::instr::Instruction::decode(op, [o1, o2]);
 
-      let iflag = Bus {
-        joypad,
-        apu,
-        timer,
-        serial,
-        cartridge,
-        mem,
-      }
-      .read(0xFF0F);
-      let ie = Bus {
-        joypad,
-        apu,
-        timer,
-        serial,
-        cartridge,
-        mem,
-      }
-      .read(0xFFFF);
+      let iflag =
+        Bus::new(joypad, apu, timer, serial, cartridge, mem).read(0xFF0F);
+      let ie =
+        Bus::new(joypad, apu, timer, serial, cartridge, mem).read(0xFFFF);
       let pending = iflag & ie & 0x1F;
 
       // HALT stall: with no pending interrupt the CPU burns one M-cycle per
       // tick without moving PC -- an infinite hang. Report and stop rather
       // than printing the same line forever.
-      if cpu.halt && pending == 0 {
+      if cpu.regs().halt() && pending == 0 {
         let _ = writeln!(
           out,
           "{:>4}: HALT (stalled, no pending interrupt) IF={:02X} IE={:02X}",
@@ -422,18 +259,13 @@ impl Engine {
         break;
       }
 
-      let ime_before = cpu.ime;
-      let cycles = cpu.tick(&mut Bus {
-        joypad,
-        apu,
-        timer,
-        serial,
-        cartridge,
-        mem,
-      });
+      let ime_before = cpu.regs().ime();
+      let cycles =
+        cpu.tick(&mut Bus::new(joypad, apu, timer, serial, cartridge, mem));
 
-      let pc_end = cpu.pc;
-      let sp_end = cpu.sp;
+      let after = cpu.regs();
+      let pc_end = after.pc();
+      let sp_end = after.sp();
       let fallthrough = pc_start.wrapping_add(u16::from(instr.size()));
       // IME was set and the PC jumped to a vector without matching the
       // instruction's natural fallthrough -> an interrupt was serviced.
@@ -446,14 +278,14 @@ impl Engine {
         pc_start,
         instr,
         cycles.0,
-        cpu.a,
-        cpu.f.bits(),
-        (u16::from(cpu.b) << 8) | u16::from(cpu.c),
-        (u16::from(cpu.d) << 8) | u16::from(cpu.e),
-        (u16::from(cpu.h) << 8) | u16::from(cpu.l),
+        after.a(),
+        after.f(),
+        (u16::from(after.b()) << 8) | u16::from(after.c()),
+        (u16::from(after.d()) << 8) | u16::from(after.e()),
+        (u16::from(after.h()) << 8) | u16::from(after.l()),
         sp_end,
-        cpu.ime,
-        cpu.halt,
+        after.ime(),
+        after.halt(),
         iflag,
         ie,
         if interrupted {
@@ -571,14 +403,8 @@ impl Engine {
       }
       // Same one-instruction clock as `tick_cycles`, inlined so the borrow
       // split above still holds.
-      let cycles = cpu.tick(&mut Bus {
-        joypad,
-        apu,
-        timer,
-        serial,
-        cartridge,
-        mem,
-      });
+      let cycles =
+        cpu.tick(&mut Bus::new(joypad, apu, timer, serial, cartridge, mem));
       let speed = mem.speed();
       let t = cycles.as_t(speed);
 
@@ -593,15 +419,8 @@ impl Engine {
           mem.finish_gdma();
         } else {
           for j in 0..16u16 {
-            let byte = Bus {
-              joypad,
-              apu,
-              timer,
-              serial,
-              cartridge,
-              mem,
-            }
-            .read(src.wrapping_add(j));
+            let byte = Bus::new(joypad, apu, timer, serial, cartridge, mem)
+              .read(src.wrapping_add(j));
             mem.write(dst.wrapping_add(j), byte);
           }
           mem.advance_hdma_block();
@@ -634,15 +453,7 @@ impl Engine {
       mem,
       ..
     } = self;
-    Bus {
-      joypad,
-      apu,
-      timer,
-      serial,
-      cartridge,
-      mem,
-    }
-    .write(address, value);
+    Bus::new(joypad, apu, timer, serial, cartridge, mem).write(address, value);
   }
 
   /// Cartridge RAM snapshot for hosts that persist it themselves
@@ -676,7 +487,7 @@ impl Engine {
   /// registers". Reported rather than acted on: the core holds no
   /// opinion about what the registers mean.
   pub fn debug_magic_breakpoints(&self) -> u64 {
-    self.cpu.magic
+    self.cpu.magic()
   }
 
   /// Live mapper bank selection for debuggers (see [`MapperState`]).
@@ -695,15 +506,7 @@ impl Engine {
       mem,
       ..
     } = self;
-    Bus {
-      joypad,
-      apu,
-      timer,
-      serial,
-      cartridge,
-      mem,
-    }
-    .read(address)
+    Bus::new(joypad, apu, timer, serial, cartridge, mem).read(address)
   }
 }
 

@@ -22,14 +22,14 @@ use std::debug_assert_matches;
 ///   TAC 10: 65536 Hz  (every 64 T)
 ///   TAC 11: 16384 Hz  (every 256 T)
 pub(crate) struct Timer {
-  pub(crate) div: u8,
-  pub(crate) tima: u8,
-  pub(crate) tma: u8,
-  pub(crate) tac: u8,
+  div: u8,
+  tima: u8,
+  tma: u8,
+  tac: u8,
   /// Fractional cycle count toward the next DIV increment.
-  pub(crate) div_cycles: u32,
+  div_cycles: u32,
   /// Fractional cycle count toward the next TIMA increment.
-  pub(crate) tima_cycles: u32,
+  tima_cycles: u32,
 }
 
 impl Timer {

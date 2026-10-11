@@ -30,27 +30,27 @@ impl Cond {
 }
 
 pub struct CPU {
-  pub a: u8,
-  pub f: Flags,
-  pub b: u8,
-  pub c: u8,
-  pub d: u8,
-  pub e: u8,
-  pub h: u8,
-  pub l: u8,
-  pub sp: u16,
-  pub pc: u16,
-  pub(crate) ime: bool,
-  pub(crate) ime_pending: bool,
-  pub(crate) halt: bool,
+  a: u8,
+  f: Flags,
+  b: u8,
+  c: u8,
+  d: u8,
+  e: u8,
+  h: u8,
+  l: u8,
+  sp: u16,
+  pc: u16,
+  ime: bool,
+  ime_pending: bool,
+  halt: bool,
   /// Set when HALT executes with IME=0 and an interrupt pending: the
   /// next fetch doesn't advance PC (HALT bug).
-  pub(crate) halt_bug: bool,
+  halt_bug: bool,
   /// Count of magic breakpoints executed. `ld b,b` is a no-op real code
   /// never emits, so Mooneye's test suite uses it to signal "the test is
   /// over, read the registers". Counting it here keeps the core free of
   /// any frontend-specific notion.
-  pub(crate) magic: u64,
+  magic: u64,
 }
 
 /// Shift direction for the barrel shifter ([`CPU::rot`]).
@@ -63,7 +63,7 @@ enum RotDir {
 #[cfg(test)]
 mod stop_speed {
   use super::*;
-  use crate::apu::{APU, APUOptions};
+  use crate::apu::APU;
   use crate::cartridge::Cartridge;
   use crate::joypad::Joypad;
   use crate::mem::Memory;
@@ -87,16 +87,16 @@ mod stop_speed {
     let mem = Box::leak(Box::new(Memory::new_in_mode(SystemMode::Cgb)));
     mem.write(0xC000, 0x10); // STOP
     mem.write(0xC001, 0x00); // its operand byte
-    Bus {
-      joypad: Box::leak(Box::new(Joypad::new())),
-      apu: Box::leak(Box::new(APU::new(APUOptions::CGB))),
-      timer: Box::leak(Box::new(Timer::new())),
-      serial: Box::leak(Box::new(Serial::new())),
-      cartridge: Box::leak(Box::new(
+    Bus::new(
+      Box::leak(Box::new(Joypad::new())),
+      Box::leak(Box::new(APU::new(SystemMode::Cgb))),
+      Box::leak(Box::new(Timer::new())),
+      Box::leak(Box::new(Serial::new())),
+      Box::leak(Box::new(
         Cartridge::try_new(static_rom).expect("valid test ROM"),
       )),
       mem,
-    }
+    )
   }
 
   fn cgb_cpu() -> CPU {
@@ -108,19 +108,19 @@ mod stop_speed {
   #[test]
   fn stop_switches_speed_when_armed() {
     let mut bus = stopped_bus();
-    bus.mem.write(0xFF4D, 0x01); // arm
+    bus.mem().write(0xFF4D, 0x01); // arm
     cgb_cpu().tick(&mut bus);
-    assert_eq!(bus.mem.speed(), Speed::Double);
+    assert_eq!(bus.mem().speed(), Speed::Double);
     // The handshake cleared the arm; bit 7 now reports double speed.
-    assert_eq!(bus.mem.read(0xFF4D), 0xFE);
+    assert_eq!(bus.mem().read(0xFF4D), 0xFE);
   }
 
   #[test]
   fn stop_without_arm_leaves_speed_alone() {
     let mut bus = stopped_bus();
     cgb_cpu().tick(&mut bus);
-    assert_eq!(bus.mem.speed(), Speed::Normal);
-    assert_eq!(bus.mem.read(0xFF4D), 0x7E);
+    assert_eq!(bus.mem().speed(), Speed::Normal);
+    assert_eq!(bus.mem().read(0xFF4D), 0x7E);
   }
 
   #[test]
@@ -136,10 +136,10 @@ mod stop_speed {
   fn repeated_armed_stops_toggle_back() {
     let mut bus = stopped_bus();
     for _ in 0..2 {
-      bus.mem.write(0xFF4D, 0x01);
+      bus.mem().write(0xFF4D, 0x01);
       cgb_cpu().tick(&mut bus);
     }
-    assert_eq!(bus.mem.speed(), Speed::Normal);
+    assert_eq!(bus.mem().speed(), Speed::Normal);
   }
 }
 
@@ -186,7 +186,132 @@ mod post_boot {
   }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct CpuRegs {
+  /// Program counter.
+  pc: u16,
+  /// Stack pointer.
+  sp: u16,
+  /// Accumulator.
+  a: u8,
+  /// Flags (`Z N H C` in bits 7-4).
+  f: u8,
+  /// Register B.
+  b: u8,
+  /// Register C.
+  c: u8,
+  /// Register D.
+  d: u8,
+  /// Register E.
+  e: u8,
+  /// Register H.
+  h: u8,
+  /// Register L.
+  l: u8,
+  /// Interrupt master enable.
+  ime: bool,
+  /// CPU halted.
+  halt: bool,
+}
+
+impl CpuRegs {
+  /// The `pc` register.
+  #[inline]
+  pub fn pc(&self) -> u16 {
+    self.pc
+  }
+
+  /// The `sp` register.
+  #[inline]
+  pub fn sp(&self) -> u16 {
+    self.sp
+  }
+
+  /// The `a` register.
+  #[inline]
+  pub fn a(&self) -> u8 {
+    self.a
+  }
+
+  /// The `f` register.
+  #[inline]
+  pub fn f(&self) -> u8 {
+    self.f
+  }
+
+  /// The `b` register.
+  #[inline]
+  pub fn b(&self) -> u8 {
+    self.b
+  }
+
+  /// The `c` register.
+  #[inline]
+  pub fn c(&self) -> u8 {
+    self.c
+  }
+
+  /// The `d` register.
+  #[inline]
+  pub fn d(&self) -> u8 {
+    self.d
+  }
+
+  /// The `e` register.
+  #[inline]
+  pub fn e(&self) -> u8 {
+    self.e
+  }
+
+  /// The `h` register.
+  #[inline]
+  pub fn h(&self) -> u8 {
+    self.h
+  }
+
+  /// The `l` register.
+  #[inline]
+  pub fn l(&self) -> u8 {
+    self.l
+  }
+
+  /// The `ime` register.
+  #[inline]
+  pub fn ime(&self) -> bool {
+    self.ime
+  }
+
+  /// The `halt` register.
+  #[inline]
+  pub fn halt(&self) -> bool {
+    self.halt
+  }
+}
+
 impl CPU {
+  /// The registers, as the host sees them.
+  pub(crate) fn regs(&self) -> CpuRegs {
+    CpuRegs {
+      pc: self.pc,
+      sp: self.sp,
+      a: self.a,
+      f: self.f.bits(),
+      b: self.b,
+      c: self.c,
+      d: self.d,
+      e: self.e,
+      h: self.h,
+      l: self.l,
+      ime: self.ime,
+      halt: self.halt,
+    }
+  }
+
+  /// Magic breakpoints hit so far (see [`CPU::magic`] field).
+  pub(crate) fn magic(&self) -> u64 {
+    self.magic
+  }
+
   /// Post-boot register state, which differs by hardware mode (Pan Docs
   /// "Power Up Sequence" "CPU registers": DMG is `A=$01 F=Z N=0 H=? C=?`,
   /// CGB is `A=$11 F=Z N=0 H=0 C=0`; SP/PC are $FFFE/$0100 either way).
@@ -810,7 +935,7 @@ impl CPU {
         // CGB speed-switch handshake: an armed KEY1 flips the CPU
         // clock here and disarms itself. DMG ignores it (KEY1 reads
         // $FF, so it can never be armed).
-        bus.mem.perform_speed_switch();
+        bus.perform_speed_switch();
         MCycles(1)
       }
       // RETI returns *and* re-enables interrupts in one instruction, and
@@ -1263,7 +1388,7 @@ mod flags {
   //! (cleared) both start at 1, so a spurious clear or a failed clear is caught.
 
   use super::*;
-  use crate::apu::{APU, APUOptions};
+  use crate::apu::APU;
   use crate::bus::Bus;
   use crate::cartridge::Cartridge;
   use crate::joypad::Joypad;
@@ -1320,19 +1445,19 @@ mod flags {
   #[test]
   fn flags_match_opcode_reference() {
     let mut cartridge = test_cartridge();
-    let mut apu = APU::new(APUOptions::DMG);
+    let mut apu = APU::new(SystemMode::Dmg);
     let mut timer = Timer::new();
     let mut serial = Serial::new();
     let mut joypad = Joypad::new();
     let mut mem = Memory::new();
-    let mut bus = Bus {
-      joypad: &mut joypad,
-      apu: &mut apu,
-      timer: &mut timer,
-      serial: &mut serial,
-      cartridge: &mut cartridge,
-      mem: &mut mem,
-    };
+    let mut bus = Bus::new(
+      &mut joypad,
+      &mut apu,
+      &mut timer,
+      &mut serial,
+      &mut cartridge,
+      &mut mem,
+    );
 
     for &(op, sub, o1, o2, spec) in FLAG_TABLE {
       let initial = initial_flags(spec);

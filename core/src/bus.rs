@@ -24,15 +24,53 @@ use crate::timer::Timer;
 /// execution. Built fresh for each phase from the engine's owned
 /// devices; never stored.
 pub(crate) struct Bus<'a> {
-  pub(crate) joypad: &'a mut Joypad,
-  pub(crate) apu: &'a mut APU,
-  pub(crate) timer: &'a mut Timer,
-  pub(crate) serial: &'a mut Serial,
-  pub(crate) cartridge: &'a mut Cartridge<'static>,
-  pub(crate) mem: &'a mut Memory,
+  joypad: &'a mut Joypad,
+  apu: &'a mut APU,
+  timer: &'a mut Timer,
+  serial: &'a mut Serial,
+  cartridge: &'a mut Cartridge<'static>,
+  mem: &'a mut Memory,
+}
+
+impl<'a> Bus<'a> {
+  /// The bus over the devices a CPU step touches.
+  pub(crate) fn new(
+    joypad: &'a mut Joypad,
+    apu: &'a mut APU,
+    timer: &'a mut Timer,
+    serial: &'a mut Serial,
+    cartridge: &'a mut Cartridge<'static>,
+    mem: &'a mut Memory,
+  ) -> Self {
+    Self {
+      joypad,
+      apu,
+      timer,
+      serial,
+      cartridge,
+      mem,
+    }
+  }
 }
 
 impl Bus<'_> {
+  /// The APU behind the bus, for unit tests that drive it directly.
+  #[cfg(test)]
+  pub(crate) fn apu(&mut self) -> &mut APU {
+    self.apu
+  }
+
+  /// Memory behind the bus, for unit tests that poke it directly.
+  #[cfg(test)]
+  pub(crate) fn mem(&mut self) -> &mut Memory {
+    self.mem
+  }
+
+  /// KEY1 speed switch, applied at STOP (see `Memory::perform_speed_switch`).
+  pub(crate) fn perform_speed_switch(&mut self) {
+    self.mem.perform_speed_switch();
+  }
+
   pub fn read(&self, address: u16) -> u8 {
     match address {
       // Cartridge ROM

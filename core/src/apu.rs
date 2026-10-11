@@ -50,100 +50,81 @@ const MAX_PENDING_SAMPLES: usize = 2 * 44_100 * 2;
 
 pub(crate) struct APU {
   /// NR52 bit 7: APU powered.
-  pub(crate) power: bool,
+  power: bool,
   /// Behaving as CGB hardware. Gates the model-specific quirks: CGB ignores
   /// length-register writes while powered off and resets the length counters
   /// on power-up (Pan Docs NR52 fn.1: the NRx1 length timers survive power
   /// off on *monochrome* only), and on CGB wave-RAM accesses during playback
   /// hit the byte CH3 is reading instead of returning $FF (Pan Docs
   /// FF30-FF3F).
-  pub(crate) cgb: bool,
+  cgb: bool,
   /// Stored register values for `$FF10`-`$FF3F` (wave RAM included).
   /// NR52 itself is not stored here; its read value is composed.
-  pub(crate) regs: [u8; 0x30],
+  regs: [u8; 0x30],
 
   /// Live length counters per channel.
-  pub(crate) len: [u16; 4],
+  len: [u16; 4],
   /// Length-enable flags (`NRx4` bit 6) per channel.
-  pub(crate) len_enabled: [bool; 4],
+  len_enabled: [bool; 4],
   /// Channel active flags (NR52 bits 0-3) per channel.
-  pub(crate) chan_on: [bool; 4],
+  chan_on: [bool; 4],
 
   /// Frame-sequencer state: index of the *next* step to execute (0-7),
   /// and T-cycles accumulated toward it.
-  pub(crate) frame_step: u8,
-  pub(crate) frame_cycles: u32,
+  frame_step: u8,
+  frame_cycles: u32,
   /// Total T-cycles elapsed (for wave-RAM access coincidence).
-  pub(crate) t_cycles: u64,
+  t_cycles: u64,
 
   // ---- CH1 sweep ----
-  pub(crate) sweep_timer: u8,
-  pub(crate) sweep_enabled: bool,
-  pub(crate) sweep_shadow: u16,
+  sweep_timer: u8,
+  sweep_enabled: bool,
+  sweep_shadow: u16,
   /// A subtraction sweep calculation has run since the last trigger.
   /// Clearing NR10's direction bit afterwards disables CH1 (hardware quirk).
-  pub(crate) sweep_neg_used: bool,
+  sweep_neg_used: bool,
 
   // ---- Envelopes (CH1, CH2, CH4; CH3 has fixed output levels) ----
-  pub(crate) env_vol: [u8; 4],
-  pub(crate) env_timer: [u8; 4],
+  env_vol: [u8; 4],
+  env_timer: [u8; 4],
 
   // ---- Wave channel (CH3) ----
   /// Sample index (0-31) of the most recently read sample. Reset to 0
   /// on trigger; the first read after triggering yields index 1.
-  pub(crate) wave_pos: u8,
+  wave_pos: u8,
   /// Master-clock time of the next scheduled sample read.
-  pub(crate) wave_next: u64,
+  wave_next: u64,
   /// Master-clock time of the most recent sample read.
-  pub(crate) wave_last: u64,
+  wave_last: u64,
   /// A sample has been read since the last trigger.
-  pub(crate) wave_fired: bool,
+  wave_fired: bool,
   /// Last sample read (output buffer; cleared on power-off).
-  pub(crate) wave_buf: u8,
+  wave_buf: u8,
 
   // ---- Synthesis (oscillators + mixer; timing model above drives them) ----
   /// Square duty position (0-7) and T-cycles left in the current step.
-  pub(crate) sq_step: [u8; 2],
-  pub(crate) sq_timer: [u32; 2],
+  sq_step: [u8; 2],
+  sq_timer: [u32; 2],
   /// Noise LFSR (15-bit) and master-clock accumulator toward the next step.
-  pub(crate) lfsr: u16,
-  pub(crate) noise_m_acc: u32,
+  lfsr: u16,
+  noise_m_acc: u32,
   /// Mixer: running sums/count for the current output sample window,
   /// kept per side (no downmixing: frontends receive true stereo).
-  pub(crate) mix_sum_l: u32,
-  pub(crate) mix_sum_r: u32,
-  pub(crate) mix_count: u32,
+  mix_sum_l: u32,
+  mix_sum_r: u32,
+  mix_count: u32,
   /// Resample accumulator: `44_100` Hz out of `4_194_304` T-cycles.
-  pub(crate) res_acc: u32,
+  res_acc: u32,
   /// Mixed stereo frames (44.1 kHz `i16` L,R interleaved) since the
   /// last drain.
-  pub(crate) samples: Vec<i16>,
-}
-
-/// Options for building an [`APU`].
-pub struct APUOptions {
-  /// Which hardware the APU behaves as (DMG or CGB).
-  pub mode: SystemMode,
-}
-
-impl APUOptions {
-  /// DMG (the default for DMG-only and boot ROM contexts).
-  #[allow(dead_code)]
-  pub const DMG: Self = Self {
-    mode: SystemMode::Dmg,
-  };
-  /// CGB (the mode used when the cartridge's CGB flag is set).
-  #[allow(dead_code)]
-  pub const CGB: Self = Self {
-    mode: SystemMode::Cgb,
-  };
+  samples: Vec<i16>,
 }
 
 impl APU {
-  pub fn new(opts: APUOptions) -> Self {
+  pub fn new(mode: SystemMode) -> Self {
     Self {
       power: false,
-      cgb: opts.mode == SystemMode::Cgb,
+      cgb: mode == SystemMode::Cgb,
       regs: [0u8; 0x30],
       len: [0u16; 4],
       len_enabled: [false; 4],
@@ -1090,7 +1071,7 @@ mod tests {
   fn harness() -> Harness {
     Harness {
       cartridge: test_cartridge(),
-      apu: APU::new(APUOptions::DMG),
+      apu: APU::new(SystemMode::Dmg),
       timer: Timer::new(),
       serial: Serial::new(),
       joypad: Joypad::new(),
@@ -1100,14 +1081,14 @@ mod tests {
 
   impl Harness {
     fn bus(&mut self) -> Bus<'_> {
-      Bus {
-        joypad: &mut self.joypad,
-        apu: &mut self.apu,
-        timer: &mut self.timer,
-        serial: &mut self.serial,
-        cartridge: &mut self.cartridge,
-        mem: &mut self.mem,
-      }
+      Bus::new(
+        &mut self.joypad,
+        &mut self.apu,
+        &mut self.timer,
+        &mut self.serial,
+        &mut self.cartridge,
+        &mut self.mem,
+      )
     }
   }
 
@@ -1128,15 +1109,15 @@ mod tests {
     bus.write(0xFF18, 0xD6); // freq lo (1750 = 0x6D6)
     bus.write(0xFF19, 0x86); // trigger, freq hi
     for _ in 0..1024 {
-      bus.apu.tick(TCycles(4096));
+      bus.apu().tick(TCycles(4096));
     }
-    bus.apu.take_samples()
+    bus.apu().take_samples()
   }
 
   /// Tick ~0.1 s in instruction-sized chunks.
   fn tick_tenth(bus: &mut Bus) {
     for _ in 0..103 {
-      bus.apu.tick(TCycles(4096));
+      bus.apu().tick(TCycles(4096));
     }
   }
 
@@ -1153,19 +1134,19 @@ mod tests {
   #[test]
   fn apu_register_readback_masks() {
     let mut cartridge = test_cartridge();
-    let mut apu = APU::new(APUOptions::DMG);
+    let mut apu = APU::new(SystemMode::Dmg);
     let mut timer = Timer::new();
     let mut serial = Serial::new();
     let mut joypad = Joypad::new();
     let mut mem = Memory::new();
-    let mut bus = Bus {
-      joypad: &mut joypad,
-      apu: &mut apu,
-      timer: &mut timer,
-      serial: &mut serial,
-      cartridge: &mut cartridge,
-      mem: &mut mem,
-    };
+    let mut bus = Bus::new(
+      &mut joypad,
+      &mut apu,
+      &mut timer,
+      &mut serial,
+      &mut cartridge,
+      &mut mem,
+    );
     // shell init: sound off then on
     bus.write(0xFF26, 0);
     bus.write(0xFF26, 0x80);
@@ -1194,7 +1175,7 @@ mod tests {
         bus.write(0xFF25, 0);
         bus.write(0xFF1A, 0);
         // advance time a little like the ROM would
-        bus.apu.tick(TCycles(48));
+        bus.apu().tick(TCycles(48));
       }
     }
   }
@@ -1238,9 +1219,9 @@ mod tests {
     bus.write(0xFF18, 0xD6);
     bus.write(0xFF19, 0x86); // trigger, length off
     for _ in 0..16 {
-      bus.apu.tick(TCycles(4096));
+      bus.apu().tick(TCycles(4096));
     }
-    let s = bus.apu.take_samples();
+    let s = bus.apu().take_samples();
     assert!(!s.is_empty() && s.len() % 2 == 0);
     let left: Vec<i16> = s.iter().step_by(2).copied().collect();
     let right: Vec<i16> = s.iter().skip(1).step_by(2).copied().collect();
@@ -1258,19 +1239,19 @@ mod tests {
     bus.write(0xFF18, 0xD6);
     bus.write(0xFF19, 0x86); // trigger, both sides (NR51=$FF)
     for _ in 0..16 {
-      bus.apu.tick(TCycles(4096));
+      bus.apu().tick(TCycles(4096));
     }
-    let frames = bus.apu.audio_buffer().len() / 2;
+    let frames = bus.apu().audio_buffer().len() / 2;
     assert!(frames > 0, "must have buffered frames");
     // Borrowed view matches an owned drain of the same prefix.
-    let head: Vec<i16> = bus.apu.audio_buffer()[..4].to_vec();
-    bus.apu.consume_samples(2);
-    assert_eq!(bus.apu.audio_buffer().len() / 2, frames - 2);
-    let rest = bus.apu.take_samples();
+    let head: Vec<i16> = bus.apu().audio_buffer()[..4].to_vec();
+    bus.apu().consume_samples(2);
+    assert_eq!(bus.apu().audio_buffer().len() / 2, frames - 2);
+    let rest = bus.apu().take_samples();
     assert_eq!(&rest[..2], &head[2..]);
     // Over-consume saturates instead of panicking.
-    bus.apu.consume_samples(usize::MAX);
-    assert!(bus.apu.audio_buffer().is_empty());
+    bus.apu().consume_samples(usize::MAX);
+    assert!(bus.apu().audio_buffer().is_empty());
   }
 
   #[test]
@@ -1278,9 +1259,9 @@ mod tests {
     let mut h = harness();
     let mut bus = h.bus();
     power(&mut bus);
-    bus.apu.samples = vec![0x1234; MAX_PENDING_SAMPLES + 100];
-    bus.apu.tick(TCycles(95)); // a few mixer steps enforce the cap
-    let n = bus.apu.audio_buffer().len();
+    bus.apu().samples = vec![0x1234; MAX_PENDING_SAMPLES + 100];
+    bus.apu().tick(TCycles(95)); // a few mixer steps enforce the cap
+    let n = bus.apu().audio_buffer().len();
     assert!(
       n <= MAX_PENDING_SAMPLES && n % 2 == 0,
       "capped and frame-aligned, got {n}"
@@ -1297,9 +1278,9 @@ mod tests {
     bus.write(0xFF18, 0xD6);
     bus.write(0xFF19, 0x86); // trigger, length off
     for _ in 0..154 {
-      bus.apu.tick(TCycles(4096)); // ~0.15 s in chunks
+      bus.apu().tick(TCycles(4096)); // ~0.15 s in chunks
     }
-    let samples = bus.apu.take_samples();
+    let samples = bus.apu().take_samples();
     let first_max = samples[..1000].iter().map(|s| s.abs()).max().unwrap();
     let last_max = samples[samples.len() - 1000..]
       .iter()
@@ -1324,7 +1305,7 @@ mod tests {
       bus.write(0xFF22, 0x00); // fastest clock
       bus.write(0xFF23, 0x80); // trigger
       tick_tenth(&mut bus);
-      bus.apu.take_samples()
+      bus.apu().take_samples()
     }
     let a = burst();
     let b = burst();
@@ -1348,7 +1329,7 @@ mod tests {
     bus.write(0xFF1D, 0x6B); // freq lo (1899 = 0x76B, ~440 Hz ramp)
     bus.write(0xFF1E, 0x87); // trigger, freq hi
     tick_tenth(&mut bus);
-    let samples = bus.apu.take_samples();
+    let samples = bus.apu().take_samples();
     let min = *samples.iter().min().unwrap();
     let max = *samples.iter().max().unwrap();
     assert!(
@@ -1361,17 +1342,17 @@ mod tests {
   fn silence_when_unpowered_or_idle() {
     let mut h = harness();
     let mut bus = h.bus();
-    bus.apu.tick(TCycles(1000));
+    bus.apu().tick(TCycles(1000));
     // Unpowered still emits samples: the DAC runs at 44.1 kHz whatever
     // the power flag, and hosts pace emulation off that rate. It just
     // carries silence rather than signal.
-    let s = bus.apu.take_samples();
+    let s = bus.apu().take_samples();
     // 1000 T-cycles at 4194304 Hz / 44100 Hz = ~10 stereo frames.
     assert_eq!(s.len(), 20, "still emitting while unpowered");
     assert!(s.iter().all(|v| *v == 0), "unpowered is silent");
     power(&mut bus);
-    bus.apu.tick(TCycles(10_000));
-    assert!(bus.apu.take_samples().iter().all(|s| *s == 0));
+    bus.apu().tick(TCycles(10_000));
+    assert!(bus.apu().take_samples().iter().all(|s| *s == 0));
   }
 }
 

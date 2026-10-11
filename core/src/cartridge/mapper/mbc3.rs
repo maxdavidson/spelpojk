@@ -13,21 +13,21 @@ const RTC_DH_CARRY: u8 = 0x80;
 const RTC_DH_WRITABLE: u8 = RTC_DH_DAY_HIGH | RTC_DH_HALT;
 
 pub struct Mbc3 {
-  pub(crate) rom_bank: u8,
-  pub(crate) ram_bank: u8,
+  rom_bank: u8,
+  ram_bank: u8,
   /// Selected RTC register (0x08-0x0C) when `Some`; otherwise the RAM
   /// bank above is selected.
-  pub(crate) rtc_select: Option<u8>,
-  pub(crate) ram_enabled: bool,
+  rtc_select: Option<u8>,
+  ram_enabled: bool,
   /// Live RTC registers; advanced from the wall clock on latch.
-  pub(crate) rtc: [u8; RTC_SIZE],
+  rtc: [u8; RTC_SIZE],
   /// Latched snapshot; reads return these.
-  pub(crate) rtc_latched: [u8; RTC_SIZE],
+  rtc_latched: [u8; RTC_SIZE],
   /// Latch sequence state: set by writing 0x00 to 0x6000-0x7FFF.
-  pub(crate) latch_armed: bool,
+  latch_armed: bool,
   /// Wall-clock time the live registers were last brought up to date,
   /// in `clock` seconds. `None` until the first latch or RTC write.
-  pub(crate) rtc_base_secs: Option<u32>,
+  rtc_base_secs: Option<u32>,
   /// Time source for RTC ticking. System clock natively, frozen on
   /// wasm32 (no OS clock), injectable by hosts and tests.
   clock: Box<dyn RealTimeClock>,
