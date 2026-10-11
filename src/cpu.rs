@@ -17,15 +17,6 @@ bitflags! {
   }
 }
 
-/// Debug trace gate for `tick`. `SP_DEBUG` is read once per process so the
-/// hot loop only pays for an atomic load, not an environment scan per
-/// instruction.
-static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-fn trace_enabled() -> bool {
-  *TRACE.get_or_init(|| std::env::var("SP_DEBUG").is_ok())
-}
-
 impl Cond {
   /// Evaluate a branch condition against the current flags.
   fn test(self, cpu: &CPU) -> bool {
@@ -754,34 +745,6 @@ impl CPU {
     };
     let instr = Instruction::decode(op, [o1, o2]);
 
-    // DEBUG: trace specific opcodes (enable with SP_DEBUG=1)
-    if trace_enabled() {
-      let is_cb = op == 0xCB;
-      let trace_op = matches!(op, 0x37 | 0x3F | 0x07 | 0x17 | 0x0F | 0x1F)
-        || (is_cb && matches!(o1, 0x28..=0x3F));
-      if trace_op {
-        eprintln!(
-          "DBG PC={:04X} op={:02X}{} A={:02X} F={:02X} B={:02X} C={:02X} D={:02X} E={:02X} H={:02X} L={:02X} SP={:04X}",
-          start_pc,
-          op,
-          if is_cb {
-            format!(" sub={o1:02X}")
-          } else {
-            String::new()
-          },
-          self.a,
-          self.f.bits(),
-          self.b,
-          self.c,
-          self.d,
-          self.e,
-          self.h,
-          self.l,
-          self.sp
-        );
-      }
-    }
-
     // A bugged fetch leaves PC one short: 1-byte instructions re-execute
     // next tick (their byte is read twice); longer ones run once with
     // shifted operands (Pan Docs "HALT" "halt bug": the byte after the
@@ -791,27 +754,6 @@ impl CPU {
       .wrapping_sub(u16::from(bugged));
 
     let mut cycles = self.exec(bus, instr);
-
-    if trace_enabled() {
-      let is_cb = op == 0xCB;
-      let trace_op = matches!(op, 0x37 | 0x3F | 0x07 | 0x17 | 0x0F | 0x1F)
-        || (is_cb && matches!(o1, 0x28..=0x3F));
-      if trace_op {
-        eprintln!(
-          "DBG   -> A={:02X} F={:02X} B={:02X} C={:02X} D={:02X} E={:02X} H={:02X} L={:02X} SP={:04X} PC={:04X}",
-          self.a,
-          self.f.bits(),
-          self.b,
-          self.c,
-          self.d,
-          self.e,
-          self.h,
-          self.l,
-          self.sp,
-          self.pc
-        );
-      }
-    }
 
     // Service the highest-priority pending interrupt, if enabled. The
     // transfer costs 5 M-cycles, charged whole to whichever instruction
