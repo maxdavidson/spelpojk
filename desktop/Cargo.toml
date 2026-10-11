@@ -11,7 +11,7 @@ license = "MIT"
 workspace = true
 
 [dependencies]
-spelpojk = { path = ".." }
+spelpojk = { path = "../core" }
 cpal = "0.15"
 pixels = "0.17"
 winit = "0.30"

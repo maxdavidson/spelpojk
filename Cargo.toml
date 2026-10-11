@@ -1,15 +1,8 @@
-[package]
-# Portable Game Boy core: CPU/APU/PPU/timer/mappers, no OS or UI deps.
-# Desktop frontends live in desktop/, the JS bridge in wasm/.
-name = "spelpojk"
-version = "0.0.0"
-edition = "2024"
-rust-version = "1.93"
-authors = ["Max Davidson <davidsonmax@gmail.com>"]
-license = "MIT"
-
+# Virtual workspace: no package lives at the root. The Game Boy core is in core/;
+# the frontends and the MCP server depend on it by path.
 [workspace]
-members = ["desktop", "wasm", "mcp-gamebot"]
+resolver = "3"
+members = ["core", "desktop", "wasm", "mcp"]
 
 [workspace.lints.rust]
 unsafe_code = "warn"
@@ -20,9 +13,7 @@ nonstandard_style = "warn"
 pedantic = { level = "warn", priority = -1 }
 must_use_candidate = "allow"
 
-[lib]
-doctest = false
-
+# Cargo only reads profiles from the workspace root, so they live here.
 # [profile.dev]
 # opt-level = 1
 
@@ -44,19 +35,3 @@ inherits = "release"
 debug = 2
 split-debuginfo = "off"
 strip = "none"
-
-[lints]
-workspace = true
-
-[dependencies]
-bitflags = "2.11.0"
-enum_dispatch = "0.3.13"
-thiserror = "2.0.9"
-
-# Save states: the engine's state is plain data, so derive the (de)serializer
-# and encode with a compact, self-describing-enough binary codec. Deriving from
-# each device's own module means the private fields stay private: serde's
-# generated impls live where the struct is defined, so no sibling module needs
-# access, and nothing has to be widened to `pub` to be snapshotted.
-serde = { version = "1", features = ["derive"] }
-postcard = { version = "1", features = ["alloc"] }

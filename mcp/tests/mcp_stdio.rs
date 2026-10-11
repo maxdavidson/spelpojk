@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 fn smoke_rom() -> String {
   let path = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../tests/roms/blargg/halt_bug.gb"
+    "/../core/tests/roms/blargg/halt_bug.gb"
   );
   let canonical = std::fs::canonicalize(path).expect("smoke ROM present");
   canonical.to_str().unwrap().to_string()

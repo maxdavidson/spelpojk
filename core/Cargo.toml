@@ -1,0 +1,28 @@
+[package]
+# Portable Game Boy core: CPU/APU/PPU/timer/mappers, no OS or UI deps.
+# Desktop frontends live in desktop/, the JS bridge in wasm/, the MCP server in mcp/.
+name = "spelpojk"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.93"
+authors = ["Max Davidson <davidsonmax@gmail.com>"]
+license = "MIT"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bitflags = "2.11.0"
+enum_dispatch = "0.3.13"
+thiserror = "2.0.9"
+
+# Save states: the engine's state is plain data, so derive the (de)serializer
+# and encode with a compact, self-describing-enough binary codec. Deriving from
+# each device's own module means the private fields stay private: serde's
+# generated impls live where the struct is defined, so no sibling module needs
+# access, and nothing has to be widened to `pub` to be snapshotted.
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["alloc"] }
