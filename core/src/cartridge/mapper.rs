@@ -36,12 +36,33 @@ pub enum MapperType {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct MapperState {
   /// Switchable-window ROM bank.
-  pub rom_bank: u32,
+  rom_bank: u32,
   /// Selected RAM bank, or `None` when an RTC register is selected
   /// (MBC3) or the cart has no RAM banking.
-  pub ram_bank: Option<u8>,
+  ram_bank: Option<u8>,
   /// Cartridge RAM writes enabled.
-  pub ram_enabled: bool,
+  ram_enabled: bool,
+}
+
+impl MapperState {
+  /// Switchable-window ROM bank.
+  #[inline]
+  pub fn rom_bank(&self) -> u32 {
+    self.rom_bank
+  }
+
+  /// Selected RAM bank, or `None` when an RTC register is selected (MBC3) or
+  /// the cart has no RAM banking.
+  #[inline]
+  pub fn ram_bank(&self) -> Option<u8> {
+    self.ram_bank
+  }
+
+  /// Cartridge RAM writes enabled.
+  #[inline]
+  pub fn ram_enabled(&self) -> bool {
+    self.ram_enabled
+  }
 }
 
 // ---------------------------------------------------------------------------

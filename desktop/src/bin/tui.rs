@@ -205,13 +205,17 @@ fn cart_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line<'_>> {
   )));
   right.push(Line::from(format!(
     "ROMbnk {:<3} RAMbnk {} {}",
-    snap.mapper.rom_bank,
+    snap.mapper.rom_bank(),
     snap
       .mapper
-      .ram_bank
+      .ram_bank()
       .map(|b| b.to_string())
       .unwrap_or_else(|| "RTC".to_string()),
-    if snap.mapper.ram_enabled { "on" } else { "off" },
+    if snap.mapper.ram_enabled() {
+      "on"
+    } else {
+      "off"
+    },
   )));
   right.push(Line::from(format!(
     "DIV {:02X} TIMA {:02X} TMA {:02X} SVBK {:02X}",

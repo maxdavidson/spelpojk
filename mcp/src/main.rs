@@ -864,9 +864,9 @@ fn engine_info(state: &BotState) -> InfoResult {
     frames_completed: engine.frames_completed(),
     magic_breakpoints: engine.debug_magic_breakpoints(),
     rumble: engine.rumble(),
-    rom_bank: mapper.rom_bank,
-    ram_bank: mapper.ram_bank,
-    ram_enabled: mapper.ram_enabled,
+    rom_bank: mapper.rom_bank(),
+    ram_bank: mapper.ram_bank(),
+    ram_enabled: mapper.ram_enabled(),
   }
 }
 
