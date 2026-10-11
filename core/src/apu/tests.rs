@@ -1,0 +1,318 @@
+use super::*;
+use crate::bus::Bus;
+use crate::cartridge::Cartridge;
+use crate::joypad::Joypad;
+use crate::mem::Memory;
+use crate::serial::Serial;
+use crate::timer::Timer;
+
+fn test_cartridge() -> Cartridge<'static> {
+  let mut rom = vec![0u8; 64 * 1024];
+  rom[0x0147] = 0x00;
+  rom[0x0148] = 0x01;
+  rom[0x0149] = 0x00;
+  let mut checksum: u8 = 0;
+  for &b in &rom[0x0134..=0x014C] {
+    checksum = checksum.wrapping_sub(b).wrapping_sub(1);
+  }
+  rom[0x014D] = checksum;
+  let static_rom: &'static [u8] = Box::leak(rom.into_boxed_slice());
+  Cartridge::try_new(static_rom).expect("valid test ROM")
+}
+
+/// Owned devices for a bus-level test.
+struct Harness {
+  cartridge: Cartridge<'static>,
+  apu: APU,
+  timer: Timer,
+  serial: Serial,
+  joypad: Joypad,
+  mem: Memory,
+}
+
+fn harness() -> Harness {
+  Harness {
+    cartridge: test_cartridge(),
+    apu: APU::new(SystemMode::Dmg),
+    timer: Timer::new(),
+    serial: Serial::new(),
+    joypad: Joypad::new(),
+    mem: Memory::new(),
+  }
+}
+
+impl Harness {
+  fn bus(&mut self) -> Bus<'_> {
+    Bus::new(
+      &mut self.joypad,
+      &mut self.apu,
+      &mut self.timer,
+      &mut self.serial,
+      &mut self.cartridge,
+      &mut self.mem,
+    )
+  }
+}
+
+/// Power on with full master volume and all channels on both sides.
+fn power(bus: &mut Bus) {
+  bus.write(0xFF26, 0x80);
+  bus.write(0xFF24, 0x77);
+  bus.write(0xFF25, 0xFF);
+}
+
+/// Trigger CH2 (no sweep) at ~440 Hz, volume 15, constant envelope,
+/// length off. Returns the mixed samples for one second.
+/// Ticks in small chunks so the timing model and synthesis co-evolve,
+/// exactly as the per-instruction engine ticks do.
+fn square_440(bus: &mut Bus) -> Vec<i16> {
+  bus.write(0xFF16, 0x80); // 50% duty
+  bus.write(0xFF17, 0xF0); // vol 15, constant
+  bus.write(0xFF18, 0xD6); // freq lo (1750 = 0x6D6)
+  bus.write(0xFF19, 0x86); // trigger, freq hi
+  for _ in 0..1024 {
+    bus.apu().tick(TCycles(4096));
+  }
+  bus.apu().take_samples()
+}
+
+/// Tick ~0.1 s in instruction-sized chunks.
+fn tick_tenth(bus: &mut Bus) {
+  for _ in 0..103 {
+    bus.apu().tick(TCycles(4096));
+  }
+}
+
+/// Register-file index math is const-evaluable.
+#[test]
+fn reg_index_is_const() {
+  const NR13: usize = APU::idx(0xFF13);
+  assert_eq!(NR13, 0x03);
+}
+
+/// Mirrors Blargg `dmg_sound` test 2 (`01-registers`): every APU
+/// register loops through all 256 values and must read back the
+/// written value `ORed` with its fixed mask.
+#[test]
+fn apu_register_readback_masks() {
+  let mut cartridge = test_cartridge();
+  let mut apu = APU::new(SystemMode::Dmg);
+  let mut timer = Timer::new();
+  let mut serial = Serial::new();
+  let mut joypad = Joypad::new();
+  let mut mem = Memory::new();
+  let mut bus = Bus::new(
+    &mut joypad,
+    &mut apu,
+    &mut timer,
+    &mut serial,
+    &mut cartridge,
+    &mut mem,
+  );
+  // shell init: sound off then on
+  bus.write(0xFF26, 0);
+  bus.write(0xFF26, 0x80);
+  let masks: [u8; 48] = [
+    0x80, 0x3F, 0x00, 0xFF, 0xBF, 0xFF, 0x3F, 0x00, 0xFF, 0xBF, 0x7F, 0xFF,
+    0x9F, 0xFF, 0xBF, 0xFF, 0xFF, 0x00, 0x00, 0xBF, 0x00, 0x00, 0x70, 0xFF,
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  ];
+  for d in 0..=u8::MAX {
+    for (i, l) in (0x10u16..0x40).enumerate() {
+      let addr = 0xFF00 + l;
+      if l == 0x26 {
+        // skip NR52 write/compare, but still mute + disable wave
+        bus.write(0xFF25, 0);
+        bus.write(0xFF1A, 0);
+        continue;
+      }
+      bus.write(addr, d);
+      let got = bus.read(addr);
+      let want = d | masks[i];
+      assert_eq!(
+        got, want,
+        "d={d:#04X} reg ${addr:04X}: got {got:#04X}, want {want:#04X}"
+      );
+      bus.write(0xFF25, 0);
+      bus.write(0xFF1A, 0);
+      // advance time a little like the ROM would
+      bus.apu().tick(TCycles(48));
+    }
+  }
+}
+
+#[test]
+fn square_frequency_440hz() {
+  let mut h = harness();
+  let mut bus = h.bus();
+  power(&mut bus);
+  let samples = square_440(&mut bus);
+  // Stereo L,R interleaved: one second is 2 x 44_100 i16.
+  assert_eq!(samples.len(), 2 * 44_100);
+  // NR51 routes to both sides identically, so analyze the left channel.
+  let left: Vec<i16> = samples.iter().step_by(2).copied().collect();
+  let n = i64::try_from(left.len()).expect("sample count fits");
+  let mean = left.iter().map(|s| i64::from(*s)).sum::<i64>() / n;
+  // Count mean crossings: 440 Hz square => ~880/second.
+  let mut crossings = 0u32;
+  let mut above = i64::from(left[0]) > mean;
+  for s in left.iter().skip(1) {
+    let now = i64::from(*s) > mean;
+    if now != above {
+      crossings += 1;
+      above = now;
+    }
+  }
+  assert!(
+    (860..=900).contains(&crossings),
+    "expected ~880 crossings, got {crossings}"
+  );
+}
+
+#[test]
+fn stereo_panning_keeps_sides_discrete() {
+  let mut h = harness();
+  let mut bus = h.bus();
+  power(&mut bus);
+  bus.write(0xFF25, 0x20); // CH2 to left only (bit 5)
+  bus.write(0xFF16, 0x80); // 50% duty
+  bus.write(0xFF17, 0xF0); // vol 15, constant
+  bus.write(0xFF18, 0xD6);
+  bus.write(0xFF19, 0x86); // trigger, length off
+  for _ in 0..16 {
+    bus.apu().tick(TCycles(4096));
+  }
+  let s = bus.apu().take_samples();
+  assert!(!s.is_empty() && s.len() % 2 == 0);
+  let left: Vec<i16> = s.iter().step_by(2).copied().collect();
+  let right: Vec<i16> = s.iter().skip(1).step_by(2).copied().collect();
+  assert!(right.iter().all(|v| *v == 0), "right side must be silent");
+  assert!(left.iter().any(|v| *v != 0), "left side must carry signal");
+}
+
+#[test]
+fn audio_buffer_consume_roundtrip() {
+  let mut h = harness();
+  let mut bus = h.bus();
+  power(&mut bus);
+  bus.write(0xFF16, 0x80);
+  bus.write(0xFF17, 0xF0);
+  bus.write(0xFF18, 0xD6);
+  bus.write(0xFF19, 0x86); // trigger, both sides (NR51=$FF)
+  for _ in 0..16 {
+    bus.apu().tick(TCycles(4096));
+  }
+  let frames = bus.apu().audio_buffer().len() / 2;
+  assert!(frames > 0, "must have buffered frames");
+  // Borrowed view matches an owned drain of the same prefix.
+  let head: Vec<i16> = bus.apu().audio_buffer()[..4].to_vec();
+  bus.apu().consume_samples(2);
+  assert_eq!(bus.apu().audio_buffer().len() / 2, frames - 2);
+  let rest = bus.apu().take_samples();
+  assert_eq!(&rest[..2], &head[2..]);
+  // Over-consume saturates instead of panicking.
+  bus.apu().consume_samples(usize::MAX);
+  assert!(bus.apu().audio_buffer().is_empty());
+}
+
+#[test]
+fn audio_pending_is_bounded_when_stalled() {
+  let mut h = harness();
+  let mut bus = h.bus();
+  power(&mut bus);
+  bus.apu().samples = vec![0x1234; MAX_PENDING_SAMPLES + 100];
+  bus.apu().tick(TCycles(95)); // a few mixer steps enforce the cap
+  let n = bus.apu().audio_buffer().len();
+  assert!(
+    n <= MAX_PENDING_SAMPLES && n % 2 == 0,
+    "capped and frame-aligned, got {n}"
+  );
+}
+
+#[test]
+fn envelope_decay_shrinks_output() {
+  let mut h = harness();
+  let mut bus = h.bus();
+  power(&mut bus);
+  bus.write(0xFF16, 0x80); // 50% duty
+  bus.write(0xFF17, 0xF1); // vol 15, decrease, period 1 (1/64 s/step)
+  bus.write(0xFF18, 0xD6);
+  bus.write(0xFF19, 0x86); // trigger, length off
+  for _ in 0..154 {
+    bus.apu().tick(TCycles(4096)); // ~0.15 s in chunks
+  }
+  let samples = bus.apu().take_samples();
+  let first_max = samples[..1000].iter().map(|s| s.abs()).max().unwrap();
+  let last_max = samples[samples.len() - 1000..]
+    .iter()
+    .map(|s| s.abs())
+    .max()
+    .unwrap();
+  assert!(first_max > 0, "signal must exist before decay");
+  assert!(
+    last_max < first_max,
+    "envelope must shrink output ({last_max} < {first_max})"
+  );
+}
+
+#[test]
+fn noise_lfsr_is_deterministic() {
+  fn burst() -> Vec<i16> {
+    let mut h = harness();
+    let mut bus = h.bus();
+    power(&mut bus);
+    bus.write(0xFF20, 0x00); // length off
+    bus.write(0xFF21, 0xF0); // vol 15, constant
+    bus.write(0xFF22, 0x00); // fastest clock
+    bus.write(0xFF23, 0x80); // trigger
+    tick_tenth(&mut bus);
+    bus.apu().take_samples()
+  }
+  let a = burst();
+  let b = burst();
+  assert_eq!(a, b, "same trigger must replay the same LFSR sequence");
+  let peak = a.iter().map(|s| s.abs()).max().unwrap();
+  assert!(peak > 0, "noise output must vary");
+}
+
+#[test]
+fn wave_channel_plays_ram_ramp() {
+  let mut h = harness();
+  let mut bus = h.bus();
+  power(&mut bus);
+  // Ascending nibble pairs across wave RAM (0,0,1,1,...,15,15).
+  for i in 0..16u8 {
+    bus.write(0xFF30 + u16::from(i), (i << 4) | i);
+  }
+  bus.write(0xFF1A, 0x80); // DAC on
+  bus.write(0xFF1B, 0x00); // length off
+  bus.write(0xFF1C, 0x20); // volume full
+  bus.write(0xFF1D, 0x6B); // freq lo (1899 = 0x76B, ~440 Hz ramp)
+  bus.write(0xFF1E, 0x87); // trigger, freq hi
+  tick_tenth(&mut bus);
+  let samples = bus.apu().take_samples();
+  let min = *samples.iter().min().unwrap();
+  let max = *samples.iter().max().unwrap();
+  assert!(
+    max - min > 2000,
+    "ramp must swing the output (got {min}..{max})"
+  );
+}
+
+#[test]
+fn silence_when_unpowered_or_idle() {
+  let mut h = harness();
+  let mut bus = h.bus();
+  bus.apu().tick(TCycles(1000));
+  // Unpowered still emits samples: the DAC runs at 44.1 kHz whatever
+  // the power flag, and hosts pace emulation off that rate. It just
+  // carries silence rather than signal.
+  let s = bus.apu().take_samples();
+  // 1000 T-cycles at 4194304 Hz / 44100 Hz = ~10 stereo frames.
+  assert_eq!(s.len(), 20, "still emitting while unpowered");
+  assert!(s.iter().all(|v| *v == 0), "unpowered is silent");
+  power(&mut bus);
+  bus.apu().tick(TCycles(10_000));
+  assert!(bus.apu().take_samples().iter().all(|s| *s == 0));
+}
