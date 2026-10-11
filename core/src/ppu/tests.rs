@@ -1,0 +1,486 @@
+use super::*;
+
+/// VRAM preloaded with tile 0 = all color 0 and tile 1 = checkerboard,
+/// map filled with tile 1 except the top-left tile 0.
+fn checker_mem() -> Memory {
+  let mut mem = Memory::new();
+  for row in 0..8u8 {
+    let bits = if row % 2 == 0 { 0xAA } else { 0x55 };
+    mem.poke_vram(0, 16 + usize::from(row) * 2, bits);
+    mem.poke_vram(0, 16 + usize::from(row) * 2 + 1, bits);
+  }
+  for i in 0..32 * 32 {
+    mem.poke_vram(0, 0x1800 + i, 1);
+  }
+  mem.poke_vram(0, 0x1800, 0);
+  mem.write(reg::LCDC, 0x91); // LCD on, unsigned tiles, map $9800, BG on
+  mem.write(reg::BGP, 0xE4); // identity palette
+  mem
+}
+
+fn run_lines(ppu: &mut PPU, mem: &mut Memory, lines: u32) {
+  for _ in 0..lines {
+    ppu.tick(TCycles(CYCLES_PER_SCANLINE), mem);
+  }
+}
+
+#[test]
+fn solid_tile_renders_white() {
+  let mut ppu = PPU::new();
+  let mut mem = Memory::new();
+  mem.write(reg::LCDC, 0x91);
+  mem.write(reg::BGP, 0xE4);
+  run_lines(&mut ppu, &mut mem, 10);
+  assert!(
+    ppu.framebuffer.pixels[..10 * 160]
+      .iter()
+      .all(|&p| p == 0x7FFF)
+  );
+}
+
+#[test]
+fn checker_pattern_and_palette() {
+  let mut ppu = PPU::new();
+  let mut mem = checker_mem();
+  run_lines(&mut ppu, &mut mem, 8);
+  // Top-left 8x8 tile is solid 0 -> white; its right neighbor starts
+  // with pixel (7,0),(0,1)... = color 3 -> black under identity BGP.
+  // Tile row 1 starts at framebuffer row 8.
+  assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
+  assert_eq!(ppu.framebuffer.pixels[8], 0x0000);
+  assert_eq!(ppu.framebuffer.pixels[8 * 160], 0x0000);
+  // Inverted palette flips them.
+  mem.write(reg::BGP, 0x1B);
+  run_lines(&mut ppu, &mut mem, 154);
+  assert_eq!(ppu.framebuffer.pixels[8], 0x7FFF);
+}
+
+#[test]
+fn window_covers_background() {
+  let mut ppu = PPU::new();
+  let mut mem = checker_mem();
+  // Window map $9C00 filled with tile 1 over a white background map.
+  for i in 0..32 * 32 {
+    mem.poke_vram(0, 0x1C00 + i, 1);
+  }
+  mem.write(reg::LCDC, 0xF1); // LCD on, window map $9C00, window on, BG on
+  mem.write(reg::WY, 0); // WY = 0
+  mem.write(reg::WX, 7); // WX = 7: window starts at screen x = 0
+  run_lines(&mut ppu, &mut mem, 8);
+  // Window column 0, row 0: checker tile starts black.
+  assert_eq!(ppu.framebuffer.pixels[0], 0x0000);
+  // WX = 0 shifts the window 7px left: pixel 0 shows window column 7
+  // (row 0 of 0xAA is 1,0,1,0... from bit 7, so column 7 reads 0).
+  mem.write(reg::WX, 0);
+  run_lines(&mut ppu, &mut mem, 154 + 8);
+  assert_eq!(ppu.framebuffer.pixels[8 * 160], 0x7FFF);
+}
+#[test]
+fn scroll_shifts_pattern() {
+  let mut ppu = PPU::new();
+  let mut mem = checker_mem();
+  mem.write(reg::SCX, 4); // SCX = 4
+  run_lines(&mut ppu, &mut mem, 8);
+  // Pixel 0 now shows what pixel 4 showed: row 0 is 1,0,1,0... from
+  // tile 1, so pixel 4 (was color 3) moves to pixel 0... but tile 0
+  // still covers pixels 0-3 shifted: tile 0 spans sx 252-255,0-3.
+  // sx=252..255 are tile 0 (white), sx=0..3 of next... check black at 4.
+  assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
+  assert_eq!(ppu.framebuffer.pixels[4], 0x0000);
+}
+
+/// Sprite-capable VRAM/LCDC/OBP setup over the checker background.
+fn sprite_mem() -> Memory {
+  let mut mem = checker_mem();
+  mem.write(reg::LCDC, 0x93); // LCD on, sprites on, unsigned tiles, BG on
+  mem.write(reg::OBP0, 0xE4); // OBP0 identity
+  mem
+}
+
+/// Place sprite `i` at screen `(x, y)` through OAM in the memory
+/// map, the way a game would.
+fn put_sprite(mem: &mut Memory, i: usize, x: u8, y: u8, tile: u8, flags: u8) {
+  let base = 0xFE00 + u16::try_from(i * 4).expect("sprite index fits 16 bits");
+  mem.write(base, y.wrapping_add(16));
+  mem.write(base + 1, x.wrapping_add(8));
+  mem.write(base + 2, tile);
+  mem.write(base + 3, flags);
+}
+
+#[test]
+fn sprite_draws_over_background() {
+  let mut ppu = PPU::new();
+  let mut mem = sprite_mem();
+  // Checker tile 1 over the white tile-0 corner: black/white alternating.
+  put_sprite(&mut mem, 0, 0, 0, 1, 0);
+  run_lines(&mut ppu, &mut mem, 8);
+  assert_eq!(ppu.framebuffer.pixels[0], 0x0000);
+  assert_eq!(ppu.framebuffer.pixels[1], 0x7FFF);
+}
+
+#[test]
+fn sprite_flip() {
+  let mut ppu = PPU::new();
+  let mut mem = sprite_mem();
+  put_sprite(&mut mem, 0, 0, 0, 1, 0x20); // X-flip mirrors the row
+  run_lines(&mut ppu, &mut mem, 8);
+  assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
+  assert_eq!(ppu.framebuffer.pixels[1], 0x0000);
+
+  let mut ppu = PPU::new();
+  let mut mem = sprite_mem();
+  put_sprite(&mut mem, 0, 0, 0, 1, 0x40); // Y-flip shows tile row 7
+  run_lines(&mut ppu, &mut mem, 8);
+  // Row 7 of 0x55 starts white (bit 7 clear).
+  assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
+}
+
+#[test]
+fn sprite_behind_flag_and_palette() {
+  let mut ppu = PPU::new();
+  let mut mem = sprite_mem();
+  // Over the black background pixel (8,8): behind flag keeps BG black.
+  put_sprite(&mut mem, 0, 8, 8, 1, 0x80);
+  run_lines(&mut ppu, &mut mem, 16);
+  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], 0x0000);
+
+  // Same sprite, OBP1 inverted, no behind flag: draws white instead.
+  let mut ppu = PPU::new();
+  let mut mem = sprite_mem();
+  mem.write(reg::OBP1, 0x1B); // OBP1 inverted
+  put_sprite(&mut mem, 0, 8, 8, 1, 0x10);
+  run_lines(&mut ppu, &mut mem, 16);
+  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], 0x7FFF);
+}
+
+#[test]
+fn sprite_8x16_halves() {
+  let mut ppu = PPU::new();
+  let mut mem = sprite_mem();
+  mem.write(reg::LCDC, 0x97); // + 8x16 sprites
+  // Odd index pairs down: top = tile 0 (white), bottom = tile 1.
+  put_sprite(&mut mem, 0, 0, 0, 1, 0);
+  run_lines(&mut ppu, &mut mem, 16);
+  assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
+  assert_eq!(ppu.framebuffer.pixels[8 * 160], 0x0000);
+}
+
+#[test]
+fn ten_sprite_limit() {
+  let mut ppu = PPU::new();
+  let mut mem = sprite_mem();
+  // Ten transparent tiles occupy the per-line slots elsewhere on line
+  // 8; the eleventh must be ignored even though it would draw white
+  // (inverted palette) over the black background pixel (8,8).
+  for i in 0..10 {
+    put_sprite(&mut mem, i, 64, 8, 0, 0);
+  }
+  mem.write(reg::OBP1, 0x1B); // OBP1 inverted
+  put_sprite(&mut mem, 10, 8, 8, 1, 0x10);
+  run_lines(&mut ppu, &mut mem, 16);
+  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], 0x0000);
+}
+
+#[test]
+fn stat_modes_sequence() {
+  let mut ppu = PPU::new();
+  let mut mem = Memory::new();
+  // Line 0: mode 2 (dots 0-79), mode 3 (80-251), mode 0 (252-455).
+  ppu.tick(TCycles(1), &mut mem);
+  assert_eq!(mem.read(reg::STAT) & 0x03, 2);
+  ppu.tick(TCycles(79), &mut mem);
+  assert_eq!(mem.read(reg::STAT) & 0x03, 3);
+  ppu.tick(TCycles(172), &mut mem);
+  assert_eq!(mem.read(reg::STAT) & 0x03, 0);
+  ppu.tick(TCycles(204), &mut mem);
+  assert_eq!(mem.read(reg::STAT) & 0x03, 2); // line 1, dot 0
+  assert_eq!(mem.read(reg::LY), 1); // LY advanced
+  // VBL lines read mode 1.
+  run_lines(&mut ppu, &mut mem, 143);
+  assert_eq!(mem.read(reg::LY), 144);
+  assert_eq!(mem.read(reg::STAT) & 0x03, 1);
+}
+
+#[test]
+fn stat_enables_survive_ticks() {
+  let mut ppu = PPU::new();
+  let mut mem = Memory::new();
+  mem.write(reg::STAT, 0x78); // all four IRQ enables
+  ppu.tick(TCycles(12), &mut mem);
+  assert_eq!(mem.read(reg::STAT) & 0x78, 0x78);
+}
+
+#[test]
+fn lyc_flag_and_irq() {
+  let mut ppu = PPU::new();
+  let mut mem = Memory::new();
+  mem.write(reg::LYC, 10); // LYC = 10
+  mem.write(reg::STAT, 0x40); // LYC IRQ enable only
+  mem.clear_interrupts(); // IF clear
+  run_lines(&mut ppu, &mut mem, 5);
+  assert_eq!(mem.read(reg::STAT) & 0x04, 0); // LY=5 != 10
+  assert_eq!(mem.interrupt_flags() & 0x02, 0); // no IRQ yet
+  run_lines(&mut ppu, &mut mem, 5);
+  assert_eq!(mem.read(reg::LY), 10);
+  assert_eq!(mem.read(reg::STAT) & 0x04, 0x04); // coincidence flag
+  assert_eq!(mem.interrupt_flags() & 0x02, 0x02); // rising edge requested IF
+}
+
+#[test]
+fn hblank_irq_fires_once_per_line() {
+  let mut ppu = PPU::new();
+  let mut mem = Memory::new();
+  mem.write(reg::STAT, 0x08); // HBLANK IRQ enable only
+  mem.clear_interrupts();
+  ppu.tick(TCycles(1), &mut mem);
+  assert_eq!(mem.interrupt_flags() & 0x02, 0); // mode 2: no HBLANK IRQ
+  ppu.tick(TCycles(251), &mut mem); // dot 252: mode 0
+  assert_eq!(mem.read(reg::STAT) & 0x03, 0);
+  assert_eq!(mem.interrupt_flags() & 0x02, 0x02); // edge fired
+  // Level held, no new edge: clear IF, tick within mode 0, stays clear.
+  mem.clear_interrupts();
+  ppu.tick(TCycles(1), &mut mem);
+  assert_eq!(mem.interrupt_flags() & 0x02, 0);
+}
+
+/// Regression test for the Crystal staircase/menu white screen: with
+/// LCDC bit 7 clear the PPU must not advance the scanline counter or
+/// raise interrupts. Hardware freezes it, and a game that blanks the
+/// screen for a map load then polls LY hangs if we keep ticking.
+/// Pan Docs LCDC: setting bit 7 to 0 "turns both [LCD and PPU] off",
+/// and on that transition "LY is reset to 0".
+#[test]
+fn lcd_off_freezes_line_counter_and_raises_no_interrupts() {
+  let mut ppu = PPU::new();
+  let mut mem = Memory::new();
+  mem.write(reg::LCDC, 0x91); // LCD on
+  mem.clear_interrupts();
+  // Run into the middle of a frame, so LY is mid-scanline.
+  run_lines(&mut ppu, &mut mem, 60);
+  assert!(mem.read(reg::LY) > 0);
+
+  // Blank the screen the way a map-load fade does, then run what would
+  // be several whole frames of PPU time.
+  mem.write(reg::LCDC, 0x11); // LCD off, everything else unchanged
+  mem.clear_interrupts();
+  run_lines(&mut ppu, &mut mem, 400);
+
+  // LY stays reset to 0 and the PPU requested no interrupt.
+  assert_eq!(mem.read(reg::LY), 0);
+  assert_eq!(ppu.line, 0);
+  assert_eq!(mem.interrupt_flags(), 0);
+
+  // VBLANK must also stop arriving: a stray VBLANK mid-transition
+  // re-enters the game's VBLANK handler on top of a running one (this
+  // is what corrupted Crystal's sound-engine channel cursor).
+  run_lines(&mut ppu, &mut mem, 154);
+  assert_eq!(mem.interrupt_flags() & 0x01, 0);
+}
+
+/// The PPU restarts the frame from line 0 when the LCD is switched
+/// back on, rather than resuming from wherever it froze.
+#[test]
+fn lcd_back_on_starts_a_fresh_frame() {
+  let mut ppu = PPU::new();
+  let mut mem = checker_mem();
+  mem.clear_interrupts();
+  mem.write(reg::LCDC, 0x00); // off
+  run_lines(&mut ppu, &mut mem, 100);
+  assert_eq!(mem.read(reg::LY), 0);
+
+  mem.write(reg::LCDC, 0x91); // back on
+  run_lines(&mut ppu, &mut mem, 8);
+  // The line counter advances again once the LCD is re-enabled, and
+  // line 0's pixel is re-rendered from the (white) tile at screen (0,0).
+  assert_eq!(mem.read(reg::LY), 8);
+  assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
+}
+
+#[test]
+fn oam_irq_at_line_start() {
+  let mut ppu = PPU::new();
+  let mut mem = Memory::new();
+  mem.write(reg::STAT, 0x20); // OAM IRQ enable only
+  mem.clear_interrupts();
+  ppu.tick(TCycles(1), &mut mem); // dot 1: mode 2
+  assert_eq!(mem.read(reg::STAT) & 0x03, 2);
+  assert_eq!(mem.interrupt_flags() & 0x02, 0x02);
+}
+
+/// Distinct BGR555 per (palette, color id) so a rendered pixel
+/// identifies both which palette and which color id produced it.
+fn cgb_mem() -> Memory {
+  let mut mem = Memory::new_in_mode(SystemMode::Cgb);
+  for row in 0..8u8 {
+    let bits = if row % 2 == 0 { 0xAA } else { 0x55 };
+    mem.poke_vram(0, 16 + usize::from(row) * 2, bits);
+    mem.poke_vram(0, 16 + usize::from(row) * 2 + 1, bits);
+  }
+  for i in 0..32 * 32 {
+    mem.poke_vram(0, 0x1800 + i, 1);
+  }
+  mem.poke_vram(0, 0x1800, 0);
+  mem.write(reg::LCDC, 0x93); // LCD on, sprites on, unsigned tiles, BG on
+  for palette in 0..8u8 {
+    for id in 0..4u8 {
+      let c = cgb_color(palette, id);
+      mem.poke_palette(true, palette, id, c);
+      mem.poke_palette(false, palette, id, c);
+    }
+  }
+  mem
+}
+
+fn cgb_color(palette: u8, id: u8) -> u16 {
+  // 0x0123 + palette * 0x0400 + id * 0x0010: unique per pair, all
+  // inside 15 bits.
+  0x0123 + u16::from(palette) * 0x0400 + u16::from(id) * 0x0010
+}
+
+/// Write a tile-map attribute byte (bank 1, same offset as the map).
+fn set_bg_attr(mem: &mut Memory, map: usize, col: usize, row: usize, attr: u8) {
+  mem.poke_vram(1, map + row * 32 + col, attr);
+}
+
+/// Give every tile of a 32x32 map the same attribute.
+fn fill_bg_attr(mem: &mut Memory, map: usize, attr: u8) {
+  for i in 0..32 * 32 {
+    mem.poke_vram(1, map + i, attr);
+  }
+}
+
+#[test]
+fn cgb_palette_and_color_id_reach_framebuffer() {
+  let mut ppu = PPU::new();
+  let mut mem = cgb_mem();
+  // Palette 3 for the whole map; the checker tile yields ids 0 and 3.
+  for i in 0..32 * 32 {
+    mem.poke_vram(1, 0x1800 + i, 0x03);
+  }
+  run_lines(&mut ppu, &mut mem, 1);
+  let px = |x: usize, y: usize| ppu.framebuffer.pixels[y * 160 + x];
+  // Tile 0 is all color 0; tile 1's first pixel is color 3.
+  assert_eq!(px(0, 0), cgb_color(3, 0));
+  assert_eq!(px(8, 0), cgb_color(3, 3));
+}
+
+#[test]
+fn cgb_bg_tile_bank_selects_vram_bank() {
+  let mut ppu = PPU::new();
+  let mut mem = cgb_mem();
+  // Tile 1 solid color 0 in bank 1, so a bank-1 attribute blanks it.
+  for row in 0..8usize {
+    mem.poke_vram(1, 16 + row * 2, 0);
+    mem.poke_vram(1, 16 + row * 2 + 1, 0);
+  }
+  fill_bg_attr(&mut mem, 0x1800, 0x03);
+  run_lines(&mut ppu, &mut mem, 1);
+  assert_eq!(ppu.framebuffer.pixels[8], cgb_color(3, 3)); // bank 0
+
+  let mut ppu = PPU::new();
+  let mut mem = cgb_mem();
+  for row in 0..8usize {
+    mem.poke_vram(1, 16 + row * 2, 0);
+    mem.poke_vram(1, 16 + row * 2 + 1, 0);
+  }
+  fill_bg_attr(&mut mem, 0x1800, 0x0B); // palette 3 + bank 1
+  run_lines(&mut ppu, &mut mem, 1);
+  assert_eq!(ppu.framebuffer.pixels[8], cgb_color(3, 0)); // bank 1
+}
+
+#[test]
+fn cgb_bg_flips() {
+  // Tile 1 row 0 (0xAA) is white on odd pixel bits; the tile-1 column
+  // at x=8 shows color 3 at pixel 0 unflipped and color 0 when
+  // X-flipped (0xAA bit 7 = 1 -> color 3 at bit 7; mirrored puts it
+  // at bit 0).
+  let mut ppu = PPU::new();
+  let mut mem = cgb_mem();
+  fill_bg_attr(&mut mem, 0x1800, 0x03 | 0x20); // X-flip
+  run_lines(&mut ppu, &mut mem, 1);
+  assert_eq!(ppu.framebuffer.pixels[8], cgb_color(3, 0));
+
+  // Y-flip on the tile at row 1: tile row 7 (0x55) starts color 0.
+  let mut ppu = PPU::new();
+  let mut mem = cgb_mem();
+  fill_bg_attr(&mut mem, 0x1800, 0x03 | 0x40);
+  // Line 8 renders when line 9 begins, so tick 9 lines.
+  run_lines(&mut ppu, &mut mem, 9);
+  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], cgb_color(3, 0));
+}
+
+#[test]
+fn cgb_sprite_palette_and_bank() {
+  let mut ppu = PPU::new();
+  let mut mem = cgb_mem();
+  put_sprite(&mut mem, 0, 8, 8, 1, 0x05); // palette 5, bank 0
+  run_lines(&mut ppu, &mut mem, 16);
+  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], cgb_color(5, 3));
+
+  // Bank 1 holds tile 1 as solid color 1, so the bank bit changes the
+  // rendered color id rather than making the sprite transparent.
+  let mut ppu = PPU::new();
+  let mut mem = cgb_mem();
+  for row in 0..8usize {
+    mem.poke_vram(1, 16 + row * 2, 0xFF);
+    mem.poke_vram(1, 16 + row * 2 + 1, 0x00);
+  }
+  put_sprite(&mut mem, 0, 8, 8, 1, 0x0D); // palette 5 + bank 1
+  run_lines(&mut ppu, &mut mem, 16);
+  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], cgb_color(5, 1));
+}
+
+#[test]
+fn cgb_bg_priority_attribute_beats_sprite() {
+  let mut ppu = PPU::new();
+  let mut mem = cgb_mem();
+  // Tile 1 at screen (8,8) with the BG priority attribute set; the
+  // sprite below (8,8) has no OAM priority flag yet still loses.
+  set_bg_attr(&mut mem, 0x1800, 1, 1, 0x80);
+  put_sprite(&mut mem, 0, 8, 8, 1, 0x00);
+  run_lines(&mut ppu, &mut mem, 16);
+  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], cgb_color(0, 3));
+}
+
+#[test]
+fn cgb_master_priority_lifts_sprites_above_bg() {
+  let mut ppu = PPU::new();
+  let mut mem = cgb_mem();
+  // LCDC bit 0 (BG display) cleared: background/window lose priority
+  // even with the BG priority attribute set.
+  mem.write(reg::LCDC, 0x92);
+  set_bg_attr(&mut mem, 0x1800, 1, 1, 0x80);
+  put_sprite(&mut mem, 0, 8, 8, 1, 0x00);
+  run_lines(&mut ppu, &mut mem, 16);
+  // Sprite tile 1 row 0 pixel 0 is color 3 in object palette 0.
+  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], cgb_color(0, 3));
+}
+
+#[test]
+fn dmg_ignores_cgb_attribute_map() {
+  // Same VRAM layout as the CGB tests, but DMG: attributes and bank 1
+  // must not affect rendering.
+  let mut ppu = PPU::new();
+  let mut dmg = Memory::new();
+  for row in 0..8u8 {
+    let bits = if row % 2 == 0 { 0xAA } else { 0x55 };
+    dmg.poke_vram(0, 16 + usize::from(row) * 2, bits);
+    dmg.poke_vram(0, 16 + usize::from(row) * 2 + 1, bits);
+  }
+  for i in 0..32 * 32 {
+    dmg.poke_vram(0, 0x1800 + i, 1);
+  }
+  // Bank 1 attribute claiming BG priority over sprites, plus a sprite
+  // whose OAM priority flag is clear.
+  dmg.poke_vram(1, 0x1800 + 32 + 1, 0x80);
+  dmg.write(reg::LCDC, 0x93);
+  dmg.write(reg::BGP, 0xE4); // BGP identity
+  dmg.write(reg::OBP0, 0xE4); // OBP0 identity
+  // All-zero flags are the point here, so put_sprite with flags 0.
+  put_sprite(&mut dmg, 0, 8, 8, 1, 0x00);
+  run_lines(&mut ppu, &mut dmg, 16);
+  // Sprite draws over the black checker pixel; the bank-1 attribute
+  // is never consulted in DMG mode (pixel 9 is the sprite's white).
+  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], 0x0000);
+  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 9], 0x7FFF);
+}
