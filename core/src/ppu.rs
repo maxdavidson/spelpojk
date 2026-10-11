@@ -1336,3 +1336,16 @@ mod tests {
     assert_eq!(ppu.framebuffer.pixels[8 * 160 + 9], 0x7FFF);
   }
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct PpuSaveState {
+  pub line: u8,
+  pub win_line: u8,
+  pub scanline_cycles: u32,
+  pub framebuffer: Box<[u16]>,
+  pub line_ids: Box<[u8]>,
+  pub line_prio: Box<[bool]>,
+  pub stat_irq_line: bool,
+  pub hdma_prev_hblank: bool,
+  pub vblanks: u64,
+}

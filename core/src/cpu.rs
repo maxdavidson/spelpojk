@@ -1398,3 +1398,22 @@ mod flags {
     }
   }
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CpuSaveState {
+  pub a: u8,
+  pub f: u8,
+  pub b: u8,
+  pub c: u8,
+  pub d: u8,
+  pub e: u8,
+  pub h: u8,
+  pub l: u8,
+  pub sp: u16,
+  pub pc: u16,
+  pub ime: bool,
+  pub ime_pending: bool,
+  pub halt: bool,
+  pub halt_bug: bool,
+  pub magic: u64,
+}

@@ -327,3 +327,15 @@ mod tests {
     assert_eq!(m.read_ram(&ram, 0x0000), 0x77);
   }
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Mbc3SaveState {
+  pub rom_bank: u8,
+  pub ram_bank: u8,
+  pub ram_enabled: bool,
+  pub rtc: [u8; 5],
+  pub rtc_latched: [u8; 5],
+  pub latch_armed: bool,
+  pub rtc_base_secs: Option<u32>,
+  pub rtc_select: Option<u8>,
+}

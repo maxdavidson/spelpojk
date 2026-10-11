@@ -173,3 +173,10 @@ impl Serial {
     self.output.clear();
   }
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SerialSaveState {
+  pub sb: u8,
+  pub sc: u8,
+  pub output: Vec<u8>,
+}

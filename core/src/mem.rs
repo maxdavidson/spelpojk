@@ -1040,3 +1040,36 @@ mod tests {
     assert_eq!(mem.read(0xFF4D), 0x7E);
   }
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct HdmaSaveState {
+  pub src: u16,
+  pub dst: u16,
+  pub blocks_done: u8,
+  pub blocks_remaining: u8,
+  pub active: bool,
+  pub terminated: bool,
+  pub hblank_pending: bool,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct MemorySaveState {
+  /// Both VRAM banks, flattened (2 x 8192 bytes).
+  pub vram: Box<[u8]>,
+  /// All eight WRAM banks, flattened (8 x 4096 bytes).
+  pub wram: Box<[u8]>,
+  pub vbk: u8,
+  pub svbk: u8,
+  pub pal_bg: Box<[u8]>,
+  pub pal_obj: Box<[u8]>,
+  pub pal_bg_idx: u8,
+  pub pal_obj_idx: u8,
+  pub key1_armed: bool,
+  pub speed: Speed,
+  pub mode: SystemMode,
+  pub oam: Box<[u8]>,
+  pub io: Box<[u8]>,
+  pub hram: Box<[u8]>,
+  pub ie: u8,
+  pub hdma: HdmaSaveState,
+}

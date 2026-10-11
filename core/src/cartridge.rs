@@ -173,3 +173,26 @@ impl Cartridge<'_> {
     self.mapper.load_state(&mapper);
   }
 }
+
+/// Cartridge save state: raw RAM plus the mapper register snapshot.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct CartridgeSaveState {
+  pub ram: Box<[u8]>,
+  pub mbc1: Option<Mbc1SaveState>,
+  pub mbc3: Option<Mbc3SaveState>,
+  pub mbc5: Option<Mbc5SaveState>,
+}
+
+/// The tagged mapper state carried by a cartridge snapshot: exactly one of
+/// the three mapper variants is `Some`, whichever mapper the cartridge was
+/// using when the snapshot was taken.
+impl From<&CartridgeSaveState> for MapperSaveState {
+  fn from(c: &CartridgeSaveState) -> Self {
+    match (&c.mbc1, &c.mbc3, &c.mbc5) {
+      (Some(s), None, None) => MapperSaveState::Mbc1(s.clone()),
+      (None, Some(s), None) => MapperSaveState::Mbc3(s.clone()),
+      (None, None, Some(s)) => MapperSaveState::Mbc5(s.clone()),
+      _ => MapperSaveState::None,
+    }
+  }
+}

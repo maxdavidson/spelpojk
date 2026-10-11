@@ -13,12 +13,19 @@
 
 use thiserror::Error;
 
-use crate::cartridge::{
-  MapperSaveState, Mbc1SaveState, Mbc3SaveState, Mbc5SaveState,
-};
-
-use crate::time::Speed;
+use crate::cartridge::MapperSaveState;
 use crate::{Engine, SystemMode};
+
+// Each device owns its snapshot struct, next to the state it captures. These
+// re-exports keep the `save_state::*` paths stable for downstream consumers.
+pub use crate::apu::ApuSaveState;
+pub use crate::cartridge::CartridgeSaveState;
+pub use crate::cpu::CpuSaveState;
+pub use crate::joypad::JoypadSaveState;
+pub use crate::mem::{HdmaSaveState, MemorySaveState};
+pub use crate::ppu::PpuSaveState;
+pub use crate::serial::SerialSaveState;
+pub use crate::timer::TimerSaveState;
 
 // Re-export mapper save-state types for downstream consumers (CLI).
 pub use crate::cartridge::{
@@ -29,137 +36,6 @@ pub use crate::cartridge::{
 // ---------------------------------------------------------------------------
 // Component save-state structs
 // ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct CpuSaveState {
-  pub a: u8,
-  pub f: u8,
-  pub b: u8,
-  pub c: u8,
-  pub d: u8,
-  pub e: u8,
-  pub h: u8,
-  pub l: u8,
-  pub sp: u16,
-  pub pc: u16,
-  pub ime: bool,
-  pub ime_pending: bool,
-  pub halt: bool,
-  pub halt_bug: bool,
-  pub magic: u64,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct PpuSaveState {
-  pub line: u8,
-  pub win_line: u8,
-  pub scanline_cycles: u32,
-  pub framebuffer: Box<[u16]>,
-  pub line_ids: Box<[u8]>,
-  pub line_prio: Box<[bool]>,
-  pub stat_irq_line: bool,
-  pub hdma_prev_hblank: bool,
-  pub vblanks: u64,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct TimerSaveState {
-  pub div: u8,
-  pub tima: u8,
-  pub tma: u8,
-  pub tac: u8,
-  pub div_cycles: u32,
-  pub tima_cycles: u32,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct ApuSaveState {
-  pub power: bool,
-  pub cgb: bool,
-  pub regs: Box<[u8]>,
-  pub len: Box<[u16]>,
-  pub len_enabled: Box<[bool]>,
-  pub chan_on: Box<[bool]>,
-  pub frame_step: u8,
-  pub frame_cycles: u32,
-  pub t_cycles: u64,
-  pub sweep_timer: u8,
-  pub sweep_enabled: bool,
-  pub sweep_shadow: u16,
-  pub sweep_neg_used: bool,
-  pub env_vol: Box<[u8]>,
-  pub env_timer: Box<[u8]>,
-  pub wave_pos: u8,
-  pub wave_next: u64,
-  pub wave_last: u64,
-  pub wave_fired: bool,
-  pub wave_buf: u8,
-  pub sq_step: Box<[u8]>,
-  pub sq_timer: Box<[u32]>,
-  pub lfsr: u16,
-  pub noise_m_acc: u32,
-  pub mix_sum_l: u32,
-  pub mix_sum_r: u32,
-  pub mix_count: u32,
-  pub res_acc: u32,
-  pub samples: Vec<i16>,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct SerialSaveState {
-  pub sb: u8,
-  pub sc: u8,
-  pub output: Vec<u8>,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct JoypadSaveState {
-  pub pressed: u8,
-  pub select: u8,
-  pub last_output: u8,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct HdmaSaveState {
-  pub src: u16,
-  pub dst: u16,
-  pub blocks_done: u8,
-  pub blocks_remaining: u8,
-  pub active: bool,
-  pub terminated: bool,
-  pub hblank_pending: bool,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct MemorySaveState {
-  /// Both VRAM banks, flattened (2 x 8192 bytes).
-  pub vram: Box<[u8]>,
-  /// All eight WRAM banks, flattened (8 x 4096 bytes).
-  pub wram: Box<[u8]>,
-  pub vbk: u8,
-  pub svbk: u8,
-  pub pal_bg: Box<[u8]>,
-  pub pal_obj: Box<[u8]>,
-  pub pal_bg_idx: u8,
-  pub pal_obj_idx: u8,
-  pub key1_armed: bool,
-  pub speed: Speed,
-  pub mode: SystemMode,
-  pub oam: Box<[u8]>,
-  pub io: Box<[u8]>,
-  pub hram: Box<[u8]>,
-  pub ie: u8,
-  pub hdma: HdmaSaveState,
-}
-
-/// Cartridge save state: raw RAM plus the mapper register snapshot.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct CartridgeSaveState {
-  pub ram: Box<[u8]>,
-  pub mbc1: Option<Mbc1SaveState>,
-  pub mbc3: Option<Mbc3SaveState>,
-  pub mbc5: Option<Mbc5SaveState>,
-}
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SaveState {
@@ -345,20 +221,6 @@ impl SaveState {
 // ---------------------------------------------------------------------------
 // Engine snapshot/restore
 // ---------------------------------------------------------------------------
-
-/// The tagged mapper state carried by a cartridge snapshot: exactly one of
-/// the three mapper variants is `Some`, whichever mapper the cartridge was
-/// using when the snapshot was taken.
-impl From<&CartridgeSaveState> for MapperSaveState {
-  fn from(c: &CartridgeSaveState) -> Self {
-    match (&c.mbc1, &c.mbc3, &c.mbc5) {
-      (Some(s), None, None) => MapperSaveState::Mbc1(s.clone()),
-      (None, Some(s), None) => MapperSaveState::Mbc3(s.clone()),
-      (None, None, Some(s)) => MapperSaveState::Mbc5(s.clone()),
-      _ => MapperSaveState::None,
-    }
-  }
-}
 
 impl Engine {
   /// Snapshot the whole engine: every device that affects execution

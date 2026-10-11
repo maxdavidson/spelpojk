@@ -1453,3 +1453,36 @@ impl APU {
     self.samples = state.samples;
   }
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ApuSaveState {
+  pub power: bool,
+  pub cgb: bool,
+  pub regs: Box<[u8]>,
+  pub len: Box<[u16]>,
+  pub len_enabled: Box<[bool]>,
+  pub chan_on: Box<[bool]>,
+  pub frame_step: u8,
+  pub frame_cycles: u32,
+  pub t_cycles: u64,
+  pub sweep_timer: u8,
+  pub sweep_enabled: bool,
+  pub sweep_shadow: u16,
+  pub sweep_neg_used: bool,
+  pub env_vol: Box<[u8]>,
+  pub env_timer: Box<[u8]>,
+  pub wave_pos: u8,
+  pub wave_next: u64,
+  pub wave_last: u64,
+  pub wave_fired: bool,
+  pub wave_buf: u8,
+  pub sq_step: Box<[u8]>,
+  pub sq_timer: Box<[u32]>,
+  pub lfsr: u16,
+  pub noise_m_acc: u32,
+  pub mix_sum_l: u32,
+  pub mix_sum_r: u32,
+  pub mix_count: u32,
+  pub res_acc: u32,
+  pub samples: Vec<i16>,
+}

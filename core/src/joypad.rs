@@ -225,3 +225,10 @@ mod tests {
     assert_eq!(mem.interrupt_flags() & 0x10, 0x10);
   }
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct JoypadSaveState {
+  pub pressed: u8,
+  pub select: u8,
+  pub last_output: u8,
+}

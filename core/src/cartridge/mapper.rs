@@ -11,6 +11,10 @@ use mbc3::Mbc3;
 use mbc5::Mbc5;
 use none::NoneMapper;
 
+pub use mbc1::Mbc1SaveState;
+pub use mbc3::Mbc3SaveState;
+pub use mbc5::Mbc5SaveState;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapperType {
   None,
@@ -43,34 +47,6 @@ pub struct MapperState {
 // ---------------------------------------------------------------------------
 // Save-state snapshot of mapper registers (for full engine save states).
 // ---------------------------------------------------------------------------
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct Mbc1SaveState {
-  pub low_bank: u8,
-  pub bank2: u8,
-  pub ram_mode: bool,
-  pub ram_enabled: bool,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct Mbc3SaveState {
-  pub rom_bank: u8,
-  pub ram_bank: u8,
-  pub ram_enabled: bool,
-  pub rtc: [u8; 5],
-  pub rtc_latched: [u8; 5],
-  pub latch_armed: bool,
-  pub rtc_base_secs: Option<u32>,
-  pub rtc_select: Option<u8>,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct Mbc5SaveState {
-  pub rom_low: u8,
-  pub rom_high: bool,
-  pub ram_bank: u8,
-  pub ram_enabled: bool,
-}
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum MapperSaveState {

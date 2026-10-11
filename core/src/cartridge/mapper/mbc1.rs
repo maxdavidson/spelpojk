@@ -322,3 +322,11 @@ mod tests {
     assert_eq!(ram[0], 0x11);
   }
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Mbc1SaveState {
+  pub low_bank: u8,
+  pub bank2: u8,
+  pub ram_mode: bool,
+  pub ram_enabled: bool,
+}

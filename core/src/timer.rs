@@ -189,3 +189,13 @@ impl Timer {
     self.tima_cycles = state.tima_cycles;
   }
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct TimerSaveState {
+  pub div: u8,
+  pub tima: u8,
+  pub tma: u8,
+  pub tac: u8,
+  pub div_cycles: u32,
+  pub tima_cycles: u32,
+}

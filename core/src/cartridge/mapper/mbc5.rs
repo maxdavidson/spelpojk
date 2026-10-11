@@ -202,3 +202,11 @@ mod tests {
     assert_eq!(ram[0], 0x11, "writes must still land in bank 0");
   }
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Mbc5SaveState {
+  pub rom_low: u8,
+  pub rom_high: bool,
+  pub ram_bank: u8,
+  pub ram_enabled: bool,
+}
