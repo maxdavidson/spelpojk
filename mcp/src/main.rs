@@ -460,7 +460,7 @@ impl GameBot {
     let reason = loop {
       run_frames(engine, 1);
       ran += 1;
-      let pc = engine.cpu_regs().pc;
+      let pc = engine.cpu_regs().pc();
       if p.stop_on_magic && engine.debug_magic_breakpoints() > magic_base {
         break "magic_breakpoint";
       }
@@ -475,7 +475,7 @@ impl GameBot {
       reason: reason.to_string(),
       frames: ran,
       frames_completed: engine.frames_completed(),
-      pc: engine.cpu_regs().pc,
+      pc: engine.cpu_regs().pc(),
       magic_breakpoints: engine.debug_magic_breakpoints(),
     }))
   }
@@ -823,18 +823,18 @@ impl GameBot {
       .ok_or_else(|| err("no game loaded; call start_game first"))?;
     let r = engine.cpu_regs();
     Ok(Json(DumpResult {
-      pc: r.pc,
-      sp: r.sp,
-      a: r.a,
-      f: r.f,
-      b: r.b,
-      c: r.c,
-      d: r.d,
-      e: r.e,
-      h: r.h,
-      l: r.l,
-      ime: r.ime,
-      halt: r.halt,
+      pc: r.pc(),
+      sp: r.sp(),
+      a: r.a(),
+      f: r.f(),
+      b: r.b(),
+      c: r.c(),
+      d: r.d(),
+      e: r.e(),
+      h: r.h(),
+      l: r.l(),
+      ime: r.ime(),
+      halt: r.halt(),
       frames_completed: engine.frames_completed(),
     }))
   }

@@ -72,14 +72,21 @@ fn cpu_lines(snap: &spelpojk_desktop::dbg::DebugSnapshot) -> Vec<Line<'_>> {
     Some(r) => {
       left.push(Line::from(format!(
         "PC #{:04X} SP #{:04X} {} {}",
-        r.pc,
-        r.sp,
-        if r.ime { "IME" } else { "---" },
-        if r.halt { "HALT" } else { "    " },
+        r.pc(),
+        r.sp(),
+        if r.ime() { "IME" } else { "---" },
+        if r.halt() { "HALT" } else { "    " },
       )));
       left.push(Line::from(format!(
         "A{:02X} F{:02X} B{:02X} C{:02X} D{:02X} E{:02X} H{:02X} L{:02X}",
-        r.a, r.f, r.b, r.c, r.d, r.e, r.h, r.l,
+        r.a(),
+        r.f(),
+        r.b(),
+        r.c(),
+        r.d(),
+        r.e(),
+        r.h(),
+        r.l(),
       )));
     }
     None => left.push(Line::from("...")),
@@ -729,7 +736,7 @@ impl ApplicationHandler for DbgApp {
       self.fps = 0.0;
     }
     if let Ok(mut snap) = self.shared.snap.try_lock() {
-      let pc = self.emu.cpu_regs().pc;
+      let pc = self.emu.cpu_regs().pc();
       if pc != self.trace[0] {
         self.trace.rotate_right(1);
         self.trace[0] = pc;

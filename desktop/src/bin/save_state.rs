@@ -52,14 +52,20 @@ fn dump_info(emulator: &spelpojk::Engine) {
   eprintln!("=== Engine State ===");
   eprintln!(
     "PC: {:04X}  SP: {:04X}  A: {:02X}  F: {:02X}",
-    regs.pc, regs.sp, regs.a, regs.f
+    regs.pc(),
+    regs.sp(),
+    regs.a(),
+    regs.f()
   );
   eprintln!(
     "B: {:02X}  C: {:02X}  D: {:02X}  E: {:02X}",
-    regs.b, regs.c, regs.d, regs.e
+    regs.b(),
+    regs.c(),
+    regs.d(),
+    regs.e()
   );
-  eprintln!("H: {:02X}  L: {:02X}", regs.h, regs.l);
-  eprintln!("IME: {}  HALT: {}", regs.ime, regs.halt);
+  eprintln!("H: {:02X}  L: {:02X}", regs.h(), regs.l());
+  eprintln!("IME: {}  HALT: {}", regs.ime(), regs.halt());
   // halt_bug is not exposed in CpuRegs (debug-only field)
 
   // Dump key IO registers
@@ -77,9 +83,12 @@ fn print_cpu(emu: &mut spelpojk::Engine) {
   let ly = emu.read(0xFF44);
   eprintln!(
     "PC: {:04X}  SP: {:04X}  A: {:02X}  F: {:02X}",
-    regs.pc, regs.sp, regs.a, regs.f
+    regs.pc(),
+    regs.sp(),
+    regs.a(),
+    regs.f()
   );
-  eprintln!("IME: {}  HALT: {}  Line: {}", regs.ime, regs.halt, ly);
+  eprintln!("IME: {}  HALT: {}  Line: {}", regs.ime(), regs.halt(), ly);
 }
 
 fn main() {
@@ -319,7 +328,7 @@ fn main() {
       emu.load_state(save);
       let regs = emu.cpu_regs();
       let (trace_pc, trace_sp, trace_ime, trace_halt) =
-        (regs.pc, regs.sp, regs.ime, regs.halt);
+        (regs.pc(), regs.sp(), regs.ime(), regs.halt());
       let flags = emu.read(0xFF0F);
       let enabled = emu.read(0xFFFF);
       let control = emu.read(0xFF40);

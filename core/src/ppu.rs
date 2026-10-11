@@ -58,7 +58,7 @@ pub const DMG_GRAY: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000];
 pub struct Framebuffer {
   /// The buffer the PPU is currently rendering into. Mid-frame this holds a
   /// vertical split: the top of the new frame over the tail of the old one.
-  pub pixels: Box<[u16]>,
+  pixels: Box<[u16]>,
   /// The last complete frame, swapped in when the PPU entered VBlank.
   front: Box<[u16]>,
 }
@@ -191,8 +191,8 @@ impl PPU {
     }
   }
 
-  pub fn framebuffer(&self) -> &Framebuffer {
-    &self.framebuffer
+  pub fn framebuffer(&self) -> &[u16] {
+    &self.framebuffer.pixels
   }
 
   /// The last complete frame: the buffer hosts present.

@@ -48,14 +48,21 @@ fn run(rom: &'static [u8], mode: Option<SystemMode>) -> Outcome {
     if emu.debug_magic_breakpoints() > 0 {
       let r = emu.cpu_regs();
       // Fibonacci: 3, 5, 8, 13, 21, 34.
-      let sig = (r.b, r.c, r.d, r.e, r.h, r.l);
+      let sig = (r.b(), r.c(), r.d(), r.e(), r.h(), r.l());
       return if sig == (3, 5, 8, 13, 21, 34) {
         Outcome::Pass
       } else {
         Outcome::Fail(format!(
           "registers A={:02X} F={:02X} B={:02X} C={:02X} D={:02X} \
            E={:02X} H={:02X} L={:02X}",
-          r.a, r.f, r.b, r.c, r.d, r.e, r.h, r.l
+          r.a(),
+          r.f(),
+          r.b(),
+          r.c(),
+          r.d(),
+          r.e(),
+          r.h(),
+          r.l()
         ))
       };
     }

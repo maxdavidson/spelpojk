@@ -43,7 +43,7 @@ fn dmg_acid2_matches_reference() {
     let _ = emu.take_audio();
   }
 
-  let fb = &emu.framebuffer().pixels;
+  let fb = emu.completed_frame();
   assert_eq!(fb.len(), 160 * 144, "framebuffer size");
 
   let bad: Vec<(usize, String)> = fb

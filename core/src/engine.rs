@@ -25,7 +25,6 @@ use crate::cpu::CPU;
 use crate::joypad::Button;
 use crate::joypad::Joypad;
 use crate::mem::Memory;
-use crate::ppu::Framebuffer;
 use crate::ppu::PPU;
 use crate::serial::Serial;
 use crate::timer::Timer;
@@ -65,29 +64,103 @@ pub enum SystemMode {
 #[derive(Clone, Copy, Debug)]
 pub struct CpuRegs {
   /// Program counter.
-  pub pc: u16,
+  pc: u16,
   /// Stack pointer.
-  pub sp: u16,
+  sp: u16,
   /// Accumulator.
-  pub a: u8,
+  a: u8,
   /// Flags (`Z N H C` in bits 7-4).
-  pub f: u8,
+  f: u8,
   /// Register B.
-  pub b: u8,
+  b: u8,
   /// Register C.
-  pub c: u8,
+  c: u8,
   /// Register D.
-  pub d: u8,
+  d: u8,
   /// Register E.
-  pub e: u8,
+  e: u8,
   /// Register H.
-  pub h: u8,
+  h: u8,
   /// Register L.
-  pub l: u8,
+  l: u8,
   /// Interrupt master enable.
-  pub ime: bool,
+  ime: bool,
   /// CPU halted.
-  pub halt: bool,
+  halt: bool,
+}
+
+impl CpuRegs {
+  /// The `pc` register.
+  #[inline]
+  pub fn pc(&self) -> u16 {
+    self.pc
+  }
+
+  /// The `sp` register.
+  #[inline]
+  pub fn sp(&self) -> u16 {
+    self.sp
+  }
+
+  /// The `a` register.
+  #[inline]
+  pub fn a(&self) -> u8 {
+    self.a
+  }
+
+  /// The `f` register.
+  #[inline]
+  pub fn f(&self) -> u8 {
+    self.f
+  }
+
+  /// The `b` register.
+  #[inline]
+  pub fn b(&self) -> u8 {
+    self.b
+  }
+
+  /// The `c` register.
+  #[inline]
+  pub fn c(&self) -> u8 {
+    self.c
+  }
+
+  /// The `d` register.
+  #[inline]
+  pub fn d(&self) -> u8 {
+    self.d
+  }
+
+  /// The `e` register.
+  #[inline]
+  pub fn e(&self) -> u8 {
+    self.e
+  }
+
+  /// The `h` register.
+  #[inline]
+  pub fn h(&self) -> u8 {
+    self.h
+  }
+
+  /// The `l` register.
+  #[inline]
+  pub fn l(&self) -> u8 {
+    self.l
+  }
+
+  /// The `ime` register.
+  #[inline]
+  pub fn ime(&self) -> bool {
+    self.ime
+  }
+
+  /// The `halt` register.
+  #[inline]
+  pub fn halt(&self) -> bool {
+    self.halt
+  }
 }
 
 impl Engine {
@@ -436,7 +509,7 @@ impl Engine {
     self.apu.consume_samples(frames);
   }
 
-  pub fn framebuffer(&self) -> &Framebuffer {
+  pub fn framebuffer(&self) -> &[u16] {
     self.ppu.framebuffer()
   }
 

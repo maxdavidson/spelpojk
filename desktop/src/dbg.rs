@@ -185,7 +185,7 @@ pub fn snapshot(
   pc_trace: [u16; 8],
 ) -> DebugSnapshot {
   let regs = emu.cpu_regs();
-  let mut pc = regs.pc;
+  let mut pc = regs.pc();
   let mut disasm = Vec::with_capacity(MAX_DISASM);
   for _ in 0..MAX_DISASM {
     let op = emu.read(pc);
@@ -203,7 +203,7 @@ pub fn snapshot(
   }
   let mut stack = [0u8; 32];
   for (i, b) in stack.iter_mut().enumerate() {
-    *b = emu.read(regs.sp.wrapping_add(i as u16));
+    *b = emu.read(regs.sp().wrapping_add(i as u16));
   }
   // Palette RAM only exists on CGB: DMG's index/data registers read
   // back $FF, and its shades come from the pan registers the view
@@ -267,7 +267,7 @@ pub fn snapshot(
     } else {
       [[0u16; 4]; 8]
     },
-    sp: regs.sp,
+    sp: regs.sp(),
     stack,
     apu_nr50: emu.read(0xFF24),
     apu_nr51: emu.read(0xFF25),
@@ -319,8 +319,8 @@ mod tests {
     let snap = snapshot(&mut emu, 7, [0u16; 8]);
     assert_eq!(snap.frame, 7);
     let regs = snap.regs.expect("regs publish");
-    assert_eq!(regs.pc, emu.cpu_regs().pc);
-    assert_eq!(snap.sp, regs.sp);
+    assert_eq!(regs.pc(), emu.cpu_regs().pc());
+    assert_eq!(snap.sp, regs.sp());
     assert_eq!(snap.disasm.len(), MAX_DISASM);
     assert!(!snap.disasm[0].is_empty());
     // Palette index regs survive the dump untouched.

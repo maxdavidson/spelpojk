@@ -52,7 +52,7 @@ fn cgb_acid2_matches_reference() {
     let _ = emu.take_audio();
   }
 
-  let fb = &emu.framebuffer().pixels;
+  let fb = emu.completed_frame();
   assert_eq!(fb.len(), expected.len() / 2, "framebuffer size");
 
   let want: Vec<u16> = expected

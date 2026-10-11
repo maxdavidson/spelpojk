@@ -38,4 +38,3 @@ pub use engine::{
 };
 pub use joypad::Button;
 pub use ppu::DMG_GRAY;
-pub use ppu::Framebuffer;
