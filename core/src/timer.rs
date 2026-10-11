@@ -103,7 +103,7 @@ impl Timer {
     }
   }
 
-  pub fn tick(&mut self, cycles: TCycles, mem: &mut crate::mem::Memory) {
+  pub fn tick(&mut self, cycles: TCycles, mem: &mut crate::memory::Memory) {
     let cycles = cycles.0;
     // DIV always advances.
     self.div_cycles += cycles;

@@ -16,7 +16,7 @@
 use crate::apu::APU;
 use crate::cartridge::Cartridge;
 use crate::joypad::Joypad;
-use crate::mem::{Memory, reg};
+use crate::memory::{Memory, reg};
 use crate::serial::Serial;
 use crate::timer::Timer;
 

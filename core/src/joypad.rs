@@ -81,7 +81,7 @@ impl Joypad {
   /// fires it too (`select_write_edge_requests_interrupt`), while
   /// re-pressing an already-held button does not, because that is a
   /// level and not an edge (`press_edge_requests_interrupt`).
-  fn poll(&mut self, mem: &mut crate::mem::Memory) {
+  fn poll(&mut self, mem: &mut crate::memory::Memory) {
     let output = self.output();
     if (self.last_output & !output) != 0 {
       mem.request_interrupt(Interrupts::JOYPAD);
@@ -96,7 +96,7 @@ impl Joypad {
     0xC0 | (self.select & 0x30) | self.output()
   }
 
-  pub fn write(&mut self, value: u8, mem: &mut crate::mem::Memory) {
+  pub fn write(&mut self, value: u8, mem: &mut crate::memory::Memory) {
     // Only the select lines (bits 5-4) are writable.
     self.select = value & 0x30;
     self.poll(mem);
@@ -108,7 +108,7 @@ impl Joypad {
     &mut self,
     button: Button,
     pressed: bool,
-    mem: &mut crate::mem::Memory,
+    mem: &mut crate::memory::Memory,
   ) {
     let mask = 1 << button.bit();
     if pressed {
@@ -144,7 +144,7 @@ impl Joypad {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::mem::Memory;
+  use crate::memory::Memory;
 
   fn joypad() -> (Joypad, Memory) {
     (Joypad::new(), Memory::new())

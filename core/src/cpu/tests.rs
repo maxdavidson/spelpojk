@@ -6,7 +6,7 @@ mod stop_speed {
   use crate::apu::APU;
   use crate::cartridge::Cartridge;
   use crate::joypad::Joypad;
-  use crate::mem::Memory;
+  use crate::memory::Memory;
   use crate::serial::Serial;
   use crate::time::Speed;
   use crate::timer::Timer;
@@ -143,7 +143,7 @@ mod flags {
   use crate::bus::Bus;
   use crate::cartridge::Cartridge;
   use crate::joypad::Joypad;
-  use crate::mem::Memory;
+  use crate::memory::Memory;
   use crate::serial::Serial;
   use crate::timer::Timer;
 

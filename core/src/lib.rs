@@ -26,7 +26,7 @@ mod engine;
 mod instr;
 mod interrupts;
 mod joypad;
-mod mem;
+mod memory;
 mod ppu;
 mod serial;
 mod time;

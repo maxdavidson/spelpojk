@@ -75,7 +75,7 @@ HBlank via a PPU hook in mode 0. Depends on phases 1-2 (banks exist) and
 the mode machine. Tests: synthetic transfers incl. HBlank pacing, then
 real-game gfx streaming (Crystal intro) by screenshot.
 
-Implementation: an `Hdma` controller struct in `mem.rs` owns the bookkeeping
+Implementation: an `Hdma` controller struct in `memory.rs` owns the bookkeeping
 (masked source/destination, `blocks_done`/`blocks_remaining`, active/terminated
 flags, an HBlank-pending latch). GDMA runs synchronously in the bus
 (`hdma_write`), reading the source through the bus so ROM/WRAM/SRAM all work;

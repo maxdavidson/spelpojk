@@ -29,14 +29,14 @@ mod tests {
   /// reads 1 as well.
   #[test]
   fn sc_readback_masks_unused_bits() {
-    let mut mem = crate::mem::Memory::new(); // DMG
+    let mut mem = crate::memory::Memory::new(); // DMG
     let mut s = Serial::new();
     s.write(0xFF02, 0x00, &mut mem);
     assert_eq!(s.read(0xFF02), 0x7E);
     // A transfer clears bit 7 instantly; stored bits survive.
     s.write(0xFF02, 0x81, &mut mem);
     assert_eq!(s.read(0xFF02), 0x7F);
-    let mut cgb = crate::mem::Memory::new_in_mode(crate::SystemMode::Cgb);
+    let mut cgb = crate::memory::Memory::new_in_mode(crate::SystemMode::Cgb);
     let mut s2 = Serial::new();
     s2.write(0xFF02, 0x00, &mut cgb);
     assert_eq!(s2.read(0xFF02), 0x7C);
@@ -47,7 +47,7 @@ mod tests {
   /// Drain-into appends to (and reuses) the caller's buffer.
   #[test]
   fn drain_into_reuses_caller_buffer() {
-    let mut mem = crate::mem::Memory::new();
+    let mut mem = crate::memory::Memory::new();
     let mut s = Serial::new();
     s.write(0xFF01, 0x42, &mut mem);
     s.write(0xFF02, 0x81, &mut mem); // start transfer: captures SB
@@ -65,7 +65,7 @@ mod tests {
   /// it instead of polling SC bit 7 would otherwise hang.
   #[test]
   fn transfer_completion_raises_serial_interrupt() {
-    let mut mem = crate::mem::Memory::new();
+    let mut mem = crate::memory::Memory::new();
     let mut s = Serial::new();
     assert_eq!(mem.interrupt_flags() & 0x08, 0, "no interrupt yet");
     s.write(0xFF01, 0x42, &mut mem);
@@ -120,7 +120,7 @@ impl Serial {
     &mut self,
     address: u16,
     mut value: u8,
-    mem: &mut crate::mem::Memory,
+    mem: &mut crate::memory::Memory,
   ) {
     debug_assert_matches!(
       address,

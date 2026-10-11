@@ -20,7 +20,7 @@ use bitflags::bitflags;
 
 use crate::SystemMode;
 use crate::interrupts::Interrupts;
-use crate::mem::{Memory, reg};
+use crate::memory::{Memory, reg};
 use crate::time::TCycles;
 
 /// One scanline in T-cycles at the master clock (4.194304 MHz): 114

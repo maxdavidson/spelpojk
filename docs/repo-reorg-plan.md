@@ -46,7 +46,7 @@ core/                   package "spelpojk" (lib name unchanged)
     lib.rs              public API only
     engine.rs           Engine, EngineOptions, tick loops (today's lib.rs body)
     bus.rs
-    mem.rs
+    memory.rs
     time.rs
     cpu.rs              + cpu/instr.rs, cpu/exec.rs, cpu/interrupts.rs
     ppu.rs              + ppu/ (sprites, fetch, palettes) as it grows

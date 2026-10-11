@@ -2,7 +2,7 @@ use super::*;
 use crate::bus::Bus;
 use crate::cartridge::Cartridge;
 use crate::joypad::Joypad;
-use crate::mem::Memory;
+use crate::memory::Memory;
 use crate::serial::Serial;
 use crate::timer::Timer;
 
