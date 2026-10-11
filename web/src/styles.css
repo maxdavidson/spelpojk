@@ -1,0 +1,759 @@
+/**
+ * The whole visual design, in one stylesheet.
+ *
+ * ## Layout
+ *
+ * The shell is a CSS grid with two named areas: the title bar, and the stage.
+ * The controls are drawn as an overlay *inside* the stage rather than in rows
+ * of their own, so the picture gets all the space the bar leaves.
+ *
+ * The overlay is two rows. The bottom row is the two thumb clusters — the
+ * D-pad at the left edge, the A/B cluster at the right, on one baseline, which
+ * is where the hands holding the phone already are. Above it sit Select and
+ * Start, centred exactly on the stage's centre line.
+ *
+ * Portrait reserves the whole stack below the canvas, so the picture never
+ * reaches a button. Landscape reserves only the Select/Start row and lets the
+ * thumb clusters sit in the margins either side of the picture, where there is
+ * more width than the screen can use anyway.
+ */
+
+:root {
+  --bg: #0b0d10;
+  --panel: #15181d;
+  --panel-2: #1d2128;
+  --line: #2a3038;
+  --text: #e6e9ee;
+  --muted: #98a1ad;
+  --accent: #7cc4ff;
+  --danger: #ff7a7a;
+  --ok: #7ce0a3;
+
+  /* Safe-area insets for notched phones. Fall back to 0 where env() is
+     unsupported. */
+  --sab-left: env(safe-area-inset-left, 0px);
+  --sab-right: env(safe-area-inset-right, 0px);
+  --sab-top: env(safe-area-inset-top, 0px);
+  --sab-bottom: env(safe-area-inset-bottom, 0px);
+
+  /*
+   * The face of the controls, laid out for the thumbs.
+   *
+   * The controls sit over the bottom of the stage. A phone held in one hand
+   * puts the thumb of that hand near the bottom *corner*, so:
+   *
+   *   - the D-pad goes to the left edge and A/B to the right, because those are
+   *     where the two thumbs naturally rest;
+   *   - Select and Start sit between them, toward the centre, where either
+   *     thumb can reach them without moving off its own cluster;
+   *   - everything hangs a fixed distance off the bottom edge rather than
+   *     being pushed up by the height of whatever the other column holds.
+   */
+  --ctrl-gap: clamp(10px, 3vmin, 30px);
+  /* Distance from the bottom of the stage to the bottom of the controls. */
+  --ctrl-inset: calc(var(--ctrl-gap) + var(--sab-bottom));
+  /*
+   * Distance from each side of the stage to the outer edge of a cluster.
+   * Distinct from `--ctrl-gap`, which is the *between* spacing: a finger
+   * reaching past the D-pad must not be able to miss the screen edge, so this
+   * has its own floor. `3.6vmin` rather than `3vmin` keeps it a step larger
+   * than the gap at every size without eating the width the buttons need.
+   */
+  --ctrl-edge: clamp(14px, 3.6vmin, 34px);
+
+  /*
+   * Button diameter. The floor is 44px, which is the smallest target both
+   * Apple and Google specify. Above that it is capped by the columns the
+   * controls have to share: a 3-wide D-pad, a 2-wide A/B cluster and one
+   * Select/Start pill (the system buttons stack, so they cost one column).
+   * That is 5 buttons plus a 76px pill between them, measured against the
+   * width available after the two edge margins.
+   */
+  /*
+   * Select/Start: one pill, plus the pair's height. Both sit side by side,
+   * so the group is twice `--sys-w` plus one internal gap. It can afford a
+   * fixed 76px width — which is what "START" needs to stay readable at 11px —
+   * because the group has a row of its own in the strip and never has to
+   * squeeze between the D-pad and the A/B cluster.
+   */
+  --sys-w: 76px;
+  /* Pill height, with a 44px floor on top of the button diameter. */
+  --sys-h: max(44px, calc(var(--pad) * 0.72));
+  /*
+   * Control surfaces sit *over* the picture, so they must not be solid: a
+   * flat fill hides the game underneath and the player loses the screen they
+   * are trying to watch. These are the same panel colours at reduced opacity,
+   * which keeps the shapes legible while the pixels behind still read
+   * through. The border is translucent for the same reason — a fully opaque
+   * hairline would draw a solid box around each button.
+   */
+  --pad-bg: color-mix(in srgb, var(--panel-2) 58%, transparent);
+  --pad-line: color-mix(in srgb, var(--line) 72%, transparent);
+  /*
+   * Button diameter.
+   *
+   * The floor is 44px, the smallest target both Apple and Google specify.
+   * Above that it is capped by the row the controls have to share: a 3-wide
+   * D-pad and a 2-wide A/B cluster, plus the two edge margins and the two
+   * gaps between them. That is 5 buttons plus 10px of seams, and every fixed
+   * pixel in the row has to be subtracted or the last cluster falls off the
+   * edge — a 390px phone needs 2*14 + 2*12 + 10 of them, and forgetting those
+   * 52px is what put 12px of the A button past the window edge.
+   *
+   * The Select/Start group is *not* in this budget: it has its own row, so it
+   * costs vertical space instead. See `--sys-strip` below.
+   */
+  --pad: clamp(
+    44px,
+    calc(
+      (100vw - 2 * var(--ctrl-edge) - 2 * var(--ctrl-gap) - 10px) / 5
+    ),
+    68px
+  );
+
+  /* Height of the D-pad / A-B row: both share the same baseline. */
+  --crow-h: calc(var(--pad) * 3 + 6px);
+
+  /*
+   * Height the controls need at the bottom of the stage.
+   *
+   * The canvas is fitted into the space *above* this, not merely drawn
+   * underneath it — that reserve is what puts Select and Start off the
+   * picture, because it leaves the scaler no canvas to place them on.
+   *
+   * In portrait that is the whole stack: the Select/Start row, then a gap,
+   * then the D-pad/A-B row, then the bottom inset. In landscape the D-pad and
+   * A-B flank the picture in its side margins rather than stacking under it,
+   * so only the Select/Start row is reserved and the D-pad/A-B keep their
+   * overlay — see the `@media (orientation: landscape)` block below.
+   */
+  --sys-strip: calc(
+    var(--sys-h) + var(--ctrl-gap) * 0.6 + var(--crow-h) + var(--ctrl-inset)
+  );
+  --gap: clamp(8px, 2vmin, 16px);
+  --radius: 12px;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+  /* Cancel the 300ms tap delay and double-tap zoom on the controls. */
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  overscroll-behavior: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+/* ---------------- shell ---------------- */
+
+.app {
+  display: grid;
+  height: 100%;
+  /*
+   * Two rows: the title bar, and the stage.
+   *
+   * There are no control rows. The controls are drawn as an overlay *inside*
+   * the stage, on top of the game, rather than in rows of their own below it.
+   * That is how the hardware and every mobile emulator of it are laid out:
+   * the screen takes the space the title bar leaves, and the live controls
+   * sit over its bottom edge, within thumb reach of the hands holding the
+   * phone, without stealing screen from the game.
+   */
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas:
+    "top"
+    "stage";
+  padding: var(--sab-top) var(--sab-right) var(--sab-bottom) var(--sab-left);
+  overflow: hidden;
+}
+
+.topbar {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  padding: 8px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  /* The bar must never be the thing that widens the page: the items that can
+     be dropped are dropped (see the narrow-width query below), and the title
+     truncates rather than pushing the controls off the right edge. */
+  min-width: 0;
+  overflow: hidden;
+}
+
+.topbar h1 {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  margin: 0;
+  color: var(--muted);
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Narrow screens cannot fit the ROM name, the storage estimate and the frame
+   counter alongside the buttons. The two readouts are the ones to lose: the
+   ROM is named on the pause screen and the picker, and the frame counter is a
+   development aid. The fullscreen button also swaps to a glyph, because with
+   the title, Mute and Pause already present its 9-character label is what
+   pushes the bar past a 360px edge. */
+@media (max-width: 560px) {
+  .topbar .pill.rom-name,
+  .topbar .pill.storage,
+  .topbar .pill.fps {
+    display: none;
+  }
+
+  .topbar {
+    gap: 8px;
+    padding: 6px 8px;
+  }
+
+  .topbar .btn-ghost {
+    padding: 8px 10px;
+  }
+
+  .btn-fullscreen .full-long {
+    display: none;
+  }
+}
+
+/* Above that width there is room for the word, so the glyph is dropped. */
+.btn-fullscreen .full-short {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .btn-fullscreen .full-short {
+    display: inline;
+  }
+}
+
+.topbar .spacer {
+  flex: 1;
+}
+
+.pill {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.pill[data-state="running"] {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--line));
+}
+
+.pill[data-state="paused"] {
+  color: var(--accent);
+}
+
+.pill[data-state="error"] {
+  color: var(--danger);
+}
+
+/* ---------------- screen ---------------- */
+
+/*
+ * The stage: the room the game gets. It is *not* sized to the Game Boy's
+ * 160x144 — it is everything the title bar leaves, and the canvas does the
+ * fitting inside it. Keeping the stage full-size is what lets the controls
+ * float over the whole picture instead of over a letterboxed strip of it.
+ *
+ * The controls are absolutely positioned inside this box, so it is the one
+ * element that has to establish the containing block.
+ */
+.stage {
+  grid-area: stage;
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  background: #000;
+  overflow: hidden;
+}
+
+/*
+ * The measuring box. It is the stage *minus the control strip*, so the canvas
+ * that gets contain-fitted inside it can never sit under a button. The strip
+ * is reserved from the variable the controls declare, which is why the two
+ * halves of the face cannot drift apart: there is a single number for how
+ * much of the bottom the buttons take.
+ *
+ * Keeping this as an absolutely positioned box rather than a flow child of the
+ * stage also means the canvas's centring is relative to the *visible* area
+ * above the controls, so a short landscape window centres the picture in the
+ * room it actually has instead of behind the buttons.
+ */
+.screen-wrap {
+  position: absolute;
+  inset: 0 0 var(--sys-strip) 0;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  min-width: 0;
+}
+
+canvas.screen {
+  display: block;
+  /* Nearest-neighbour upscale: a Game Boy pixel should stay a crisp square. */
+  image-rendering: pixelated;
+  background: #000;
+  touch-action: none;
+}
+
+/* A DMG-green wash behind the canvas while the ROM is being built. */
+.screen-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(160deg, #9bbc0f, #8bac0f 45%, #306230);
+  opacity: 0;
+  transition: opacity 240ms ease;
+  pointer-events: none;
+}
+
+.screen-wrap[data-booting="true"]::before {
+  opacity: 1;
+}
+
+/* ---------------- overlays ---------------- */
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 86%, transparent);
+  backdrop-filter: blur(6px);
+  z-index: 5;
+  overflow: auto;
+}
+
+.overlay > * {
+  max-width: 520px;
+  width: 100%;
+  text-align: center;
+}
+
+.overlay h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+
+.overlay p {
+  margin: 0 0 16px;
+  color: var(--muted);
+}
+
+/* A secondary note under the picker's intro: the same voice as the body text
+   but smaller and dimmer, so it reads as an aside rather than a second
+   instruction. */
+.overlay .note {
+  margin: -8px 0 16px;
+  font-size: 13px;
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+.dropzone {
+  border: 2px dashed var(--line);
+  border-radius: 14px;
+  padding: 32px 16px;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.dropzone[data-over="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+/* ---------------- controls (overlay) ---------------- */
+
+/*
+ * The live controls, floating over the bottom of the stage.
+ *
+ * Two rows in portrait — the Select/Start group, then the D-pad and A/B at the
+ * outer edges — and the Select/Start group taken out of the flow in landscape
+ * to sit centred between the other two. Both orientations end with the same
+ * result: the thumb clusters at the corners, and the group they use least
+ * exactly on the centre line.
+ *
+ * `pointer-events: none` on the container is the important part: the overlay
+ * covers the whole stage, so without it every press anywhere on the screen
+ * would be swallowed by an invisible box instead of reaching the canvas or
+ * whichever overlay is on top. The groups re-enable it for themselves.
+ */
+.controls {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  /* Column, so the Select/Start group stacks directly above the D-pad/A-B
+     row in portrait. */
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: calc(var(--ctrl-gap) * 0.6);
+  padding: 0 var(--ctrl-edge) var(--ctrl-inset);
+  pointer-events: none;
+}
+
+/* The D-pad and A/B, on one baseline at the outer edges of the strip. */
+.crow {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--ctrl-gap);
+  width: 100%;
+  min-width: 0;
+}
+
+.controls .crow > *,
+.controls .sys > * {
+  pointer-events: auto;
+  /* The controls are the one place a stray drag must not scroll or zoom. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* D-pad: a 3x3 cross with an empty centre.
+
+   No `justify-items` anywhere in this subtree on purpose: it would make each
+   cell size to its arrow glyph instead of filling its 44px track, which is how
+   every one of these buttons once ended up 14x18. */
+.dpad {
+  display: grid;
+  grid-template-columns: repeat(3, var(--pad));
+  grid-template-rows: repeat(3, var(--pad));
+  gap: 3px;
+  flex: 0 0 auto;
+}
+
+.dpad .cell {
+  background: var(--pad-bg);
+  border: 1px solid var(--pad-line);
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: calc(var(--pad) * 0.34);
+  line-height: 1;
+  transition: transform 60ms ease, background 60ms ease, color 60ms ease;
+}
+
+.dpad .up {
+  grid-area: 1 / 2;
+}
+.dpad .left {
+  grid-area: 2 / 1;
+}
+.dpad .right {
+  grid-area: 2 / 3;
+}
+.dpad .down {
+  grid-area: 3 / 2;
+}
+
+/* A/B: two round buttons the same size as a D-pad cell, offset diagonally the
+   way the hardware has them (A above-right of B).
+
+   The lean is a grid-area offset, not a rotation. Rotating the cluster bends
+   the letters into the pad's own diagonal and makes a round button read as a
+   leaning ellipse; skewing the *placement* keeps both circles round and
+   upright while still putting A and B on the diagonal players expect. It also
+   means the cluster needs no `margin-inline` to reserve the corner its
+   rotation used to push past the stage edge. */
+.face {
+  display: grid;
+  grid-template-columns: repeat(2, var(--pad));
+  grid-template-rows: repeat(2, var(--pad));
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.face .btn {
+  border-radius: 50%;
+  background: var(--pad-bg);
+  border: 1px solid var(--pad-line);
+  color: var(--text);
+  font-weight: 700;
+  font-size: calc(var(--pad) * 0.36);
+  display: grid;
+  place-items: center;
+  transition: transform 60ms ease, background 60ms ease;
+}
+
+.face .btn:nth-child(2) {
+  grid-area: 1 / 2;
+}
+
+/* B, skewed north-west of its grid cell.
+
+   The two cells sit on an exact 45° diagonal, which reads as a steep pinch on
+   screen. Shifting B up and to the left flattens it to about 35° while keeping
+   B clearly below A — its centre is still 40px lower than A's, and the two
+   circles stay 75px apart against a 100px diameter.
+
+   A translate rather than grid offsets: the cells are the button's size, so
+   margins would shrink a stretched, `border-radius: 50%` button into an
+   ellipse. The offsets are kept in custom properties so the held state below
+   can *add* a press scale to the same offset — `transform` is one property, so
+   the shared held rule would otherwise overwrite this and make B jump on
+   press. */
+.face .btn:nth-child(1) {
+  grid-area: 2 / 1;
+  --b-west: calc(var(--pad) * -0.12);
+  --b-north: calc(var(--pad) * -0.2);
+  transform: translate(var(--b-west), var(--b-north));
+}
+
+/*
+ * Start and Select.
+ *
+ * `align-items: center` on the parent column is what centres this group on the
+ * stage's centre line exactly — not "wherever the flex spacing happens to
+ * leave it", which is the failure mode of putting all three groups in one row:
+ * the D-pad is 3 button-columns wide and the A/B cluster only 2, so a
+ * space-between middle sits (--pad + 2px) / 2 to the right of centre. At a
+ * 55px pad that is 28px, plainly visible next to a centred screen.
+ *
+ * Side by side rather than stacked: the pair reads as one control and it
+ * halves the height the strip has to reserve. In landscape the group is taken
+ * out of the flow instead, so it sits *between* the thumb clusters on their
+ * baseline.
+ */
+.sys {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: calc(var(--ctrl-gap) * 0.6);
+  flex: 0 0 auto;
+}
+
+.sys .sys-btn {
+  width: var(--sys-w);
+  /* 44x44 is the smallest target either platform specifies, and this is the
+     button a player reaches for most often, so it takes the floor rather than
+     being allowed below it. */
+  min-height: 44px;
+  height: max(44px, calc(var(--pad) * 0.72));
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--pad-bg);
+  border: 1px solid var(--pad-line);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  /* `grid` centring is what actually centres the label: a pill button's
+     inline content sits on the text baseline and reads as off-centre. */
+  display: grid;
+  place-items: center;
+  transition: transform 60ms ease, background 60ms ease, color 60ms ease;
+}
+
+/* Shared held affordance. Driven by `data-held` (not `:active`) so a button
+   held by one finger stays lit while another finger presses elsewhere.
+
+   The highlight is a *tint*, not a fill: the solid accent a solid panel would
+   need is what made this read as glaring over the game. A 42% accent wash
+   plus a border reads as "pressed" while staying see-through, and the label
+   gains an outline rather than flipping to a dark colour it was never
+   readable in. */
+[data-held="true"],
+.dpad .cell:active,
+.face .btn:active,
+.sys .sys-btn:active {
+  background: color-mix(in srgb, var(--accent) 42%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--text);
+  /* A dim halo carries the label off the tinted background without needing
+     a solid plate behind it. */
+  text-shadow: 0 1px 2px rgb(0 0 0 / 55%);
+  transform: scale(0.94);
+}
+
+.dpad .cell[data-held="true"],
+.dpad .cell:active {
+  color: var(--text);
+}
+
+/* B carries its north-west offset, so its held state has to re-apply it rather
+   than letting the shared rule's `transform: scale(0.94)` replace it — which
+   would snap B back to its cell for as long as it is held. */
+.face .btn:nth-child(1)[data-held="true"],
+.face .btn:nth-child(1):active {
+  transform: translate(var(--b-west), var(--b-north)) scale(0.94);
+}
+
+/*
+ * Turned sideways, the controls get width and lose height, so the D-pad's
+ * diameter is bounded by the short axis instead of the long one, and the
+ * Select/Start group moves onto the thumb baseline between the two clusters.
+ */
+@media (orientation: landscape) {
+  /*
+   * Sideways, the Select/Start group leaves the flow and goes to the centre
+   * line, between the two thumb clusters, on their baseline. Left in the flow
+   * it would have to be a third item in a row — and then, because the D-pad is
+   * 3 button-columns wide and the A/B cluster only 2, the middle group would
+   * sit off-centre by (3-2)*--pad/2. Taking it out of the flow avoids that
+   * arithmetic entirely: `left: 50%` is the centre of the stage, whatever sits
+   * either side of it.
+   */
+  .sys {
+    position: absolute;
+    left: 50%;
+    /* Restate `--ctrl-inset` rather than `bottom: 0`: an absolutely
+       positioned box is placed against its containing block's *padding* box,
+       so `bottom: 0` would sit it on the stage's bottom edge and ignore the
+       overlay's own bottom padding. */
+    bottom: var(--ctrl-inset);
+    transform: translateX(-50%);
+  }
+
+  /*
+   * Sideways, only the Select/Start row is reserved below the canvas: the
+   * D-pad and A/B sit in the margins either side of the picture rather than
+   * under it, so they keep their overlay. Portrait reserves the whole stack
+   * because there the thumb clusters *are* stacked underneath the group.
+   *
+   * The diameter is reworked here too. Sideways, height is what runs out
+   * first, so the D-pad's three buttons are bounded by the stage height
+   * instead of its width; the A/B cluster only reaches two of them but shares
+   * their baseline, so its height is in the budget as well. Width is bounded
+   * by the same five button-widths and 10px of seams the portrait rule counts,
+   * or a window that is wide but short would pick a diameter that fits one
+   * axis and overflows the other.
+   */
+  :root {
+    --sys-strip: calc(var(--sys-h) + var(--ctrl-inset));
+    --pad: clamp(
+      44px,
+      min(
+        calc((100vh - var(--ctrl-inset) - var(--ctrl-edge)) / 3.2),
+        calc((100vw - 2 * var(--ctrl-edge) - 2 * var(--ctrl-gap) - 10px) / 5)
+      ),
+      68px
+    );
+  }
+}
+
+/* A wide desktop window is landscape-shaped without passing the orientation
+   media query, and it wants the same arrangement. */
+@media (min-width: 900px) {
+  .sys {
+    position: absolute;
+    left: 50%;
+    bottom: var(--ctrl-inset);
+    transform: translateX(-50%);
+  }
+
+  :root {
+    --sys-strip: calc(var(--sys-h) + var(--ctrl-inset));
+  }
+}
+
+/* ---------------- lists ---------------- */
+
+.rom-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 46vh;
+  overflow: auto;
+  text-align: left;
+}
+
+.rom-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.rom-list .name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rom-list .meta {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.row {
+  display: flex;
+  gap: var(--gap);
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.btn-ghost {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 14px;
+}
+
+.btn-ghost:hover {
+  border-color: var(--accent);
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #04121f;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 18px;
+  font-weight: 600;
+}
+
+.error {
+  color: var(--danger);
+  font-size: 13px;
+  white-space: pre-wrap;
+}

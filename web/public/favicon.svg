@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- A minimal DMG silhouette, so the browser tab and home-screen shortcut
+       read as a Game Boy without shipping a binary asset. -->
+  <rect width="32" height="32" rx="6" fill="#0b0d10"/>
+  <rect x="5" y="4" width="22" height="24" rx="2" fill="#8bac0f"/>
+  <rect x="6" y="5" width="20" height="14" fill="#306230"/>
+  <circle cx="11" cy="24" r="2.4" fill="#1d2128"/>
+  <circle cx="21" cy="24" r="2.4" fill="#c03028"/>
+</svg>
