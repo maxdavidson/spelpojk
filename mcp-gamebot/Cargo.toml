@@ -1,0 +1,35 @@
+# Bug-hunting MCP server: exposes the portable `spelpojk` Game Boy core to an
+# AI agent over the Model Context Protocol. The core already owns everything a
+# game needs (CPU/APU/PPU/timer/mappers); this crate is thin glue that turns
+# it into deterministic, frame-addressable tools.
+#
+# The server runs headless over stdio, so it works as an MCP client's tool
+# source without any display. State (the live engine + keyed save states) lives
+# in one Arc<Mutex<>> shared across tool calls; tool bodies never await while
+# holding that lock, so there is no deadlock or data race.
+[package]
+name = "spelpojk-mcp"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.93"
+authors = ["Max Davidson <davidsonmax@gmail.com>"]
+license = "MIT"
+
+[[bin]]
+name = "gamebot"
+path = "src/main.rs"
+
+[dependencies]
+spelpojk = { path = ".." }
+# server + macros for the #[tool] system, schemars for JSON Schema tool defs,
+# transport-io for the stdio transport.
+rmcp = { version = "3.5.1", features = ["server", "macros", "schemars", "transport-io", "local"] }
+tokio = { version = "1", features = ["rt", "macros", "io-util", "sync"] }
+# PNG encoding for screenshots/recorded frame sequences.
+png = "0.17"
+base64 = "0.22"
+serde = { version = "1", features = ["derive"] }
+schemars = "1"
+
+[dev-dependencies]
+serde_json = "1"

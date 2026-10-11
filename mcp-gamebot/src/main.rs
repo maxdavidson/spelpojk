@@ -1,0 +1,890 @@
+//! `gamebot` — a headless MCP server that drives the `spelpojk` Game Boy core.
+//!
+//! It exposes a deterministic, frame-addressable tool set to an AI agent so it
+//! can play games and hunt bugs:
+//!
+//! - `start_game`    — load a ROM into a fresh engine
+//! - `reset`         — cold-boot the same ROM again
+//! - `info`          — system mode, frame counter, mapper state, magic breakpoints
+//! - `step`          — advance N frames
+//! - `step_until`    — run frames until PC hits an address, a magic
+//!   breakpoint fires, or a frame budget is spent
+//! - `press`         — press/release one or more buttons, optionally held N frames
+//! - `screenshot`    — capture the last completed frame (file or base64 data URL)
+//! - `record`        — run N frames (with an optional held button set) to a PNG sequence
+//! - `read_memory`   — peek a range of the address space (bus-routed: WRAM,
+//!   VRAM, OAM, palettes, cartridge RAM all readable here)
+//! - `write_memory`  — poke bytes through the bus
+//! - `serial`        — drain the serial output queue (test ROMs report here)
+//! - `save_state`    — snapshot internal state under a key
+//! - `load_state`    — restore a state by key
+//! - `list_states`   — list saved state keys
+//! - `battery_save`  — persist cartridge RAM to a `.sav` file
+//! - `battery_load`  — restore cartridge RAM from a `.sav` file
+//! - `dump`          — dump CPU registers (debugging)
+//!
+//! The engine is frame-driven: one frame is 154 lines x 456 T-cycles = 70224
+//! cycles, which at the 4.19 MHz DMG clock is ~16.7 ms (59.7 Hz). Input is
+//! sampled once per frame, so a button press only takes effect after at least
+//! one `step`/`press(hold_frames)` runs while it is held. Stepping uses
+//! `tick_to_vblank`, so a "frame" is a true frame boundary even in CGB
+//! double-speed mode. All tools operate on this frame grain for
+//! reproducibility.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Mutex;
+
+use rmcp::{
+  ServerHandler,
+  handler::server::wrapper::{Json, Parameters},
+  schemars::JsonSchema,
+  serde::Serialize,
+  serve_server, tool, tool_handler, tool_router,
+};
+use serde::Deserialize;
+use spelpojk::{Button, Engine, save_state::SaveState};
+
+const FRAME_CYCLES: u64 = 154 * 456;
+/// `tick_to_vblank` budget per frame. Generous: a frame is FRAME_CYCLES at
+/// single speed, and the loop breaks at the vblank boundary anyway.
+const VBLANK_BUDGET: u64 = 2 * FRAME_CYCLES;
+/// Max bytes a single `read_memory`/`write_memory` call may touch.
+const MAX_MEMORY_OPS: usize = 0x400;
+
+/// Build an MCP error response from a human-readable message.
+fn err(msg: impl std::fmt::Display) -> rmcp::ErrorData {
+  rmcp::ErrorData::internal_error(msg.to_string(), None)
+}
+
+/// BGR555 word -> 8-bit RGB, expanding each 5-bit channel the same way the
+/// desktop frontend does (`c<<3 | c>>2` maps 0..31 onto 0..255 roundly).
+fn bgr555_to_rgb(pixel: u16) -> [u8; 3] {
+  let r = (pixel & 0x1F) as u8;
+  let g = ((pixel >> 5) & 0x1F) as u8;
+  let b = ((pixel >> 10) & 0x1F) as u8;
+  let expand = |c: u8| (c << 3) | (c >> 2);
+  [expand(r), expand(g), expand(b)]
+}
+
+/// Map a button name to the core `Button` variant. Kept in one place so every
+/// tool agrees on spelling (case-insensitive, "dpad" synonyms accepted).
+fn button_from_name(name: &str) -> Result<Button, String> {
+  match name.to_ascii_lowercase().as_str() {
+    "right" | "r" => Ok(Button::Right),
+    "left" | "l" => Ok(Button::Left),
+    "up" | "u" => Ok(Button::Up),
+    "down" | "d" => Ok(Button::Down),
+    "a" => Ok(Button::A),
+    "b" => Ok(Button::B),
+    "select" => Ok(Button::Select),
+    "start" => Ok(Button::Start),
+    other => Err(format!(
+      "unknown button '{other}' (valid: Up, Down, Left, Right, A, B, Select, Start)"
+    )),
+  }
+}
+
+/// Advance exactly `frames` completed frames. Each frame runs to its vblank
+/// boundary (correct under CGB double speed); with the LCD off no vblanks
+/// fire, so the remaining budget is spent as plain cycles to keep the CPU
+/// (e.g. a map-load fade) progressing.
+fn run_frames(engine: &mut Engine, frames: u32) {
+  for _ in 0..frames {
+    let before = engine.frames_completed();
+    let ran = engine.tick_to_vblank(VBLANK_BUDGET);
+    if engine.frames_completed() == before {
+      engine.tick_cycles(VBLANK_BUDGET.saturating_sub(ran));
+    }
+  }
+}
+
+/// Convert a framebuffer to raw PNG bytes (160x144, 8-bit RGB). Returns an error
+/// string only if the pixel buffer is the wrong length (should never happen).
+fn framebuffer_to_png(fb_pixels: &[u16]) -> Result<Vec<u8>, String> {
+  if fb_pixels.len() != 160 * 144 {
+    return Err(format!(
+      "framebuffer has {} pixels, expected {}",
+      fb_pixels.len(),
+      160 * 144
+    ));
+  }
+  let mut rgb = Vec::with_capacity(160 * 144 * 3);
+  for &pixel in fb_pixels {
+    rgb.extend_from_slice(&bgr555_to_rgb(pixel));
+  }
+  let mut out = Vec::new();
+  {
+    let mut encoder = png::Encoder::new(&mut out, 160, 144);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder
+      .write_header()
+      .map_err(|e| format!("png header: {e}"))?;
+    writer
+      .write_image_data(&rgb)
+      .map_err(|e| format!("png data: {e}"))?;
+  }
+  Ok(out)
+}
+
+/// Live server state: the engine under test, its ROM bytes (for `reset`),
+/// and its keyed save states.
+#[derive(Default)]
+struct BotState {
+  engine: Option<Engine>,
+  rom: Vec<u8>,
+  states: HashMap<String, Vec<u8>>,
+}
+
+/// The MCP server. Holds shared state behind a mutex; tool fns lock briefly and
+/// never await while holding it.
+struct GameBot {
+  state: Rc<Mutex<BotState>>,
+}
+
+// ---- Tool parameter / result types ------------------------------------------
+
+#[derive(Deserialize, JsonSchema)]
+struct StartGameParams {
+  /// Absolute path to a `.gb` / `.gbc` ROM file.
+  rom: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct StartGameResult {
+  title: String,
+  size: u64,
+  cgb: String,
+  mapper: String,
+  rom_banks: usize,
+  ram_banks: usize,
+  mode: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct StepParams {
+  /// Number of frames to advance (each runs to its vblank boundary).
+  frames: u32,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct StepResult {
+  frames: u32,
+  frames_completed: u64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct StepUntilParams {
+  /// Hard budget: stop after this many frames no matter what.
+  max_frames: u32,
+  /// Optional: stop when PC equals this address (checked after each frame).
+  pc_equals: Option<u16>,
+  /// Stop when the core's magic-breakpoint counter increases (the
+  /// `$0000`/`$1000`-style debug hooks the core fires).
+  #[serde(default)]
+  stop_on_magic: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct StepUntilResult {
+  /// "magic_breakpoint" | "pc" | "max_frames".
+  reason: String,
+  frames: u32,
+  frames_completed: u64,
+  pc: u16,
+  magic_breakpoints: u64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PressParams {
+  /// Button names to change (one or more). All are set to the same state.
+  buttons: Vec<String>,
+  /// `true` to press (hold down), `false` to release. With `hold_frames > 0`
+  /// this pulses: apply the state, hold N frames, then flip it back.
+  pressed: bool,
+  /// Frames to hold the button set before flipping back. 0 = leave the
+  /// buttons in `pressed` state (no timing change).
+  #[serde(default)]
+  hold_frames: u32,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct PressResult {
+  buttons: Vec<String>,
+  pressed: bool,
+  hold_frames: u32,
+  frames_completed: u64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ScreenshotParams {
+  /// If given, write the PNG here and report the path; otherwise return a
+  /// base64 data URL in `image`.
+  path: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ScreenshotResult {
+  path: Option<String>,
+  image: Option<String>,
+  frames_completed: u64,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RecordParams {
+  /// Directory to write `frame-0000.png`, `frame-0001.png`, ... into.
+  path: String,
+  /// Frames to run.
+  frames: u32,
+  /// Optional button set held down for the whole recording.
+  #[serde(default)]
+  hold_buttons: Vec<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct RecordResult {
+  dir: String,
+  count: u32,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ReadMemoryParams {
+  /// Start address (0x0000..=0xFFFF).
+  address: u16,
+  /// Number of bytes to read (1..=0x400).
+  length: u16,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ReadMemoryResult {
+  address: u16,
+  /// Space-separated lowercase hex, e.g. "00 ff 7b".
+  hex: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct WriteMemoryParams {
+  /// Start address (0x0000..=0xFFFF).
+  address: u16,
+  /// Bytes to write, in order (1..=0x400).
+  data: Vec<u8>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct WriteMemoryResult {
+  address: u16,
+  written: usize,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct SerialResult {
+  /// Serial bytes as UTF-8 (lossy).
+  text: String,
+  bytes: usize,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct InfoResult {
+  mode: String,
+  frames_completed: u64,
+  magic_breakpoints: u64,
+  rumble: bool,
+  rom_bank: u32,
+  ram_bank: Option<u8>,
+  ram_enabled: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SaveStateParams {
+  /// Key under which to store the snapshot (e.g. "level-3" or "index:7").
+  key: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct SaveStateResult {
+  key: String,
+  bytes: u64,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ListStatesResult {
+  keys: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct BatteryPathParams {
+  /// Path of the `.sav` file to write/read.
+  path: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct BatteryResult {
+  path: String,
+  bytes: u64,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct DumpResult {
+  pc: u16,
+  sp: u16,
+  a: u8,
+  f: u8,
+  b: u8,
+  c: u8,
+  d: u8,
+  e: u8,
+  h: u8,
+  l: u8,
+  ime: bool,
+  halt: bool,
+  frames_completed: u64,
+}
+
+// ---- Tool implementations ---------------------------------------------------
+
+#[tool_router]
+impl GameBot {
+  /// Load a ROM into a fresh engine, discarding any previous game and save
+  /// states. This is the "start a game" entry point.
+  #[tool(
+    name = "start_game",
+    description = "Load a ROM file into a fresh emulator engine and report its header."
+  )]
+  async fn start_game(
+    &self,
+    params: Parameters<StartGameParams>,
+  ) -> Result<Json<StartGameResult>, rmcp::ErrorData> {
+    let rom_path = params.0.rom;
+    let bytes = std::fs::read(&rom_path)
+      .map_err(|e| err(format!("read {rom_path}: {e}")))?;
+    let size = bytes.len() as u64;
+    let engine = Engine::try_new(bytes.clone())
+      .map_err(|e| err(format!("invalid ROM: {e}")))?;
+
+    // Read the header before moving the engine in, so the title/CGB flags
+    // are reported from this ROM even after reset.
+    let header = engine.header();
+    let title = header.title().map(|s| s.to_string()).unwrap_or_default();
+    let cgb = format!("{:?}", header.cgb());
+    let mapper = format!("{:?}", header.mapper_type().map_err(err)?);
+    let rom_banks = header.rom_banks().map_err(err)?;
+    let ram_banks = header.ram_banks().map_err(err)?;
+    let mode = format!("{:?}", engine.mode());
+
+    let mut state = self.state.lock().unwrap();
+    state.engine = Some(engine);
+    state.rom = bytes;
+    state.states.clear();
+
+    Ok(Json(StartGameResult {
+      title,
+      size,
+      cgb,
+      mapper,
+      rom_banks,
+      ram_banks,
+      mode,
+    }))
+  }
+
+  /// Cold-boot the currently loaded ROM: fresh engine, zeroed RAM, PC at
+  /// $0150. Keyed save states are kept (they decode against the same ROM).
+  #[tool(
+    name = "reset",
+    description = "Cold-boot the currently loaded ROM (fresh engine, PC at $0150). Keyed save states are kept."
+  )]
+  async fn reset(&self) -> Result<Json<InfoResult>, rmcp::ErrorData> {
+    let mut state = self.state.lock().unwrap();
+    let engine = Engine::try_new(state.rom.clone())
+      .map_err(|e| err(format!("invalid ROM on reset: {e}")))?;
+    state.engine = Some(engine);
+    Ok(Json(engine_info(&state)))
+  }
+
+  /// Report system mode, frame counter, mapper bank state, and magic
+  /// breakpoint count.
+  #[tool(
+    name = "info",
+    description = "Report system mode (DMG/CGB), completed frames, mapper bank state, rumble, and magic breakpoint count."
+  )]
+  async fn info(&self) -> Result<Json<InfoResult>, rmcp::ErrorData> {
+    let state = self.state.lock().unwrap();
+    if state.engine.is_none() {
+      return Err(err("no game loaded; call start_game first"));
+    }
+    Ok(Json(engine_info(&state)))
+  }
+
+  /// Advance the engine by N frames. Each frame runs to its vblank
+  /// boundary (correct under CGB double speed). Returns the frame counter.
+  #[tool(
+    name = "step",
+    description = "Advance the emulator by N frames (each runs to its vblank boundary). Returns the frame counter."
+  )]
+  async fn step(
+    &self,
+    params: Parameters<StepParams>,
+  ) -> Result<Json<StepResult>, rmcp::ErrorData> {
+    let frames = params.0.frames;
+    let mut state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_mut()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+    run_frames(engine, frames);
+    Ok(Json(StepResult {
+      frames,
+      frames_completed: engine.frames_completed(),
+    }))
+  }
+
+  /// Run frames until PC hits `pc_equals`, a magic breakpoint fires, or
+  /// `max_frames` is spent. Reports which condition stopped the run.
+  #[tool(
+    name = "step_until",
+    description = "Run frames until PC equals an address, a magic breakpoint fires, or a frame budget is spent. Returns the stop reason and PC."
+  )]
+  async fn step_until(
+    &self,
+    params: Parameters<StepUntilParams>,
+  ) -> Result<Json<StepUntilResult>, rmcp::ErrorData> {
+    let p = params.0;
+    let mut state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_mut()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+    let magic_base = engine.debug_magic_breakpoints();
+    let mut ran = 0u32;
+    let reason = loop {
+      run_frames(engine, 1);
+      ran += 1;
+      let pc = engine.cpu_regs().pc;
+      if p.stop_on_magic && engine.debug_magic_breakpoints() > magic_base {
+        break "magic_breakpoint";
+      }
+      if p.pc_equals == Some(pc) {
+        break "pc";
+      }
+      if ran >= p.max_frames {
+        break "max_frames";
+      }
+    };
+    Ok(Json(StepUntilResult {
+      reason: reason.to_string(),
+      frames: ran,
+      frames_completed: engine.frames_completed(),
+      pc: engine.cpu_regs().pc,
+      magic_breakpoints: engine.debug_magic_breakpoints(),
+    }))
+  }
+
+  /// Press or release one or more buttons, optionally held for a number of
+  /// frames. Multiple buttons can be set at once (e.g. to hold D-pad + A).
+  #[tool(
+    name = "press",
+    description = "Press or release one or more buttons, optionally held for N frames before flipping back. Deterministic frame grain."
+  )]
+  async fn press(
+    &self,
+    params: Parameters<PressParams>,
+  ) -> Result<Json<PressResult>, rmcp::ErrorData> {
+    let p = params.0;
+    if p.buttons.is_empty() {
+      return Err(err("press requires at least one button"));
+    }
+    // Pre-resolve every name before touching the engine, so a typo in the
+    // last name can't leave earlier buttons half-applied.
+    let buttons: Result<Vec<Button>, String> =
+      p.buttons.iter().map(|s| button_from_name(s)).collect();
+    let buttons = buttons.map_err(err)?;
+
+    let mut state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_mut()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+    // Apply the state, run the hold, then flip back.
+    for &button in &buttons {
+      engine.set_button_pressed(button, p.pressed);
+    }
+    if p.hold_frames > 0 {
+      run_frames(engine, p.hold_frames);
+      for &button in &buttons {
+        engine.set_button_pressed(button, !p.pressed);
+      }
+    }
+    Ok(Json(PressResult {
+      buttons: p.buttons,
+      pressed: p.pressed,
+      hold_frames: p.hold_frames,
+      frames_completed: engine.frames_completed(),
+    }))
+  }
+
+  /// Capture the last completed frame. Writes a PNG to `path` if given, else
+  /// returns a base64 data URL. Uses the completed frame, never the
+  /// mid-frame framebuffer, so captures never tear.
+  #[tool(
+    name = "screenshot",
+    description = "Capture the last completed frame as a PNG. With 'path', writes a file; otherwise returns a base64 data URL."
+  )]
+  async fn screenshot(
+    &self,
+    params: Parameters<ScreenshotParams>,
+  ) -> Result<Json<ScreenshotResult>, rmcp::ErrorData> {
+    let want_path = params.0.path;
+    let mut state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_mut()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+    let png = framebuffer_to_png(engine.completed_frame()).map_err(err)?;
+    let frames_completed = engine.frames_completed();
+    match want_path {
+      Some(path) => {
+        std::fs::write(&path, &png)
+          .map_err(|e| err(format!("write {path}: {e}")))?;
+        Ok(Json(ScreenshotResult {
+          path: Some(path),
+          image: None,
+          frames_completed,
+        }))
+      }
+      None => {
+        use base64::Engine as _;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&png);
+        Ok(Json(ScreenshotResult {
+          path: None,
+          image: Some(format!("data:image/png;base64,{encoded}")),
+          frames_completed,
+        }))
+      }
+    }
+  }
+
+  /// Run N frames (optionally holding a button set) and write each frame to a
+  /// PNG sequence under `path`. For video, mux the sequence with ffmpeg:
+  /// `ffmpeg -i path/frame-%04d.png -c:v libx264 -pix_fmt yuv420p out.mp4`.
+  #[tool(
+    name = "record",
+    description = "Run N frames (optionally holding buttons) and write a PNG frame sequence to a directory. Mux to video with ffmpeg afterwards."
+  )]
+  async fn record(
+    &self,
+    params: Parameters<RecordParams>,
+  ) -> Result<Json<RecordResult>, rmcp::ErrorData> {
+    let p = params.0;
+    let mut state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_mut()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+
+    // Pre-resolve held buttons once.
+    let held: Result<Vec<Button>, String> =
+      p.hold_buttons.iter().map(|s| button_from_name(s)).collect();
+    let held = held.map_err(err)?;
+
+    std::fs::create_dir_all(&p.path)
+      .map_err(|e| err(format!("mkdir {}: {e}", p.path)))?;
+    let mut count = 0u32;
+    for _ in 0..p.frames {
+      for &b in &held {
+        engine.set_button_pressed(b, true);
+      }
+      run_frames(engine, 1);
+      for &b in &held {
+        engine.set_button_pressed(b, false);
+      }
+      let png = framebuffer_to_png(engine.completed_frame()).map_err(err)?;
+      let frame_path = format!("{}/frame-{:04}.png", p.path, count);
+      std::fs::write(&frame_path, &png)
+        .map_err(|e| err(format!("write {frame_path}: {e}")))?;
+      count += 1;
+    }
+    Ok(Json(RecordResult { dir: p.path, count }))
+  }
+
+  /// Peek a range of the address space through the bus: WRAM, VRAM, OAM,
+  /// palettes, cartridge RAM and ROM are all readable here. Reads have bus
+  /// side effects (e.g. DIV), matching real hardware.
+  #[tool(
+    name = "read_memory",
+    description = "Read up to 0x400 bytes from the address space (bus-routed: WRAM/VRAM/OAM/palette/cart RAM). Returns hex."
+  )]
+  async fn read_memory(
+    &self,
+    params: Parameters<ReadMemoryParams>,
+  ) -> Result<Json<ReadMemoryResult>, rmcp::ErrorData> {
+    let p = params.0;
+    if p.length == 0 || usize::from(p.length) > MAX_MEMORY_OPS {
+      return Err(err(format!("length must be 1..={MAX_MEMORY_OPS:#X}")));
+    }
+    let mut state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_mut()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+    let mut hex = String::with_capacity(usize::from(p.length) * 3);
+    for i in 0..usize::from(p.length) {
+      let addr = p.address.wrapping_add(i as u16);
+      if i > 0 {
+        hex.push(' ');
+      }
+      hex.push_str(&format!("{:02x}", engine.read(addr)));
+    }
+    Ok(Json(ReadMemoryResult {
+      address: p.address,
+      hex,
+    }))
+  }
+
+  /// Poke bytes into the address space through the bus.
+  #[tool(
+    name = "write_memory",
+    description = "Write up to 0x400 bytes into the address space through the bus (ROM writes go to the mapper)."
+  )]
+  async fn write_memory(
+    &self,
+    params: Parameters<WriteMemoryParams>,
+  ) -> Result<Json<WriteMemoryResult>, rmcp::ErrorData> {
+    let p = params.0;
+    if p.data.is_empty() || p.data.len() > MAX_MEMORY_OPS {
+      return Err(err(format!("data must be 1..={MAX_MEMORY_OPS:#X} bytes")));
+    }
+    let mut state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_mut()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+    for (i, &byte) in p.data.iter().enumerate() {
+      engine.write(p.address.wrapping_add(i as u16), byte);
+    }
+    Ok(Json(WriteMemoryResult {
+      address: p.address,
+      written: p.data.len(),
+    }))
+  }
+
+  /// Drain the serial output queue. Blargg-style test ROMs report PASS/FAIL
+  /// and diagnostics here; returns the bytes as UTF-8 (lossy).
+  #[tool(
+    name = "serial",
+    description = "Drain the serial output queue (test ROMs report PASS/FAIL here). Returns text and byte count."
+  )]
+  async fn serial(&self) -> Result<Json<SerialResult>, rmcp::ErrorData> {
+    let mut state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_mut()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+    let bytes = engine.take_serial();
+    Ok(Json(SerialResult {
+      text: String::from_utf8_lossy(&bytes).into_owned(),
+      bytes: bytes.len(),
+    }))
+  }
+
+  /// Snapshot the engine's internal state (RAM + registers + mapper) under a
+  /// key, for later reproduction.
+  #[tool(
+    name = "save_state",
+    description = "Snapshot the engine's internal state and store it under a key for later reproduction."
+  )]
+  async fn save_state(
+    &self,
+    params: Parameters<SaveStateParams>,
+  ) -> Result<Json<SaveStateResult>, rmcp::ErrorData> {
+    let key = params.0.key;
+    let mut state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_mut()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+    let save: SaveState = engine.save_state();
+    let bytes = save
+      .save_to_bytes()
+      .map_err(|e| err(format!("encode save state: {e}")))?;
+    let bytes_len = bytes.len() as u64;
+    state.states.insert(key.clone(), bytes);
+    Ok(Json(SaveStateResult {
+      key,
+      bytes: bytes_len,
+    }))
+  }
+
+  /// Restore a previously saved state by key.
+  #[tool(
+    name = "load_state",
+    description = "Restore a saved state by key. Use list_states to see available keys."
+  )]
+  async fn load_state(
+    &self,
+    params: Parameters<SaveStateParams>,
+  ) -> Result<String, rmcp::ErrorData> {
+    let key = params.0.key;
+    let bytes = {
+      let state = self.state.lock().unwrap();
+      state.states.get(&key).cloned().ok_or_else(|| {
+        err(format!(
+          "no save state keyed '{key}'; call save_state first"
+        ))
+      })?
+    };
+    let save = SaveState::load_from_bytes(&bytes)
+      .map_err(|e| err(format!("decode save state: {e}")))?;
+    let mut state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_mut()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+    engine.load_state(save);
+    Ok(key)
+  }
+
+  /// List the keys of all saved states.
+  #[tool(
+    name = "list_states",
+    description = "List the keys of all saved save states."
+  )]
+  async fn list_states(
+    &self,
+  ) -> Result<Json<ListStatesResult>, rmcp::ErrorData> {
+    let state = self.state.lock().unwrap();
+    let mut keys: Vec<String> = state.states.keys().cloned().collect();
+    keys.sort();
+    Ok(Json(ListStatesResult { keys }))
+  }
+
+  /// Persist the cartridge's battery-backed RAM to a `.sav` file.
+  #[tool(
+    name = "battery_save",
+    description = "Write the cartridge's battery-backed RAM to a .sav file."
+  )]
+  async fn battery_save(
+    &self,
+    params: Parameters<BatteryPathParams>,
+  ) -> Result<Json<BatteryResult>, rmcp::ErrorData> {
+    let path = params.0.path;
+    let state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_ref()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+    let bytes = engine.save_battery_bytes();
+    if bytes.is_empty() {
+      return Err(err("cartridge has no battery-backed RAM"));
+    }
+    std::fs::write(&path, &bytes)
+      .map_err(|e| err(format!("write {path}: {e}")))?;
+    Ok(Json(BatteryResult {
+      path,
+      bytes: bytes.len() as u64,
+    }))
+  }
+
+  /// Restore the cartridge's battery-backed RAM from a `.sav` file.
+  #[tool(
+    name = "battery_load",
+    description = "Load a .sav file into the cartridge's battery-backed RAM."
+  )]
+  async fn battery_load(
+    &self,
+    params: Parameters<BatteryPathParams>,
+  ) -> Result<Json<BatteryResult>, rmcp::ErrorData> {
+    let path = params.0.path;
+    let bytes =
+      std::fs::read(&path).map_err(|e| err(format!("read {path}: {e}")))?;
+    let mut state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_mut()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+    engine.load_battery_bytes(&bytes);
+    Ok(Json(BatteryResult {
+      path,
+      bytes: bytes.len() as u64,
+    }))
+  }
+
+  /// Dump the CPU registers for debugging.
+  #[tool(
+    name = "dump",
+    description = "Dump the current CPU registers (PC, SP, AF, BC, DE, HL, IME, HALT) and frame counter for debugging."
+  )]
+  async fn dump(&self) -> Result<Json<DumpResult>, rmcp::ErrorData> {
+    let state = self.state.lock().unwrap();
+    let engine = state
+      .engine
+      .as_ref()
+      .ok_or_else(|| err("no game loaded; call start_game first"))?;
+    let r = engine.cpu_regs();
+    Ok(Json(DumpResult {
+      pc: r.pc,
+      sp: r.sp,
+      a: r.a,
+      f: r.f,
+      b: r.b,
+      c: r.c,
+      d: r.d,
+      e: r.e,
+      h: r.h,
+      l: r.l,
+      ime: r.ime,
+      halt: r.halt,
+      frames_completed: engine.frames_completed(),
+    }))
+  }
+}
+#[tool_handler]
+impl ServerHandler for GameBot {
+  /// Advertise our identity (not rmcp's default) and the tool capability.
+  fn get_info(&self) -> rmcp::model::ServerConfig {
+    rmcp::model::ServerConfig::new(
+      rmcp::model::ServerCapabilities::builder()
+        .enable_tools()
+        .build(),
+    )
+    .with_server_info(rmcp::model::Implementation::new(
+      "gamebot",
+      env!("CARGO_PKG_VERSION"),
+    ))
+  }
+}
+
+/// Shared `info`/`reset` projection of the live engine.
+fn engine_info(state: &BotState) -> InfoResult {
+  let engine = state.engine.as_ref().expect("engine present");
+  let mapper = engine.debug_mapper();
+  InfoResult {
+    mode: format!("{:?}", engine.mode()),
+    frames_completed: engine.frames_completed(),
+    magic_breakpoints: engine.debug_magic_breakpoints(),
+    rumble: engine.rumble(),
+    rom_bank: mapper.rom_bank,
+    ram_bank: mapper.ram_bank,
+    ram_enabled: mapper.ram_enabled,
+  }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+  // The `local` feature makes `serve_server` use `spawn_local`, which is only
+  // valid while a `LocalSet` is active. `run_until` enters that context for the
+  // whole duration of the serve loop, so spawned tasks land on it.
+  tokio::task::LocalSet::new()
+    .run_until(async {
+      let server = GameBot {
+        state: Rc::new(Mutex::new(BotState::default())),
+      };
+      // Stdio transport: the MCP client reads/writes JSON-RPC over our stdin/stdout.
+      // `serve_server` completes the handshake and spawns the service loop;
+      // `waiting` keeps this task alive until the transport closes.
+      let service = serve_server(server, rmcp::transport::stdio()).await?;
+      service.waiting().await?;
+      Ok::<(), Box<dyn std::error::Error>>(())
+    })
+    .await
+}

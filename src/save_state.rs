@@ -59,6 +59,7 @@ pub struct PpuSaveState {
   pub line_prio: Box<[bool]>,
   pub stat_irq_line: bool,
   pub hdma_prev_hblank: bool,
+  pub vblanks: u64,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

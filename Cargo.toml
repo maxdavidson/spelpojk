@@ -9,7 +9,7 @@ authors = ["Max Davidson <davidsonmax@gmail.com>"]
 license = "MIT"
 
 [workspace]
-members = ["desktop", "wasm"]
+members = ["desktop", "wasm", "mcp-gamebot"]
 
 [workspace.lints.rust]
 unsafe_code = "warn"

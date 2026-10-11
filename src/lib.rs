@@ -17,10 +17,6 @@
 //!   [`Engine::load_battery_bytes`] (plain bytes; files are a
 //!   frontend wrapper's job)
 //!
-//! Debug-only exception: `SP_DEBUG` tracing reads an env var and writes
-//! stderr. It is unreachable on targets without an environment (the var
-//! lookup always fails there) and never affects emulation.
-//!
 
 mod apu;
 mod bus;
@@ -464,6 +460,109 @@ impl Engine {
 
   pub fn framebuffer(&self) -> &Framebuffer {
     self.ppu.framebuffer()
+  }
+
+  /// The last complete frame, as BGR555 words (160x144, row-major).
+  ///
+  /// **This is the buffer hosts present.** It only changes at a frame
+  /// boundary, so reading it at any instant yields one whole frame — which
+  /// [`Engine::framebuffer`] does not guarantee.
+  ///
+  /// `framebuffer` returns the buffer the PPU is still drawing into, so
+  /// mid-frame it holds a vertical split of the new frame over the tail of
+  /// the previous one. Anything that blits it can tear.
+  pub fn completed_frame(&self) -> &[u16] {
+    self.ppu.completed_frame()
+  }
+
+  /// Completed frames since power-on. One advance means a new whole frame
+  /// is in [`Engine::completed_frame`].
+  pub fn frames_completed(&self) -> u64 {
+    self.ppu.vblanks()
+  }
+
+  /// Advance emulation until the PPU finishes a frame, or until
+  /// `max_cycles` elapse, whichever comes first. Returns the T-cycles
+  /// actually run.
+  ///
+  /// This is the hook a host uses to present without tearing: it returns at
+  /// the boundary, where [`Engine::completed_frame`] has just been swapped
+  /// in as a whole frame, instead of at whatever instant a wall-clock budget
+  /// happened to run out.
+  ///
+  /// The bound matters because there is nothing to wait for when the LCD is
+  /// off — the PPU neither renders nor publishes, so waiting for a frame
+  /// would never return. Map-load fades do exactly that, and a host calling
+  /// this without a bound would hang.
+  pub fn tick_to_vblank(&mut self, max_cycles: u64) -> u64 {
+    let Self {
+      cpu,
+      ppu,
+      joypad,
+      apu,
+      timer,
+      serial,
+      cartridge,
+      mem,
+      ..
+    } = self;
+
+    // One past the current count: the *next* boundary. Starting a tick while
+    // already inside VBlank therefore waits for the following frame rather
+    // than returning immediately with a half-drawn one.
+    let target = ppu.vblanks().wrapping_add(1);
+    let mut run = 0u64;
+    while run < max_cycles {
+      // With the LCD off there is no VBlank to reach; leave immediately so
+      // the caller regains control instead of spinning.
+      if !ppu.lcd_on(mem) {
+        break;
+      }
+      // Same one-instruction clock as `tick_cycles`, inlined so the borrow
+      // split above still holds.
+      let cycles = cpu.tick(&mut Bus {
+        joypad,
+        apu,
+        timer,
+        serial,
+        cartridge,
+        mem,
+      });
+      let speed = mem.speed();
+      let t = cycles.as_t(speed);
+
+      apu.tick(t);
+      timer.tick(t.cpu_scaled(speed), mem);
+      ppu.tick(t, mem);
+
+      if mem.hdma_hblank_pending() {
+        mem.clear_hdma_hblank_pending();
+        let (src, dst) = mem.hdma_block();
+        if dst.wrapping_add(16) > 0xA000 {
+          mem.finish_gdma();
+        } else {
+          for j in 0..16u16 {
+            let byte = Bus {
+              joypad,
+              apu,
+              timer,
+              serial,
+              cartridge,
+              mem,
+            }
+            .read(src.wrapping_add(j));
+            mem.write(dst.wrapping_add(j), byte);
+          }
+          mem.advance_hdma_block();
+        }
+      }
+
+      run += u64::from(t.0);
+      if ppu.vblanks() == target {
+        break;
+      }
+    }
+    run
   }
 
   /// Host input: press or release a joypad button.

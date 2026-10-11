@@ -46,11 +46,21 @@ pub const DMG_GRAY: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000];
 
 /// Display framebuffer: one BGR555 pixel per screen dot, row-major.
 /// Written progressively, one scanline at a time, so mid-frame register
-/// changes only affect later lines (as on hardware). Boxed slice: the
-/// allocation is dynamic but the length never changes.
+/// changes only affect later lines (as on hardware).
+///
+/// Two buffers, not one. The PPU renders into `pixels`; at each VBlank the
+/// two are swapped, which moves the just-completed frame into `front`.
+/// `pixels` is therefore always the buffer in progress and may be half of
+/// one frame and half of the next, while `front` is always a whole frame.
+/// Frontends must read {@link Framebuffer::front} — the live one is the
+/// buffer that produces tearing.
 #[derive(Default)]
 pub struct Framebuffer {
+  /// The buffer the PPU is currently rendering into. Mid-frame this holds a
+  /// vertical split: the top of the new frame over the tail of the old one.
   pub pixels: Box<[u16]>,
+  /// The last complete frame, swapped in when the PPU entered VBlank.
+  front: Box<[u16]>,
 }
 
 impl Framebuffer {
@@ -60,7 +70,28 @@ impl Framebuffer {
   pub fn new() -> Self {
     Self {
       pixels: vec![0u16; Framebuffer::WIDTH * Framebuffer::HEIGHT].into(),
+      front: vec![0u16; Framebuffer::WIDTH * Framebuffer::HEIGHT].into(),
     }
+  }
+
+  /// The last complete frame.
+  ///
+  /// This is the buffer a host presents. It only ever changes at a frame
+  /// boundary, so a host that reads it at any moment sees one whole frame
+  /// rather than two halves of different ones.
+  pub fn front(&self) -> &[u16] {
+    &self.front
+  }
+
+  /// Exchange the render buffer with the published one.
+  ///
+  /// Called when the PPU enters VBlank, which is the first moment all 144
+  /// visible lines are done. After the swap the buffer that was just
+  /// written is `front`, and the one that had been published becomes the
+  /// render target for the next frame — so the two alternate, and neither
+  /// is ever read while it is being written.
+  pub fn publish(&mut self) {
+    std::mem::swap(&mut self.pixels, &mut self.front);
   }
 }
 
@@ -100,6 +131,12 @@ pub struct PPU {
 
   /// Display framebuffer.
   framebuffer: Framebuffer,
+
+  /// Count of VBlank entries — i.e. of completed frames — since power-on.
+  /// A host that wants to present at frame boundaries watches this rather
+  /// than counting its own ticks. Wrapping is fine: only the difference
+  /// between two samples is ever used.
+  vblanks: u64,
 
   /// Background color IDs of the line being composed (window included).
   /// Sprites with the behind-BG flag lose to nonzero IDs here.
@@ -145,6 +182,7 @@ impl PPU {
       line: 0,
       scanline_cycles: 0,
       framebuffer: Framebuffer::new(),
+      vblanks: 0,
       line_ids: [0u8; Framebuffer::WIDTH],
       line_prio: [false; Framebuffer::WIDTH],
       stat_irq_line: false,
@@ -155,6 +193,26 @@ impl PPU {
 
   pub fn framebuffer(&self) -> &Framebuffer {
     &self.framebuffer
+  }
+
+  /// The last complete frame: the buffer hosts present.
+  ///
+  /// Never read while it is being written, because it only swaps in at a
+  /// frame boundary (see [`Framebuffer::publish`]).
+  pub fn completed_frame(&self) -> &[u16] {
+    self.framebuffer.front()
+  }
+
+  /// Completed frames since power-on. Advancing by one means a whole new
+  /// frame is in {@link PPU::completed_frame}.
+  pub fn vblanks(&self) -> u64 {
+    self.vblanks
+  }
+
+  /// True once the LCD is on. With it off the PPU neither renders nor
+  /// publishes, so a host pacing on [`PPU::vblanks`] would wait forever.
+  pub fn lcd_on(&self, mem: &Memory) -> bool {
+    Lcdc::from_bits_truncate(mem.read(reg::LCDC)).contains(Lcdc::LCD_ON)
   }
 
   pub fn tick(&mut self, cycles: TCycles, mem: &mut Memory) {
@@ -206,6 +264,18 @@ impl PPU {
           }
         }
         self.render_sprites_line(ly, mem);
+      }
+      // All 144 visible lines are now drawn (ly 143 has just been rendered,
+      // because `self.line` has reached 144). Publish the frame: the
+      // just-written buffer becomes the one hosts read, and the previously
+      // published one becomes the next frame's render target.
+      //
+      // Publishing here rather than at the VBLANK request above is what makes
+      // it correct — at that point line 143 is still undrawn, so a host
+      // reading the buffer would see the last line of the previous frame.
+      if self.line == 144 {
+        self.vblanks = self.vblanks.wrapping_add(1);
+        self.framebuffer.publish();
       }
       if self.line == 0 {
         self.win_line = 0;
@@ -309,17 +379,27 @@ impl PPU {
       line: self.line,
       win_line: self.win_line,
       scanline_cycles: self.scanline_cycles,
-      framebuffer: self.framebuffer.pixels.clone(),
+      // The published buffer, not the one being drawn into: a snapshot taken
+      // mid-frame would otherwise restore a torn half-frame, and the first
+      // VBlank after the restore would publish it as if it were whole.
+      framebuffer: self.framebuffer.front.clone(),
       line_ids: self.line_ids.into(),
       line_prio: self.line_prio.into(),
       stat_irq_line: self.stat_irq_line,
       hdma_prev_hblank: self.hdma_prev_hblank,
+      vblanks: self.vblanks,
     }
   }
 
   /// Restore timing and line-buffer state. The framebuffer is copied back
   /// into the live buffer rather than swapped, so a restored state draws
   /// over the same allocation the engine handed out.
+  ///
+  /// Both buffers are seeded from the snapshot. The one being drawn into is
+  /// deliberately *not* left mid-frame: it starts as the last complete
+  /// frame, so if the restore resumes at an arbitrary line, the lines the
+  /// PPU has not reached yet still show something whole until the next
+  /// VBlank swaps it out.
   ///
   /// # Panics
   ///
@@ -335,10 +415,12 @@ impl PPU {
       "PPU snapshot framebuffer length does not match the live one"
     );
     self.framebuffer.pixels.copy_from_slice(&state.framebuffer);
+    self.framebuffer.front.copy_from_slice(&state.framebuffer);
     self.line_ids = crate::save_state::fixed(&state.line_ids);
     self.line_prio = crate::save_state::fixed(&state.line_prio);
     self.stat_irq_line = state.stat_irq_line;
     self.hdma_prev_hblank = state.hdma_prev_hblank;
+    self.vblanks = state.vblanks;
   }
 }
 
