@@ -125,8 +125,8 @@ impl Joypad {
   ///
   /// `last_output` matters: it is the edge-detection baseline, and restoring
   /// without it would replay one stale edge on the next read.
-  pub(crate) fn snapshot(&self) -> crate::save_state::JoypadSaveState {
-    crate::save_state::JoypadSaveState {
+  pub(crate) fn snapshot(&self) -> JoypadSaveState {
+    JoypadSaveState {
       pressed: self.pressed,
       select: self.select,
       last_output: self.last_output,
@@ -134,7 +134,7 @@ impl Joypad {
   }
 
   /// Restore the joypad's latch state.
-  pub(crate) fn restore(&mut self, state: &crate::save_state::JoypadSaveState) {
+  pub(crate) fn restore(&mut self, state: &JoypadSaveState) {
     self.pressed = state.pressed;
     self.select = state.select;
     self.last_output = state.last_output;
@@ -228,7 +228,7 @@ mod tests {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct JoypadSaveState {
-  pub pressed: u8,
-  pub select: u8,
-  pub last_output: u8,
+  pressed: u8,
+  select: u8,
+  last_output: u8,
 }

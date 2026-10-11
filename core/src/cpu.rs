@@ -1208,8 +1208,8 @@ impl CPU {
   /// Lives here, in the module that owns the fields, so the snapshot can
   /// read private state without anything being widened to `pub`: `Flags`
   /// becomes its raw bits and every other field is copied verbatim.
-  pub(crate) fn snapshot(&self) -> crate::save_state::CpuSaveState {
-    crate::save_state::CpuSaveState {
+  pub(crate) fn snapshot(&self) -> CpuSaveState {
+    CpuSaveState {
       a: self.a,
       f: self.f.bits(),
       b: self.b,
@@ -1231,7 +1231,7 @@ impl CPU {
   /// Restore the register file from a snapshot. `magic` (the Mooneye
   /// breakpoint counter) is restored too, so a state taken mid-suite keeps
   /// counting from where it was.
-  pub(crate) fn restore(&mut self, state: &crate::save_state::CpuSaveState) {
+  pub(crate) fn restore(&mut self, state: &CpuSaveState) {
     self.a = state.a;
     self.f = Flags::from_bits_truncate(state.f);
     self.b = state.b;
@@ -1400,20 +1400,21 @@ mod flags {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct CpuSaveState {
-  pub a: u8,
-  pub f: u8,
-  pub b: u8,
-  pub c: u8,
-  pub d: u8,
-  pub e: u8,
-  pub h: u8,
-  pub l: u8,
-  pub sp: u16,
-  pub pc: u16,
-  pub ime: bool,
-  pub ime_pending: bool,
-  pub halt: bool,
-  pub halt_bug: bool,
-  pub magic: u64,
+  a: u8,
+  f: u8,
+  b: u8,
+  c: u8,
+  d: u8,
+  e: u8,
+  h: u8,
+  l: u8,
+  sp: u16,
+  pc: u16,
+  ime: bool,
+  ime_pending: bool,
+  halt: bool,
+  halt_bug: bool,
+  magic: u64,
 }

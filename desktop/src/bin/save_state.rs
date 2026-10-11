@@ -71,6 +71,17 @@ fn dump_info(emulator: &spelpojk::Engine) {
 // whole CLI surface, so splitting them across modules would cost more in
 // indirection than the line count costs in readability.
 #[allow(clippy::too_many_lines)]
+/// Print the CPU header that the save and load commands report.
+fn print_cpu(emu: &mut spelpojk::Engine) {
+  let regs = emu.cpu_regs();
+  let ly = emu.read(0xFF44);
+  eprintln!(
+    "PC: {:04X}  SP: {:04X}  A: {:02X}  F: {:02X}",
+    regs.pc, regs.sp, regs.a, regs.f
+  );
+  eprintln!("IME: {}  HALT: {}  Line: {}", regs.ime, regs.halt, ly);
+}
+
 fn main() {
   let args: Vec<String> = env::args().collect();
 
@@ -150,14 +161,7 @@ fn main() {
         .expect("failed to encode save state");
       std::fs::write(out_path, &bytes).expect("failed to write save state");
       eprintln!("saved state to {} ({} bytes)", out_path, bytes.len());
-      eprintln!(
-        "PC: {:04X}  SP: {:04X}  A: {:02X}  F: {:02X}",
-        save.cpu.pc, save.cpu.sp, save.cpu.a, save.cpu.f
-      );
-      eprintln!(
-        "IME: {}  HALT: {}  Line: {}",
-        save.cpu.ime, save.cpu.halt, save.ppu.line
-      );
+      print_cpu(&mut emu);
     }
 
     "load" => {
@@ -263,145 +267,22 @@ fn main() {
             path,
             bytes.len()
           );
-          eprintln!(
-            "PC: {:04X}  SP: {:04X}  A: {:02X}  F: {:02X}",
-            save.cpu.pc, save.cpu.sp, save.cpu.a, save.cpu.f
-          );
-          eprintln!(
-            "IME: {}  HALT: {}  Line: {}",
-            save.cpu.ime, save.cpu.halt, save.ppu.line
-          );
+          print_cpu(&mut emu);
         }
       }
     }
 
-    "info" => {
+    "info" | "dump" => {
       if args.len() < 3 {
-        eprintln!("Usage: save_state info <save-state>");
+        eprintln!("Usage: save_state {} <save-state>", args[1]);
         std::process::exit(1);
       }
       let save_path = &args[2];
       let bytes = std::fs::read(save_path).expect("failed to read save state");
       let save = spelpojk::SaveState::load_from_bytes(&bytes)
         .expect("failed to load save state");
-
-      eprintln!("=== Save State Info ===");
-      eprintln!(
-        "CPU: PC={:04X} SP={:04X} A={:02X} F={:02X}",
-        save.cpu.pc, save.cpu.sp, save.cpu.a, save.cpu.f
-      );
-      eprintln!(
-        "  B={:02X} C={:02X} D={:02X} E={:02X}",
-        save.cpu.b, save.cpu.c, save.cpu.d, save.cpu.e
-      );
-      eprintln!(
-        "  H={:02X} L={:02X} IME={} HALT={} HaltBug={}",
-        save.cpu.h, save.cpu.l, save.cpu.ime, save.cpu.halt, save.cpu.halt_bug
-      );
-      eprintln!(
-        "PPU: line={} win_line={} scanline_cycles={}",
-        save.ppu.line, save.ppu.win_line, save.ppu.scanline_cycles
-      );
-      eprintln!("  framebuffer: {} pixels", save.ppu.framebuffer.len());
-      eprintln!(
-        "Timer: div={} tima={} tma={} tac={}",
-        save.timer.div, save.timer.tima, save.timer.tma, save.timer.tac
-      );
-      eprintln!(
-        "  div_cycles={} tima_cycles={}",
-        save.timer.div_cycles, save.timer.tima_cycles
-      );
-      eprintln!(
-        "APU: power={} cgb={} frame_step={}",
-        save.apu.power, save.apu.cgb, save.apu.frame_step
-      );
-      eprintln!(
-        "  t_cycles={} sweep_timer={}",
-        save.apu.t_cycles, save.apu.sweep_timer
-      );
-      eprintln!(
-        "Joypad: pressed={:02X} select={:02X} last_output={:02X}",
-        save.joypad.pressed, save.joypad.select, save.joypad.last_output
-      );
-      eprintln!(
-        "Memory: vbk={:02X} svbk={:02X} ie={:02X}",
-        save.memory.vbk, save.memory.svbk, save.memory.ie
-      );
-      eprintln!("  vram: 2 banks x 8192 bytes");
-      eprintln!("  wram: 8 banks x 4096 bytes");
-      eprintln!("  oam: {} bytes", save.memory.oam.len());
-      eprintln!("  io: {} bytes", save.memory.io.len());
-      eprintln!("  hram: {} bytes", save.memory.hram.len());
-      eprintln!(
-        "  hdma src={:04X} dst={:04X} active={} terminated={} hblank_pending={}",
-        save.memory.hdma.src,
-        save.memory.hdma.dst,
-        save.memory.hdma.active,
-        save.memory.hdma.terminated,
-        save.memory.hdma.hblank_pending
-      );
-      eprintln!("Cartridge: ram {} bytes", save.cartridge.ram.len());
-      eprintln!(
-        "Mode: {}",
-        if save.mode == spelpojk::SystemMode::Dmg {
-          "DMG"
-        } else {
-          "CGB"
-        }
-      );
-    }
-
-    "dump" => {
-      if args.len() < 3 {
-        eprintln!("Usage: save_state dump <save-state>");
-        std::process::exit(1);
-      }
-      let save_path = &args[2];
-      let bytes = std::fs::read(save_path).expect("failed to read save state");
-      let save = spelpojk::SaveState::load_from_bytes(&bytes)
-        .expect("failed to load save state");
-
-      // Dump IO registers (0xFF00-0xFF7F)
-      eprintln!("=== IO Registers (0xFF00-0xFF7F) ===");
-      for i in 0..0x80u16 {
-        let val = save.memory.io[i as usize];
-        if val != 0 {
-          eprintln!("  ${:04X}: {:02X}", 0xFF00 + i, val);
-        }
-      }
-
-      // Dump key registers
-      eprintln!("\n=== Key Registers ===");
-      eprintln!("IF (0xFF0F): {:02X}", save.memory.io[0x0F]);
-      eprintln!("IE (0xFFFF): {:02X}", save.memory.ie);
-      eprintln!("LCDC (0xFF40): {:02X}", save.memory.io[0x40]);
-      eprintln!("STAT (0xFF41): {:02X}", save.memory.io[0x41]);
-      eprintln!("LY (0xFF44): {:02X}", save.memory.io[0x44]);
-      eprintln!("LYC (0xFF45): {:02X}", save.memory.io[0x45]);
-      eprintln!("DMA (0xFF46): {:02X}", save.memory.io[0x46]);
-      eprintln!("BGP (0xFF47): {:02X}", save.memory.io[0x47]);
-      eprintln!("OBP0 (0xFF48): {:02X}", save.memory.io[0x48]);
-      eprintln!("OBP1 (0xFF49): {:02X}", save.memory.io[0x49]);
-      eprintln!("WX (0xFF4A): {:02X}", save.memory.io[0x4A]);
-      eprintln!("WY (0xFF4B): {:02X}", save.memory.io[0x4B]);
-
-      // Dump WRAM bank 0 (0xC000-0xCFFF)
-      eprintln!("\n=== WRAM Bank 0 (0xC000-0xCFFF) ===");
-      for i in 0..0x1000usize {
-        let val = save.memory.wram[i];
-        if val != 0 {
-          eprintln!("  ${:04X}: {:02X}", 0xC000 + i, val);
-        }
-      }
-
-      // Dump HRAM (0xFF80-0xFFFE)
-      eprintln!("\n=== HRAM (0xFF80-0xFFFE) ===");
-      for i in 0..0x7Fu16 {
-        let val = save.memory.hram[i as usize];
-        if val != 0 {
-          eprintln!("  ${:04X}: {:02X}", 0xFF80 + i, val);
-        }
-      }
+      // The snapshot's fields are private; its Debug output is the dump.
+      eprintln!("{save:#?}");
     }
 
     "trace" => {
@@ -435,18 +316,15 @@ fn main() {
       let rom = std::fs::read("/private/tmp/pokecrystal/pokecrystal.gbc")
         .expect("failed to read ROM");
       let mut emu = spelpojk::Engine::new(rom);
-      // load_state consumes the snapshot, so read out what the header below
-      // prints before handing it over.
-      let (trace_pc, trace_sp, trace_ime, trace_halt) =
-        (save.cpu.pc, save.cpu.sp, save.cpu.ime, save.cpu.halt);
-      let (flags, enabled, control, status, y) = (
-        save.memory.io[0x0F],
-        save.memory.ie,
-        save.memory.io[0x40],
-        save.memory.io[0x41],
-        save.memory.io[0x44],
-      );
       emu.load_state(save);
+      let regs = emu.cpu_regs();
+      let (trace_pc, trace_sp, trace_ime, trace_halt) =
+        (regs.pc, regs.sp, regs.ime, regs.halt);
+      let flags = emu.read(0xFF0F);
+      let enabled = emu.read(0xFFFF);
+      let control = emu.read(0xFF40);
+      let status = emu.read(0xFF41);
+      let y = emu.read(0xFF44);
 
       eprintln!(
         "=== Trace from {trace_pc:04X} SP={trace_sp:04X} (max {max_instr} instr) ==="
@@ -458,7 +336,7 @@ fn main() {
         "{:<4} {:<22} {:>6}  {}",
         "PC", "INSTR", "CYC", "A F | BC DE HL SP | IME HALT | IF IE  notes"
       );
-      emu.trace_instructions(max_instr);
+      eprint!("{}", emu.trace_instructions(max_instr));
     }
 
     "shot" => {

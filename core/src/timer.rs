@@ -168,8 +168,8 @@ impl Timer {
   /// The fractional counters matter: restoring the registers without the
   /// phase would make the reload timing diverge within a frame of the
   /// state it was taken from.
-  pub(crate) fn snapshot(&self) -> crate::save_state::TimerSaveState {
-    crate::save_state::TimerSaveState {
+  pub(crate) fn snapshot(&self) -> TimerSaveState {
+    TimerSaveState {
       div: self.div,
       tima: self.tima,
       tma: self.tma,
@@ -180,7 +180,7 @@ impl Timer {
   }
 
   /// Restore the timer from a snapshot.
-  pub(crate) fn restore(&mut self, state: &crate::save_state::TimerSaveState) {
+  pub(crate) fn restore(&mut self, state: &TimerSaveState) {
     self.div = state.div;
     self.tima = state.tima;
     self.tma = state.tma;
@@ -192,10 +192,10 @@ impl Timer {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TimerSaveState {
-  pub div: u8,
-  pub tima: u8,
-  pub tma: u8,
-  pub tac: u8,
-  pub div_cycles: u32,
-  pub tima_cycles: u32,
+  div: u8,
+  tima: u8,
+  tma: u8,
+  tac: u8,
+  div_cycles: u32,
+  tima_cycles: u32,
 }

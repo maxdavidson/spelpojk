@@ -43,7 +43,7 @@ use rmcp::{
   serve_server, tool, tool_handler, tool_router,
 };
 use serde::Deserialize;
-use spelpojk::{Button, Engine, save_state::SaveState};
+use spelpojk::{Button, Engine, SaveState};
 
 const FRAME_CYCLES: u64 = 154 * 456;
 /// `tick_to_vblank` budget per frame. Generous: a frame is FRAME_CYCLES at
@@ -703,9 +703,10 @@ impl GameBot {
       .engine
       .as_mut()
       .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    let save: SaveState = engine.save_state();
-    let bytes = save
-      .save_to_bytes()
+    let mut bytes = Vec::new();
+    engine
+      .save_state()
+      .save_into(&mut bytes)
       .map_err(|e| err(format!("encode save state: {e}")))?;
     let bytes_len = bytes.len() as u64;
     state.states.insert(key.clone(), bytes);

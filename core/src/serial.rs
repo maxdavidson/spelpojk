@@ -3,8 +3,8 @@ use std::debug_assert_matches;
 
 impl Serial {
   /// Snapshot the serial registers and the pending output queue.
-  pub(crate) fn snapshot(&self) -> crate::save_state::SerialSaveState {
-    crate::save_state::SerialSaveState {
+  pub(crate) fn snapshot(&self) -> SerialSaveState {
+    SerialSaveState {
       sb: self.sb,
       sc: self.sc,
       output: self.output.clone(),
@@ -13,7 +13,7 @@ impl Serial {
 
   /// Restore the serial registers and output queue. Takes the state by value
   /// so the output queue moves into the engine rather than being copied.
-  pub(crate) fn restore(&mut self, state: crate::save_state::SerialSaveState) {
+  pub(crate) fn restore(&mut self, state: SerialSaveState) {
     self.sb = state.sb;
     self.sc = state.sc;
     self.output = state.output;
@@ -176,7 +176,7 @@ impl Serial {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SerialSaveState {
-  pub sb: u8,
-  pub sc: u8,
-  pub output: Vec<u8>,
+  sb: u8,
+  sc: u8,
+  output: Vec<u8>,
 }

@@ -330,12 +330,12 @@ mod tests {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Mbc3SaveState {
-  pub rom_bank: u8,
-  pub ram_bank: u8,
-  pub ram_enabled: bool,
-  pub rtc: [u8; 5],
-  pub rtc_latched: [u8; 5],
-  pub latch_armed: bool,
-  pub rtc_base_secs: Option<u32>,
-  pub rtc_select: Option<u8>,
+  rom_bank: u8,
+  ram_bank: u8,
+  ram_enabled: bool,
+  rtc: [u8; 5],
+  rtc_latched: [u8; 5],
+  latch_armed: bool,
+  rtc_base_secs: Option<u32>,
+  rtc_select: Option<u8>,
 }

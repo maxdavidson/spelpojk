@@ -1386,8 +1386,8 @@ impl APU {
   ///
   /// Fixed arrays wider than serde's own 32-element impls become boxed
   /// slices here (see [`crate::save_state::fixed`] for the way back).
-  pub(crate) fn snapshot(&self) -> crate::save_state::ApuSaveState {
-    crate::save_state::ApuSaveState {
+  pub(crate) fn snapshot(&self) -> ApuSaveState {
+    ApuSaveState {
       power: self.power,
       cgb: self.cgb,
       regs: self.regs.into(),
@@ -1421,13 +1421,13 @@ impl APU {
   }
 
   /// Restore the APU from a snapshot.
-  pub(crate) fn restore(&mut self, state: crate::save_state::ApuSaveState) {
+  pub(crate) fn restore(&mut self, state: ApuSaveState) {
     self.power = state.power;
     self.cgb = state.cgb;
-    self.regs = crate::save_state::fixed(&state.regs);
-    self.len = crate::save_state::fixed(&state.len);
-    self.len_enabled = crate::save_state::fixed(&state.len_enabled);
-    self.chan_on = crate::save_state::fixed(&state.chan_on);
+    self.regs.copy_from_slice(&state.regs);
+    self.len.copy_from_slice(&state.len);
+    self.len_enabled.copy_from_slice(&state.len_enabled);
+    self.chan_on.copy_from_slice(&state.chan_on);
     self.frame_step = state.frame_step;
     self.frame_cycles = state.frame_cycles;
     self.t_cycles = state.t_cycles;
@@ -1435,15 +1435,15 @@ impl APU {
     self.sweep_enabled = state.sweep_enabled;
     self.sweep_shadow = state.sweep_shadow;
     self.sweep_neg_used = state.sweep_neg_used;
-    self.env_vol = crate::save_state::fixed(&state.env_vol);
-    self.env_timer = crate::save_state::fixed(&state.env_timer);
+    self.env_vol.copy_from_slice(&state.env_vol);
+    self.env_timer.copy_from_slice(&state.env_timer);
     self.wave_pos = state.wave_pos;
     self.wave_next = state.wave_next;
     self.wave_last = state.wave_last;
     self.wave_fired = state.wave_fired;
     self.wave_buf = state.wave_buf;
-    self.sq_step = crate::save_state::fixed(&state.sq_step);
-    self.sq_timer = crate::save_state::fixed(&state.sq_timer);
+    self.sq_step.copy_from_slice(&state.sq_step);
+    self.sq_timer.copy_from_slice(&state.sq_timer);
     self.lfsr = state.lfsr;
     self.noise_m_acc = state.noise_m_acc;
     self.mix_sum_l = state.mix_sum_l;
@@ -1455,34 +1455,35 @@ impl APU {
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct ApuSaveState {
-  pub power: bool,
-  pub cgb: bool,
-  pub regs: Box<[u8]>,
-  pub len: Box<[u16]>,
-  pub len_enabled: Box<[bool]>,
-  pub chan_on: Box<[bool]>,
-  pub frame_step: u8,
-  pub frame_cycles: u32,
-  pub t_cycles: u64,
-  pub sweep_timer: u8,
-  pub sweep_enabled: bool,
-  pub sweep_shadow: u16,
-  pub sweep_neg_used: bool,
-  pub env_vol: Box<[u8]>,
-  pub env_timer: Box<[u8]>,
-  pub wave_pos: u8,
-  pub wave_next: u64,
-  pub wave_last: u64,
-  pub wave_fired: bool,
-  pub wave_buf: u8,
-  pub sq_step: Box<[u8]>,
-  pub sq_timer: Box<[u32]>,
-  pub lfsr: u16,
-  pub noise_m_acc: u32,
-  pub mix_sum_l: u32,
-  pub mix_sum_r: u32,
-  pub mix_count: u32,
-  pub res_acc: u32,
-  pub samples: Vec<i16>,
+  power: bool,
+  cgb: bool,
+  regs: Box<[u8]>,
+  len: Box<[u16]>,
+  len_enabled: Box<[bool]>,
+  chan_on: Box<[bool]>,
+  frame_step: u8,
+  frame_cycles: u32,
+  t_cycles: u64,
+  sweep_timer: u8,
+  sweep_enabled: bool,
+  sweep_shadow: u16,
+  sweep_neg_used: bool,
+  env_vol: Box<[u8]>,
+  env_timer: Box<[u8]>,
+  wave_pos: u8,
+  wave_next: u64,
+  wave_last: u64,
+  wave_fired: bool,
+  wave_buf: u8,
+  sq_step: Box<[u8]>,
+  sq_timer: Box<[u32]>,
+  lfsr: u16,
+  noise_m_acc: u32,
+  mix_sum_l: u32,
+  mix_sum_r: u32,
+  mix_count: u32,
+  res_acc: u32,
+  samples: Vec<i16>,
 }

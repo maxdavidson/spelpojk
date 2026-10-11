@@ -777,8 +777,8 @@ impl Memory {
   /// `speed` and `mode` are carried as their real enums: both are
   /// copy-semantics values, so `Copy` makes the snapshot `Clone`, and
   /// serde derives from that for free.
-  pub(crate) fn snapshot(&self) -> crate::save_state::MemorySaveState {
-    crate::save_state::MemorySaveState {
+  pub(crate) fn snapshot(&self) -> MemorySaveState {
+    MemorySaveState {
       vram: self.vram.iter().flatten().copied().collect(),
       wram: self.wram.iter().flatten().copied().collect(),
       vbk: self.vbk,
@@ -805,7 +805,7 @@ impl Memory {
   /// Panics if the snapshot's RAM blocks are not the exact size this
   /// memory's banks add up to, which means the snapshot came from a
   /// different memory configuration.
-  pub(crate) fn restore(&mut self, state: &crate::save_state::MemorySaveState) {
+  pub(crate) fn restore(&mut self, state: &MemorySaveState) {
     assert_eq!(state.vram.len(), 2 * 0x2000, "VRAM snapshot is 2 x 8 KiB");
     assert_eq!(state.wram.len(), 8 * 0x1000, "WRAM snapshot is 8 x 4 KiB");
     // as_chunks yields (banks, remainder); the asserts above fix the lengths,
@@ -820,16 +820,16 @@ impl Memory {
     }
     self.vbk = state.vbk;
     self.svbk = state.svbk;
-    self.pal_bg = crate::save_state::fixed(&state.pal_bg);
-    self.pal_obj = crate::save_state::fixed(&state.pal_obj);
+    self.pal_bg.copy_from_slice(&state.pal_bg);
+    self.pal_obj.copy_from_slice(&state.pal_obj);
     self.pal_bg_idx = state.pal_bg_idx;
     self.pal_obj_idx = state.pal_obj_idx;
     self.key1_armed = state.key1_armed;
     self.speed = state.speed;
     self.mode = state.mode;
-    self.oam = crate::save_state::fixed(&state.oam);
-    self.io = crate::save_state::fixed(&state.io);
-    self.hram = crate::save_state::fixed(&state.hram);
+    self.oam.copy_from_slice(&state.oam);
+    self.io.copy_from_slice(&state.io);
+    self.hram.copy_from_slice(&state.hram);
     self.ie = state.ie;
     self.hdma.restore(&state.hdma);
   }
@@ -838,8 +838,8 @@ impl Memory {
 impl Hdma {
   /// Snapshot the DMA bookkeeping: bases, block counters, and the latched
   /// `HBlank` request the engine has not drained yet.
-  pub(crate) fn snapshot(&self) -> crate::save_state::HdmaSaveState {
-    crate::save_state::HdmaSaveState {
+  pub(crate) fn snapshot(&self) -> HdmaSaveState {
+    HdmaSaveState {
       src: self.src,
       dst: self.dst,
       blocks_done: self.blocks_done,
@@ -851,7 +851,7 @@ impl Hdma {
   }
 
   /// Restore the DMA bookkeeping.
-  pub(crate) fn restore(&mut self, state: &crate::save_state::HdmaSaveState) {
+  pub(crate) fn restore(&mut self, state: &HdmaSaveState) {
     self.src = state.src;
     self.dst = state.dst;
     self.blocks_done = state.blocks_done;
@@ -1043,33 +1043,33 @@ mod tests {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct HdmaSaveState {
-  pub src: u16,
-  pub dst: u16,
-  pub blocks_done: u8,
-  pub blocks_remaining: u8,
-  pub active: bool,
-  pub terminated: bool,
-  pub hblank_pending: bool,
+  src: u16,
+  dst: u16,
+  blocks_done: u8,
+  blocks_remaining: u8,
+  active: bool,
+  terminated: bool,
+  hblank_pending: bool,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MemorySaveState {
   /// Both VRAM banks, flattened (2 x 8192 bytes).
-  pub vram: Box<[u8]>,
+  vram: Box<[u8]>,
   /// All eight WRAM banks, flattened (8 x 4096 bytes).
-  pub wram: Box<[u8]>,
-  pub vbk: u8,
-  pub svbk: u8,
-  pub pal_bg: Box<[u8]>,
-  pub pal_obj: Box<[u8]>,
-  pub pal_bg_idx: u8,
-  pub pal_obj_idx: u8,
-  pub key1_armed: bool,
-  pub speed: Speed,
-  pub mode: SystemMode,
-  pub oam: Box<[u8]>,
-  pub io: Box<[u8]>,
-  pub hram: Box<[u8]>,
-  pub ie: u8,
-  pub hdma: HdmaSaveState,
+  wram: Box<[u8]>,
+  vbk: u8,
+  svbk: u8,
+  pal_bg: Box<[u8]>,
+  pal_obj: Box<[u8]>,
+  pal_bg_idx: u8,
+  pal_obj_idx: u8,
+  key1_armed: bool,
+  speed: Speed,
+  mode: SystemMode,
+  oam: Box<[u8]>,
+  io: Box<[u8]>,
+  hram: Box<[u8]>,
+  ie: u8,
+  hdma: HdmaSaveState,
 }

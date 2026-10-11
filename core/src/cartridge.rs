@@ -150,9 +150,27 @@ impl Cartridge<'_> {
     &self.ram
   }
 
-  /// The mapper's register snapshot (ROM/RAM bank selection, RTC state).
-  pub(crate) fn save_state(&self) -> MapperSaveState {
-    self.mapper.save_state()
+  /// Snapshot of battery RAM and the mapper registers. The live mapper state
+  /// is tagged by which mapper implements it; only the active one is `Some`.
+  pub(crate) fn snapshot(&self) -> CartridgeSaveState {
+    let (mbc1, mbc3, mbc5) = match self.mapper.save_state() {
+      MapperSaveState::None => (None, None, None),
+      MapperSaveState::Mbc1(s) => (Some(s), None, None),
+      MapperSaveState::Mbc3(s) => (None, Some(s), None),
+      MapperSaveState::Mbc5(s) => (None, None, Some(s)),
+    };
+    CartridgeSaveState {
+      ram: self.ram().into(),
+      mbc1,
+      mbc3,
+      mbc5,
+    }
+  }
+
+  /// Restore a snapshot taken by [`Cartridge::snapshot`].
+  pub(crate) fn restore_snapshot(&mut self, state: CartridgeSaveState) {
+    let mapper = MapperSaveState::from(&state);
+    self.restore(&state.ram, mapper);
   }
 
   /// Restore battery RAM and the mapper registers.
@@ -177,10 +195,10 @@ impl Cartridge<'_> {
 /// Cartridge save state: raw RAM plus the mapper register snapshot.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CartridgeSaveState {
-  pub ram: Box<[u8]>,
-  pub mbc1: Option<Mbc1SaveState>,
-  pub mbc3: Option<Mbc3SaveState>,
-  pub mbc5: Option<Mbc5SaveState>,
+  ram: Box<[u8]>,
+  mbc1: Option<Mbc1SaveState>,
+  mbc3: Option<Mbc3SaveState>,
+  mbc5: Option<Mbc5SaveState>,
 }
 
 /// The tagged mapper state carried by a cartridge snapshot: exactly one of

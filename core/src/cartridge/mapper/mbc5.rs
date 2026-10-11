@@ -205,8 +205,8 @@ mod tests {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Mbc5SaveState {
-  pub rom_low: u8,
-  pub rom_high: bool,
-  pub ram_bank: u8,
-  pub ram_enabled: bool,
+  rom_low: u8,
+  rom_high: bool,
+  ram_bank: u8,
+  ram_enabled: bool,
 }
