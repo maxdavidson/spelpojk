@@ -23,8 +23,27 @@ must_use_candidate = "allow"
 [lib]
 doctest = false
 
-[profile.dev]
-opt-level = 1
+# [profile.dev]
+# opt-level = 1
+
+# A wasm build that keeps DWARF, for debugging the core in Chrome.
+# `wasm-bindgen` strips debug sections unless told not to, so this profile is
+# only useful together with its `--keep-debug` flag -- see `web`'s
+# `build:wasm:debug` script.
+#
+# `split-debuginfo = "off"` is the load-bearing line: on wasm32 the only
+# supported mode is "off", and anything else errors or moves the DWARF out of
+# the .wasm, where the browser cannot see it. `strip = "none"` guards against
+# the debuginfo being discarded even though it was generated.
+#
+# Debug builds are much larger -- about 3 MB, against 83 KB for the release
+# wasm -- so they are for local debugging only and are never shipped. Both the
+# artefacts land in `web/src/wasm`, which is gitignored.
+[profile.wasm-debug]
+inherits = "release"
+debug = 2
+split-debuginfo = "off"
+strip = "none"
 
 [lints]
 workspace = true
