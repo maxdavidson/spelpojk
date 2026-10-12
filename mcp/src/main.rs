@@ -547,11 +547,11 @@ impl GameBot {
     }))
   }
 
-  /// Cold-boot the session's ROM: fresh engine, zeroed RAM, PC at $0150.
+  /// Cold-boot the session's ROM: fresh engine, zeroed RAM, PC at $0100.
   /// Keyed save states are kept (they decode against the same ROM).
   #[tool(
     name = "reset",
-    description = "Cold-boot the session's ROM (fresh engine, PC at $0150). Keyed save states are kept."
+    description = "Cold-boot the session's ROM (fresh engine, PC at $0100). Keyed save states are kept."
   )]
   async fn reset(
     &self,

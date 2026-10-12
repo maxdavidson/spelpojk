@@ -45,7 +45,7 @@ opt-level = "s"
 # the .wasm, where the browser cannot see it. `strip = "none"` guards against
 # the debuginfo being discarded even though it was generated.
 #
-# Debug builds are much larger -- about 3 MB, against 83 KB for the release
+# Debug builds are much larger -- about 3 MB, against about 512 KB for the release
 # wasm -- so they are for local debugging only and are never shipped. Both the
 # artefacts land in `web/src/wasm`, which is gitignored.
 [profile.wasm-debug]
