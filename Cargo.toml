@@ -26,6 +26,13 @@ opt-level = 1
 lto = "fat"
 codegen-units = 1
 
+# The shipped web build: optimised for size. Measured at 512 KB against 529 KB
+# for opt-level 3, about 3% smaller, at a cost of about 7% native speed, which
+# the browser speed of this build has not been measured against yet.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+
 # A wasm build that keeps DWARF, for debugging the core in Chrome.
 # `wasm-bindgen` strips debug sections unless told not to, so this profile is
 # only useful together with its `--keep-debug` flag -- see `web`'s

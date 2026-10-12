@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Browser frontend for the spelpojk Game Boy core",
   "scripts": {
-    "build:wasm": "cd .. && cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir web/src/wasm target/wasm32-unknown-unknown/release/spelpojk_wasm.wasm",
+    "build:wasm": "cd .. && cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --profile wasm-release && wasm-bindgen --target web --out-dir web/src/wasm target/wasm32-unknown-unknown/wasm-release/spelpojk_wasm.wasm",
     "build:wasm:debug": "cd .. && cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --profile wasm-debug && wasm-bindgen --keep-debug --target web --out-dir web/src/wasm target/wasm32-unknown-unknown/wasm-debug/spelpojk_wasm.wasm",
     "predev": "npm run build:wasm:debug",
     "dev": "vite",
