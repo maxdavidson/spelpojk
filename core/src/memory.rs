@@ -108,10 +108,11 @@ impl Hdma {
   /// Current block's source and destination bases. Both advance sixteen
   /// bytes per transferred block from the masked $FF51-$FF54 bases; GDMA
   /// copies all blocks at once and never calls this, so `blocks_done` only
-  /// moves under paced `HBlank` draining.
+  /// moves under paced `HBlank` draining. Wraps: a source near $FFF0 is
+  /// not a valid HDMA source, and an overflow must not panic a debug build.
   fn block(&self) -> (u16, u16) {
-    let done = u16::from(self.blocks_done);
-    (self.src + done * 16, self.dst + done * 16)
+    let offset = u16::from(self.blocks_done) * 16;
+    (self.src.wrapping_add(offset), self.dst.wrapping_add(offset))
   }
 }
 
@@ -868,6 +869,17 @@ mod tests {
 
   fn cgb() -> Memory {
     Memory::new_in_mode(SystemMode::Cgb)
+  }
+
+  #[test]
+  fn hdma_block_source_wraps_instead_of_overflowing() {
+    let hdma = Hdma {
+      src: 0xFFF0,
+      dst: 0x9FF0,
+      blocks_done: 1,
+      ..Hdma::default()
+    };
+    assert_eq!(hdma.block(), (0x0000, 0xA000));
   }
 
   #[test]
