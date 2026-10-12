@@ -277,6 +277,21 @@ fn lcd_off_freezes_line_counter_and_raises_no_interrupts() {
   assert_eq!(mem.interrupt_flags() & 0x01, 0);
 }
 
+/// With the LCD off, STAT's mode field reads 0 rather than freezing at the
+/// mode the PPU was in when it was switched off (Pan Docs STAT).
+#[test]
+fn lcd_off_reads_stat_mode_zero() {
+  let mut ppu = PPU::new();
+  let mut mem = Memory::new();
+  mem.write(reg::LCDC, 0x91); // LCD on
+  run_lines(&mut ppu, &mut mem, 60);
+  assert_ne!(mem.read(reg::STAT) & 0b11, 0, "mid-frame mode is nonzero");
+
+  mem.write(reg::LCDC, 0x11); // LCD off
+  ppu.tick(TCycles(4), &mut mem);
+  assert_eq!(mem.read(reg::STAT) & 0b11, 0);
+}
+
 /// The PPU restarts the frame from line 0 when the LCD is switched
 /// back on, rather than resuming from wherever it froze.
 #[test]

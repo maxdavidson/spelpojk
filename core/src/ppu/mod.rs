@@ -235,6 +235,13 @@ impl PPU {
       self.stat_irq_line = false;
       self.hdma_prev_hblank = false;
       mem.write(reg::LY, 0);
+      // The mode bits (STAT 1:0) read 0 while the PPU is disabled (Pan Docs
+      // STAT: the mode "Reports 0 instead when the PPU is disabled"). Without
+      // this they freeze at their last value, and a ROM that polls for mode
+      // 0 or 1 (`ldh a,(STAT); and 2; jr nz`) spins forever. SM8300's VRAM
+      // routine does exactly that with the LCD off.
+      let stat = mem.read(reg::STAT) & !0b11;
+      mem.write(reg::STAT, stat);
       return;
     }
     let cycles_t = cycles.0;
