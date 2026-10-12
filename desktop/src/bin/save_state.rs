@@ -306,17 +306,18 @@ fn main() {
     }
 
     "trace" => {
-      if args.len() < 3 {
-        eprintln!("Usage: save_state trace <save-state> [--max-instr <n>]");
+      if args.len() < 4 {
+        eprintln!("Usage: save_state trace <rom> <save-state> [--max-instr <n>]");
         std::process::exit(1);
       }
-      let save_path = &args[2];
+      let rom_path = &args[2];
+      let save_path = &args[3];
       let bytes = std::fs::read(save_path).expect("failed to read save state");
       let save = spelpojk::SaveState::load_from_bytes(&bytes)
         .expect("failed to load save state");
 
       let mut max_instr: usize = 1000;
-      let mut i = 3;
+      let mut i = 4;
       while i < args.len() {
         match args[i].as_str() {
           "--max-instr" => {
@@ -333,8 +334,7 @@ fn main() {
 
       // Load into the emulator and trace individual instructions. The ROM is
       // needed so each PC can be decoded to a mnemonic.
-      let rom = std::fs::read("/private/tmp/pokecrystal/pokecrystal.gbc")
-        .expect("failed to read ROM");
+      let rom = std::fs::read(rom_path).expect("failed to read ROM");
       let mut emu = spelpojk::Engine::new(rom);
       emu.load_state(save).expect("failed to restore save state");
       let regs = emu.cpu_regs();
