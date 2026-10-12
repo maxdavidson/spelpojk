@@ -3091,6 +3091,7 @@ dependencies = [
  "serde",
  "serde_json",
  "spelpojk",
+ "thiserror 2.0.18",
  "tokio",
 ]
 
@@ -3100,6 +3101,7 @@ version = "0.0.0"
 dependencies = [
  "js-sys",
  "spelpojk",
+ "thiserror 2.0.18",
  "wasm-bindgen",
 ]
 
