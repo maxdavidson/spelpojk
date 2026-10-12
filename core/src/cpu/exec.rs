@@ -36,6 +36,16 @@ impl CPU {
       // is a simplification). Nor is stopping the CPU modelled, which on
       // DMG is what the instruction actually does.
       Instruction::Stop => {
+        // Hardware STOP reads a padding byte after the opcode, and the
+        // CPU consumes it, unless an interrupt is already pending when
+        // STOP starts. Then the byte is executed as the next opcode
+        // (SameBoy `stop()`: "When entering with IF&IE, the 2nd byte of
+        // STOP is actually executed"). The fetch advanced PC past both
+        // bytes, so step it back one to re-run the second.
+        let pending = bus.read(0xFFFF) & bus.read(0xFF0F) & 0x1F != 0;
+        if pending {
+          self.pc = self.pc.wrapping_sub(1);
+        }
         // CGB speed-switch handshake: an armed KEY1 flips the CPU
         // clock here and disarms itself. DMG ignores it (KEY1 reads
         // $FF, so it can never be armed).

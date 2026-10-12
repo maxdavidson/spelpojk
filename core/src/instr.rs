@@ -398,6 +398,7 @@ impl Instruction {
       | Instruction::AluN(..)
       | Instruction::Jr(..)
       | Instruction::JrCond(..)
+      | Instruction::Stop
       | Instruction::LdhStore(..)
       | Instruction::LdhLoad(..)
       | Instruction::AddSp(..)
@@ -900,7 +901,7 @@ mod tests {
     assert_eq!(Instruction::decode(0xC3, [0, 0]).size(), 3);
     // STOP is 1 byte per the opcode reference (the two trailing bytes on
     // real hardware are not counted).
-    assert_eq!(Instruction::decode(0x10, [0, 0]).size(), 1);
+    assert_eq!(Instruction::decode(0x10, [0, 0]).size(), 2);
     assert_eq!(Instruction::decode(0xCB, [0, 0]).size(), 2);
     assert_eq!(Instruction::decode(0xE8, [1, 0]).size(), 2);
     assert_eq!(Instruction::decode(0xF8, [1, 0]).size(), 2);
