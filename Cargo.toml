@@ -14,8 +14,17 @@ pedantic = { level = "warn", priority = -1 }
 must_use_candidate = "allow"
 
 # Cargo only reads profiles from the workspace root, so they live here.
-# [profile.dev]
-# opt-level = 1
+# Opt-level 1 halves the test suite's runtime (36s to 14s) with no change to
+# debug info, so the emulator stays debuggable.
+[profile.dev]
+opt-level = 1
+
+# Full LTO and one codegen unit: about 2% faster and 16% smaller native, and
+# 1.4% smaller wasm, measured on a 3000-frame run. Opt-level stays 3; size
+# optimisation (`s`) cost 7% speed for a 5% wasm saving.
+[profile.release]
+lto = "fat"
+codegen-units = 1
 
 # A wasm build that keeps DWARF, for debugging the core in Chrome.
 # `wasm-bindgen` strips debug sections unless told not to, so this profile is
