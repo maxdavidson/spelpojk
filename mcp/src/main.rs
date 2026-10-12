@@ -55,6 +55,9 @@ const FRAME_CYCLES: u64 = 154 * 456;
 /// `tick_to_vblank` budget per frame. Generous: a frame is `FRAME_CYCLES` at
 /// single speed, and the loop breaks at the vblank boundary anyway.
 const VBLANK_BUDGET: u64 = 2 * FRAME_CYCLES;
+/// Longest run one `step`, `step_until` or `record` call may ask for: 10,000
+/// frames, about 2 min 47 s of game time. Longer runs are split across calls.
+const MAX_FRAMES_PER_CALL: u32 = 10_000;
 /// Max bytes a single `read_memory`/`write_memory` call may touch.
 const MAX_MEMORY_OPS: usize = 0x400;
 /// Session used when a call omits `session`. Single-game callers all land here.
@@ -117,6 +120,17 @@ enum PngError {
 /// frame. With the LCD off no vblank ever fires, so each frame is spent as
 /// plain cycles (one frame's worth) to keep the CPU (e.g. a map-load fade)
 /// progressing; `frames_completed` does not move in that case.
+/// Refuse a frame count above [`MAX_FRAMES_PER_CALL`], so one call cannot
+/// stall the server for minutes.
+fn check_frames(frames: u32) -> Result<(), rmcp::ErrorData> {
+  if frames > MAX_FRAMES_PER_CALL {
+    return Err(err(format!(
+      "frames must be 0..={MAX_FRAMES_PER_CALL}; split longer runs into calls"
+    )));
+  }
+  Ok(())
+}
+
 fn run_frames(engine: &mut Engine, frames: u32) {
   for _ in 0..frames {
     // LCDC bit 7 is the LCD enable.
@@ -241,7 +255,7 @@ struct StartGameResult {
 
 #[derive(Deserialize, JsonSchema)]
 struct StepParams {
-  /// Number of frames to advance (each runs to its vblank boundary).
+  /// Number of frames to advance (each runs to its vblank boundary). At most 10,000.
   frames: u32,
   #[serde(flatten)]
   sid: SessionRef,
@@ -255,7 +269,7 @@ struct StepResult {
 
 #[derive(Deserialize, JsonSchema)]
 struct StepUntilParams {
-  /// Hard budget: stop after this many frames no matter what.
+  /// Hard budget: stop after this many frames no matter what. At most 10,000.
   max_frames: u32,
   /// Optional: stop when PC equals this address (checked after each frame).
   pc_equals: Option<u16>,
@@ -317,7 +331,7 @@ struct ScreenshotResult {
 struct RecordParams {
   /// Directory to write `frame-0000.png`, `frame-0001.png`, ... into.
   path: String,
-  /// Frames to run.
+  /// Frames to run. At most 10,000.
   frames: u32,
   /// Optional button set held down for the whole recording.
   #[serde(default)]
@@ -601,6 +615,7 @@ impl GameBot {
     params: Parameters<StepParams>,
   ) -> Result<Json<StepResult>, rmcp::ErrorData> {
     let p = params.0;
+    check_frames(p.frames)?;
     let frames = p.frames;
     self.with_session(&p.sid, |s| {
       run_frames(&mut s.engine, frames);
@@ -622,6 +637,7 @@ impl GameBot {
     params: Parameters<StepUntilParams>,
   ) -> Result<Json<StepUntilResult>, rmcp::ErrorData> {
     let p = params.0;
+    check_frames(p.max_frames)?;
     self.with_session(&p.sid, |s| {
       let engine = &mut s.engine;
       let magic_base = engine.debug_magic_breakpoints();
@@ -738,6 +754,7 @@ impl GameBot {
     params: Parameters<RecordParams>,
   ) -> Result<Json<RecordResult>, rmcp::ErrorData> {
     let p = params.0;
+    check_frames(p.frames)?;
     // Pre-resolve held buttons once.
     let held: Result<Vec<Button>, UnknownButton> =
       p.hold_buttons.iter().map(|s| button_from_name(s)).collect();
