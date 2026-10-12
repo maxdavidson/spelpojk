@@ -157,10 +157,15 @@ enum MicroOp {
 - `tools/opcodes.json` cycle data is not trustworthy; tables must be sourced
   independently.
 
-## Open questions for the owner
+## Decisions (resolved)
 
-1. STOP: match hardware (two bytes, DIV reset), updating the pinned tests and
-   regenerating `opcode_reference`? Or keep the one-byte decode for now?
-2. Save states: boundary-only for this work, or mid-instruction saves in the
-   first release (needs a version bump)?
-3. Parallel `step` path (phases 2-4) versus a cargo feature flag?
+- **Phase 0 is complete.** Baseline recorded in `docs/micro-op-phase0-baseline.md`
+  at HEAD: 194 passing, 46 failing (34 Mooneye, 6 `oam_bug`, 3 + 3 mem_timing).
+- **BIT b,(HL)** is 3 M-cycles (12 T). `opcodes.json` was wrong; that file is gone.
+- **STOP** is two bytes. The padding byte is consumed unless IE & IF is pending
+  on entry, in which case it executes (SameBoy `stop()`). STOP's cycle cost stays
+  at one M-cycle until a hardware source settles it.
+- **Save states** are boundary-only in phase 3: the format and version 1 stay as
+  they are, so existing saves keep loading.
+- **Rollout** uses a parallel `CPU::step` path (phases 2 and 3), not a cargo feature.
+- **Status:** phase 1 (tables, no runtime change) is the next step; not started.
