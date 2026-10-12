@@ -761,9 +761,11 @@ struct InputResult {
   lane_frames: Vec<u32>,
   /// The actions as they ran, with defaults filled in, lane by lane.
   actions: Vec<Vec<ResolvedAction>>,
-  /// Completed frames after the call.
+  /// The engine's completed-frame counter after the call. It moves only for
+  /// frames run with the LCD on, so it advances by `frames - lcd_off_frames`.
   frames_completed: u64,
-  /// Frames run with the LCD off. They do not advance `frames_completed`.
+  /// Frames run with the LCD off. Each is spent as one frame's worth of cycles
+  /// but does not advance `frames_completed`.
   lcd_off_frames: u32,
   /// Button presses across all lanes, in frame order.
   pressed: Vec<Edge>,
@@ -963,7 +965,7 @@ impl GameBot {
   /// emulator: every frame runs here.
   #[tool(
     name = "input",
-    description = "Play a schedule of button presses; the only tool that advances the emulator. `actions` is a list of lanes, each a list of actions run in order; lanes run at the same time from frame 0. An action holds `button` for `frames` (default 6, about 100 ms), or waits when `button` is omitted. The schedule's length is its longest lane, at most 10,000 frames. Two adjacent presses of the same button in one lane are an error: put a wait between them. `until` stops early at a PC or a magic breakpoint; `capture` writes a PNG per frame. Returns the frames run, the button presses and releases by frame, each action as it ran, and why the call stopped."
+    description = "Play a schedule of button presses; the only tool that advances the emulator. `actions` is a list of lanes, each a list of actions run in order; lanes run at the same time from frame 0. An action holds `button` for `frames` (default 6, about 100 ms), or waits when `button` is omitted. The schedule's length is its longest lane, at most 10,000 frames. Two adjacent presses of the same button in one lane are an error: put a wait between them. `until` stops early at a PC or a magic breakpoint; `capture` writes a PNG per frame. Returns `frames` run (the time that passed), the button presses and releases by frame, each action as it ran, and why the call stopped. `frames_completed` moves only for frames with the LCD on; `lcd_off_frames` counts the rest."
   )]
   fn input(
     &self,
