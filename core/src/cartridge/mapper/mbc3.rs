@@ -49,6 +49,20 @@ impl Default for Mbc3 {
   }
 }
 
+/// One RTC register from a battery footer, clamped to the range the timer
+/// keeps: seconds and minutes below 60, hours below 24, and only the
+/// day-high bits that exist. A corrupt footer then cannot put the clock
+/// out of range.
+fn sanitize_rtc(index: usize, raw: u32) -> u8 {
+  let v = u8::try_from(raw).unwrap_or(0);
+  match index {
+    0 | 1 => v % 60,
+    2 => v % 24,
+    3 => v,
+    _ => v & (RTC_DH_DAY_HIGH | RTC_DH_HALT | RTC_DH_CARRY),
+  }
+}
+
 impl Mbc3 {
   /// ROM bank with the bank-0 quirk (0 behaves as 1).
   fn bank(&self) -> u32 {
@@ -231,6 +245,38 @@ impl Mapper for Mbc3 {
     })
   }
 
+  fn rtc_footer(&self) -> Option<[u8; super::RTC_FOOTER_LEN]> {
+    // The live registers are current as of `rtc_base_secs`, so that is the
+    // timestamp: a load adds the time that passed since then.
+    let stamp = self.rtc_base_secs.unwrap_or_else(|| self.clock.current_seconds());
+    let mut out = [0u8; super::RTC_FOOTER_LEN];
+    for (i, reg) in self.rtc.iter().chain(self.rtc_latched.iter()).enumerate() {
+      out[i * 4..i * 4 + 4].copy_from_slice(&u32::from(*reg).to_le_bytes());
+    }
+    out[40..48].copy_from_slice(&u64::from(stamp).to_le_bytes());
+    Some(out)
+  }
+
+  fn load_rtc_footer(&mut self, footer: &[u8; super::RTC_FOOTER_LEN]) {
+    let word = |i: usize| {
+      let b = &footer[i * 4..i * 4 + 4];
+      u32::from_le_bytes([b[0], b[1], b[2], b[3]])
+    };
+    for (i, (live, latched)) in self
+      .rtc
+      .iter_mut()
+      .zip(self.rtc_latched.iter_mut())
+      .enumerate()
+    {
+      *live = sanitize_rtc(i, word(i));
+      *latched = sanitize_rtc(i, word(RTC_SIZE + i));
+    }
+    let stamp: [u8; 8] = footer[40..48].try_into().expect("8-byte stamp");
+    // A stamp past u32 range (a corrupt or far-future file) is clamped; the
+    // tick then sees the clock behind it and rebases.
+    self.rtc_base_secs = Some(u32::try_from(u64::from_le_bytes(stamp)).unwrap_or(u32::MAX));
+  }
+
   fn check_state(&self, state: &super::MapperSaveState) -> Result<(), &'static str> {
     // The RTC select indexes the latched registers as `reg - 0x08`, so
     // anything outside 0x08-0x0C would underflow or index out of bounds.
@@ -340,6 +386,28 @@ mod tests {
     set_time(&now, 510);
     latch(&mut m);
     assert_eq!(m.read_ram(&ram, 0), 10, "RTC froze after a backwards step");
+  }
+
+  #[test]
+  fn rtc_footer_carries_elapsed_time_across_sessions() {
+    let now = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(100));
+    let mut first = Mbc3::default();
+    first.set_clock(Box::new(ManualClock(now.clone())));
+    let mut ram = vec![0u8; 0x2000];
+    first.write_rom(0x0000, 0x0A);
+    first.write_rom(0x4000, 0x08);
+    first.write_ram(&mut ram, 0, 0); // base at t=100
+    let footer = first.rtc_footer().expect("MBC3 has a clock");
+
+    // Reopen 30 s later with the footer loaded: the gap must reach the clock.
+    let later = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(130));
+    let mut second = Mbc3::default();
+    second.set_clock(Box::new(ManualClock(later)));
+    second.load_rtc_footer(&footer);
+    second.write_rom(0x0000, 0x0A);
+    latch(&mut second);
+    second.write_rom(0x4000, 0x08);
+    assert_eq!(second.read_ram(&ram, 0), 30, "footer lost the elapsed time");
   }
 
   #[test]

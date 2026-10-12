@@ -1,6 +1,12 @@
 use enum_dispatch::enum_dispatch;
 use thiserror::Error;
 
+/// Length of the RTC footer a battery file carries after its RAM: ten
+/// little-endian `u32`s (live, then latched, each seconds to day-high) and
+/// a little-endian `u64` Unix timestamp. The layout VBA and BGB write, so
+/// battery files move between emulators.
+pub const RTC_FOOTER_LEN: usize = 48;
+
 mod mbc1;
 mod mbc3;
 mod mbc5;
@@ -108,6 +114,16 @@ pub trait Mapper {
 
   /// Restore the mapper's register state from a save state.
   fn load_state(&mut self, state: &MapperSaveState);
+
+  /// The clock footer for a battery file, or `None` for a mapper with no
+  /// clock. See [`RTC_FOOTER_LEN`].
+  fn rtc_footer(&self) -> Option<[u8; RTC_FOOTER_LEN]> {
+    None
+  }
+
+  /// Restore the clock from a battery file's footer; the elapsed time since
+  /// the footer's timestamp is added on the next tick.
+  fn load_rtc_footer(&mut self, _footer: &[u8; RTC_FOOTER_LEN]) {}
 
   /// Check a save state's registers before any are applied. Returns the
   /// offending field's name. Mappers whose registers index something must

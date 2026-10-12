@@ -221,11 +221,12 @@ impl Engine {
 
   /// Cartridge RAM snapshot for hosts that persist it themselves
   /// (browser storage, save-state slots, files). Empty without a
-  /// battery. Filesystem-free: the portable path every frontend uses.
+  /// battery. For an MBC3 cart with a clock, the RAM is followed by the
+  /// 48-byte RTC footer. Filesystem-free: the portable path every frontend uses.
   /// See the desktop crate for file-backed wrappers.
   pub fn save_battery_bytes(&self) -> Box<[u8]> {
     if self.cartridge.has_battery() {
-      self.cartridge.ram_bytes().to_vec().into()
+      self.cartridge.battery_bytes().into()
     } else {
       Vec::new().into()
     }

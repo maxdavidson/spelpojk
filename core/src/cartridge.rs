@@ -115,10 +115,32 @@ impl Cartridge<'_> {
     &self.ram
   }
 
-  /// Restore cartridge RAM contents (truncates or zero-pads to fit).
+  /// Battery file contents: the RAM, then the mapper's clock footer if it
+  /// has one (see [`RTC_FOOTER_LEN`]).
+  pub fn battery_bytes(&self) -> Vec<u8> {
+    let mut out = self.ram.to_vec();
+    if let Some(footer) = self.mapper.rtc_footer() {
+      out.extend_from_slice(&footer);
+    }
+    out
+  }
+
+  /// Restore cartridge RAM from a battery file (truncates or zero-pads to
+  /// fit). A file exactly one footer longer than the RAM also restores the
+  /// clock.
   pub fn load_ram(&mut self, data: &[u8]) {
-    let n = data.len().min(self.ram.len());
-    self.ram[..n].copy_from_slice(&data[..n]);
+    let ram_len = self.ram.len();
+    let ram = if data.len() == ram_len + RTC_FOOTER_LEN {
+      let (ram, footer) = data.split_at(ram_len);
+      if let Ok(footer) = <&[u8; RTC_FOOTER_LEN]>::try_from(footer) {
+        self.mapper.load_rtc_footer(footer);
+      }
+      ram
+    } else {
+      data
+    };
+    let n = ram.len().min(ram_len);
+    self.ram[..n].copy_from_slice(&ram[..n]);
   }
 
   /// Rumble motor state: true only on RUMBLE-header carts whose mapper
