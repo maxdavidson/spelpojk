@@ -51,12 +51,6 @@ fn game_button(key: PhysicalKey) -> Option<Button> {
 
 /// BGR555 word to terminal RGB.
 fn rgb555(pixel: u16) -> Color {
-  // let expand = |c: u16| (((c << 3) | (c >> 2)) & 0xFF) as u8;
-  // Color::Rgb(
-  //   expand(pixel & 0x1F),
-  //   expand((pixel >> 5) & 0x1F),
-  //   expand((pixel >> 10) & 0x1F),
-  // )
   let scale = |c: u16| ((c * 5 + 15) / 31) as u8; // Rounds 0..31 to 0..5
   Color::Indexed(
     16 + 36 * scale(pixel & 0x1F)

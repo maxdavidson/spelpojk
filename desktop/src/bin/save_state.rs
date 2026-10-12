@@ -73,10 +73,6 @@ fn dump_info(emulator: &spelpojk::Engine) {
   // For now, just print what we can from cpu_regs.
 }
 
-// The subcommand dispatcher is one long `match` by design: each arm owns its
-// whole CLI surface, so splitting them across modules would cost more in
-// indirection than the line count costs in readability.
-#[allow(clippy::too_many_lines)]
 /// Print the CPU header that the save and load commands report.
 fn print_cpu(emu: &mut spelpojk::Engine) {
   let regs = emu.cpu_regs();
@@ -102,6 +98,10 @@ fn value_after(args: &[String], i: usize) -> &str {
   }
 }
 
+// The subcommand dispatcher is one long `match` by design: each arm owns its
+// whole CLI surface, so splitting them across modules would cost more in
+// indirection than the line count costs in readability.
+#[allow(clippy::too_many_lines)]
 fn main() {
   let args: Vec<String> = env::args().collect();
 
