@@ -376,8 +376,8 @@ impl Engine {
   ///
   /// The bound matters because there is nothing to wait for when the LCD is
   /// off — the PPU neither renders nor publishes, so waiting for a frame
-  /// would never return. Map-load fades do exactly that, and a host calling
-  /// this without a bound would hang.
+  /// would never return. With the LCD off the CPU and the other devices keep
+  /// running for the full budget, and the frame counter does not advance.
   pub fn tick_to_vblank(&mut self, max_cycles: u64) -> u64 {
     let Self {
       cpu,
@@ -397,17 +397,15 @@ impl Engine {
     let target = ppu.vblanks().wrapping_add(1);
     let mut run = 0u64;
     while run < max_cycles {
-      // With the LCD off there is no VBlank to reach; leave immediately so
-      // the caller regains control instead of spinning.
-      if !ppu.lcd_on(mem) {
-        break;
-      }
       // Same one-instruction clock as `tick_cycles`, inlined so the borrow
       // split above still holds.
       let cycles =
         cpu.tick(&mut Bus::new(joypad, apu, timer, serial, cartridge, mem));
       let speed = mem.speed();
       let t = cycles.as_t(speed);
+      // Every CPU step costs at least one M-cycle, so `run` always grows and
+      // the `max_cycles` bound terminates the loop, LCD on or off.
+      debug_assert!(t.0 > 0, "a CPU step must advance time");
 
       apu.tick(t);
       timer.tick(t.cpu_scaled(speed), mem);
@@ -747,6 +745,23 @@ mod save_state_tests {
 
   fn engine() -> Engine {
     Engine::new(test_rom())
+  }
+
+  /// With the LCD off no VBlank ever arrives, so `tick_to_vblank` must stop on
+  /// its budget: it runs the CPU for the whole budget, returns, and leaves the
+  /// frame counter where it was.
+  #[test]
+  fn tick_to_vblank_is_bounded_with_the_lcd_off() {
+    let mut emu = engine();
+    emu.write(0xFF40, 0x00); // LCDC: LCD off
+    let before = emu.frames_completed();
+
+    let budget = 10_000;
+    let ran = emu.tick_to_vblank(budget);
+
+    assert!(ran >= budget, "ran {ran}, expected at least {budget}");
+    assert!(ran < budget + 1_000, "overshot the budget: ran {ran}");
+    assert_eq!(emu.frames_completed(), before);
   }
 
   /// The round trip must reproduce the engine bit for bit, not merely

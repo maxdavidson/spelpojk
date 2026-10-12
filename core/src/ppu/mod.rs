@@ -213,12 +213,6 @@ impl PPU {
     self.vblanks
   }
 
-  /// True once the LCD is on. With it off the PPU neither renders nor
-  /// publishes, so a host pacing on [`PPU::vblanks`] would wait forever.
-  pub fn lcd_on(&self, mem: &Memory) -> bool {
-    Lcdc::from_bits_truncate(mem.read(reg::LCDC)).contains(Lcdc::LCD_ON)
-  }
-
   pub fn tick(&mut self, cycles: TCycles, mem: &mut Memory) {
     // LCD off (LCDC bit 7 clear): the PPU is idle. Hardware freezes the
     // scanline counter and resets LY to 0 on disable, so no new frames
