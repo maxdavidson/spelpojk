@@ -19,6 +19,9 @@ use winit::window::Window;
 /// One frame = 154 lines x 456 T-cycles.
 const FRAME_CYCLES: u64 = 154 * 456;
 
+/// How long the loop sleeps between checks of the audio backlog.
+const IDLE_CHECK: Duration = Duration::from_millis(4);
+
 /// Buttons in `Button` discriminant order, which is the order `held` uses.
 const BUTTONS: [Button; 8] = [
   Button::Right,
@@ -224,17 +227,20 @@ impl ApplicationHandler for App {
       }
     }
 
-    if produced {
-      if let Some(window) = &self.window {
-        window.request_redraw();
-      }
-    } else {
-      // Nothing produced (paused / frame not due / queue full): yield
-      // briefly instead of spinning. The loop is self-driven: with
-      // ControlFlow::Wait it would only advance on window events.
-      std::thread::sleep(Duration::from_millis(1));
+    if produced
+      && let Some(window) = &self.window
+    {
+      window.request_redraw();
     }
-    elwt.set_control_flow(ControlFlow::Poll);
+    // Turbo is uncapped on purpose, so it keeps polling. Everything else
+    // sleeps until the next check: the audio backlog drains at the device
+    // rate, so checking every few milliseconds is enough. Spinning here
+    // (or sleeping 1 ms inside the loop) burned about a fifth of a core.
+    elwt.set_control_flow(if self.turbo {
+      ControlFlow::Poll
+    } else {
+      ControlFlow::WaitUntil(Instant::now() + IDLE_CHECK)
+    });
   }
 
   fn exiting(&mut self, _elwt: &ActiveEventLoop) {
