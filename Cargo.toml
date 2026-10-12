@@ -2,7 +2,7 @@
 # the frontends and the MCP server depend on it by path.
 [workspace]
 resolver = "3"
-members = ["core", "desktop", "wasm", "mcp"]
+members = ["core", "play", "wasm", "mcp"]
 
 [workspace.lints.rust]
 unsafe_code = "warn"

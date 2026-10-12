@@ -176,7 +176,7 @@ enum MicroOp {
   `tick_to_vblank` keep their budget loop, but the loop only tests the budget
   when `cpu.at_boundary()` is true. Overshoot is still at most one instruction,
   so `wasm/src/lib.rs:93-101` and `core/tests/system_mode.rs:86-89` keep working.
-- `Engine::step_instruction()` (new) for TUI and debugger. `desktop/src/bin/tui.rs:717`
+- `Engine::step_instruction()` (new) for TUI and debugger. the TUI loop (since removed; see `play/src/bin/play.rs`)
   currently calls `tick_cycles(1)` and should move to it.
 - **`trace_instructions`** (`engine/tick.rs:77-179`) loops "step until boundary".
   It never ticks devices today; it calls `cpu.tick` only (line 133). Phase 3 adds
@@ -193,7 +193,7 @@ enum MicroOp {
   boundaries, so `SAVE_STATE_VERSION` stays 1. Mid-instruction saves are a
   separate, later decision that needs a version bump.
 - **PC during a multi-M-cycle instruction** is the hardware value. Consumers that
-  disassemble from `cpu_regs().pc` need a boundary check: `desktop/src/dbg.rs:183-193`,
+  disassemble from `cpu_regs().pc` need a boundary check: the debugger's disassembly (since removed),
   `mcp/src/main.rs` (`step_until`, around 593-630), `core/tests/mooneye.rs:49`.
 - **Frame-boundary consumers** rely on `tick_to_vblank` ending at a frame edge:
   `wasm/src/lib.rs:115`, `mcp/src/main.rs` (frame loop around 107-109).
@@ -213,7 +213,7 @@ enum MicroOp {
 - The opcode table in `core/src/instr.rs` is the decode source. `core/src/tests/opcode_reference.rs`
   and `tools/opcodes.json` were deleted in 46f8d2d and are not an oracle. BIT b,(HL) is
   3 M-cycles, and the tables must be sourced independently.
-- `desktop/src/dbg.rs:318-370` tests, `mcp` tools, and the TUI all need a run after phase 3.
+- `mcp` tools and the play binary need a run after phase 3.
 
 ## Phases and gates
 

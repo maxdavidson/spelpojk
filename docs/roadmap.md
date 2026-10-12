@@ -87,7 +87,7 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, test
   as data (framebuffer/audio out, buttons in, battery bytes) or via
   injected traits (`RealTimeClock` through `Engine::set_clock`,
   defaulting to `FrozenClock`).
-- `desktop/`: the native `play` frontend (single binary) plus a
+- `play/`: the native `play` frontend (single binary) plus a
   `platform` library with the OS-backed wrappers the core defines but
   never implements (`SystemClock`, file-backed battery persistence).
   Owns all OS/UI dependencies (`pixels`/`winit`, `cpal`).
@@ -96,7 +96,7 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, test
   rumble state). Fallible construction (`Engine::try_new`).
 
 ## Commands
-- `cargo run -p spelpojk-desktop --bin play <rom>` — playable window with audio
+- `cargo run -p spelpojk-play --bin play <rom>` — playable window with audio
 - `cargo build -p spelpojk-wasm --target wasm32-unknown-unknown`
 - `cargo test -p spelpojk --lib ppu` — PPU unit tests
 - `cargo test -p spelpojk --test blargg_cpu_instrs` — Blargg CPU suite (other

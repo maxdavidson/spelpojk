@@ -8,8 +8,8 @@
 use std::time::{Duration, Instant};
 
 use spelpojk::Button;
-use spelpojk_desktop::audio::{AudioOut, MAX_FRAMES_PER_WAKE, TARGET_FRAMES};
-use spelpojk_desktop::{platform, video};
+use spelpojk_play::audio::{AudioOut, MAX_FRAMES_PER_WAKE, TARGET_FRAMES};
+use spelpojk_play::{platform, video};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Modifiers, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};

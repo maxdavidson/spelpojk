@@ -2342,16 +2342,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "spelpojk-desktop"
-version = "0.0.0"
-dependencies = [
- "cpal",
- "pixels",
- "spelpojk",
- "winit",
-]
-
-[[package]]
 name = "spelpojk-mcp"
 version = "0.0.0"
 dependencies = [
@@ -2363,6 +2353,16 @@ dependencies = [
  "spelpojk",
  "thiserror 2.0.18",
  "tokio",
+]
+
+[[package]]
+name = "spelpojk-play"
+version = "0.0.0"
+dependencies = [
+ "cpal",
+ "pixels",
+ "spelpojk",
+ "winit",
 ]
 
 [[package]]
