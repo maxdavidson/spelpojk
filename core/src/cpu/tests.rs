@@ -55,21 +55,24 @@ mod stop_speed {
     assert_eq!(bus.mem().read(0xFF4D), 0xFE);
   }
 
+  /// STOP does not change IME, whether it was set or clear.
+  #[test]
+  fn stop_leaves_ime_alone() {
+    for ime in [false, true] {
+      let mut bus = stopped_bus();
+      let mut cpu = cgb_cpu();
+      cpu.ime = ime;
+      cpu.tick(&mut bus);
+      assert_eq!(cpu.ime, ime, "STOP with IME={ime}");
+    }
+  }
+
   #[test]
   fn stop_without_arm_leaves_speed_alone() {
     let mut bus = stopped_bus();
     cgb_cpu().tick(&mut bus);
     assert_eq!(bus.mem().speed(), Speed::Normal);
     assert_eq!(bus.mem().read(0xFF4D), 0x7E);
-  }
-
-  #[test]
-  fn stop_clears_ime() {
-    let mut bus = stopped_bus();
-    let mut cpu = cgb_cpu();
-    cpu.ime = true;
-    cpu.tick(&mut bus);
-    assert!(!cpu.ime);
   }
 
   #[test]

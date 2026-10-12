@@ -25,8 +25,9 @@ impl CPU {
         }
         MCycles(1)
       }
-      // STOP: modelled here are only two things — it clears IME, and it
-      // runs the CGB speed-switch handshake. Not modelled: DMG's DIV
+      // STOP: modelled here is only the CGB speed-switch handshake. STOP
+      // leaves IME alone (SameBoy's `stop()` never writes it, and Pan Docs
+      // lists no STOP effect on IME). Not modelled: DMG's DIV
       // reset (Pan Docs "$FF04 — DIV": DIV "is reset when executing the
       // `stop` instruction"), and the instruction's two-byte length
       // (Pan Docs "Reducing Power Consumption" "Using the STOP
@@ -35,7 +36,6 @@ impl CPU {
       // is a simplification). Nor is stopping the CPU modelled, which on
       // DMG is what the instruction actually does.
       Instruction::Stop => {
-        self.ime = false;
         // CGB speed-switch handshake: an armed KEY1 flips the CPU
         // clock here and disarms itself. DMG ignores it (KEY1 reads
         // $FF, so it can never be armed).
