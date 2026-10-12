@@ -4,6 +4,14 @@
 resolver = "3"
 members = ["core", "play", "wasm", "mcp"]
 
+# Package metadata shared by every member; each crate inherits it.
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.93"
+authors = ["Max Davidson <davidsonmax@gmail.com>"]
+license = "MIT"
+
 [workspace.lints.rust]
 unsafe_code = "warn"
 future_incompatible = "warn"

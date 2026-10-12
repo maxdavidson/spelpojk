@@ -2,11 +2,11 @@
 # Portable Game Boy core: CPU/APU/PPU/timer/mappers, no OS or UI deps.
 # The play frontend lives in play/, the JS bridge in wasm/, the MCP server in mcp/.
 name = "spelpojk"
-version = "0.0.0"
-edition = "2024"
-rust-version = "1.93"
-authors = ["Max Davidson <davidsonmax@gmail.com>"]
-license = "MIT"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
 
 [lib]
 doctest = false

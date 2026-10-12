@@ -9,11 +9,11 @@
 # never await while borrowing a session, so no borrow spans a yield point.
 [package]
 name = "spelpojk-mcp"
-version = "0.0.0"
-edition = "2024"
-rust-version = "1.93"
-authors = ["Max Davidson <davidsonmax@gmail.com>"]
-license = "MIT"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "spelpojk-mcp"

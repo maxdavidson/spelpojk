@@ -1,11 +1,11 @@
 [package]
 # WebAssembly bridge over the core for browser frontends.
 name = "spelpojk-wasm"
-version = "0.0.0"
-edition = "2024"
-rust-version = "1.93"
-authors = ["Max Davidson <davidsonmax@gmail.com>"]
-license = "MIT"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]
