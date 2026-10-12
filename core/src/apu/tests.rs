@@ -228,6 +228,12 @@ fn audio_pending_is_bounded_when_stalled() {
     n <= MAX_PENDING_SAMPLES && n % 2 == 0,
     "capped and frame-aligned, got {n}"
   );
+  // The trim goes to half the cap in one move, so a stalled consumer does
+  // not pay a whole-buffer memmove per sample. A few pushes may follow it.
+  assert!(
+    n <= MAX_PENDING_SAMPLES / 2 + 2,
+    "trim should drop to half the cap, got {n}"
+  );
 }
 
 #[test]

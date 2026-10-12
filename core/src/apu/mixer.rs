@@ -92,11 +92,13 @@ impl APU {
       self.samples.push(l);
       self.samples.push(r);
     }
-    // Bound stalled-consumer growth; drop oldest whole frames first.
-    // `MAX_PENDING_SAMPLES` is even and pushes/consumes stay paired,
-    // so draining exactly the excess preserves frame alignment.
+    // Bound stalled-consumer growth; drop oldest whole frames first. Trim to
+    // half the cap, not to the cap: a trim to the cap would memmove the whole
+    // buffer on every sample once full. Both the cap and its half are even and
+    // pushes/consumes stay paired, so the trim keeps frame alignment.
     if self.samples.len() > MAX_PENDING_SAMPLES {
-      let excess = self.samples.len() - MAX_PENDING_SAMPLES;
+      let keep = MAX_PENDING_SAMPLES / 2;
+      let excess = self.samples.len() - keep;
       self.samples.drain(..excess);
     }
   }
