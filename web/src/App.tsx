@@ -27,7 +27,13 @@ import {
   type EmulatorStatus,
 } from "./emulator/Emulator";
 import { InputManager } from "./emulator/input";
-import { loadState, saveState, storageEstimate } from "./emulator/storage";
+import {
+  deleteState,
+  loadState,
+  romId,
+  saveState,
+  storageEstimate,
+} from "./emulator/storage";
 import { RomPicker } from "./components/RomPicker";
 import { Screen } from "./components/Screen";
 import { TouchControls } from "./components/TouchControls";
@@ -99,13 +105,25 @@ export function App() {
 
         // Restore the battery before the first frame, so the game opens on
         // the save it would have had on hardware.
-        const stored = await loadState(name).catch(() => undefined);
+        // Saves are keyed by the ROM's content hash. Saves from before that
+        // were filed under the file name; move the one for this file across
+        // the first time it is opened.
+        const key = await romId(bytes);
+        let stored = await loadState(key).catch(() => undefined);
+        if (!stored) {
+          const legacy = await loadState(name).catch(() => undefined);
+          if (legacy) {
+            stored = legacy;
+            await saveState(key, new Uint8Array(legacy.battery)).catch(() => undefined);
+            await deleteState(name).catch(() => undefined);
+          }
+        }
         if (stored) next.loadBattery(new Uint8Array(stored.battery));
 
         next.setFrameCallback(drawFrame);
         next.setAudioSink(audio);
         emulatorRef.current = next;
-        romKeyRef.current = name;
+        romKeyRef.current = key;
 
         // One subscription, pushed into the core on every mask change: the
         // input manager is the only writer, so keyboard, gamepad and touch
@@ -171,23 +189,44 @@ export function App() {
     return () => window.clearInterval(id);
   }, [status, paused]);
 
-  // Battery autosave. Only games with a battery produce anything.
+  // Battery autosave. Only games with a battery produce anything. The timer
+  // stops while paused, but the flush on hide and on unload always runs: a
+  // hidden tab pauses the game, and closing it must not lose the last 30 s.
+  const flushBattery = useCallback(() => {
+    const emulator = emulatorRef.current;
+    const key = romKeyRef.current;
+    if (!emulator || !key) return;
+    const battery = emulator.saveBattery();
+    if (battery.length > 0) void saveState(key, battery);
+  }, []);
+
   useEffect(() => {
     if (status !== "running" || paused) return;
-    const flush = () => {
-      const emulator = emulatorRef.current;
-      const key = romKeyRef.current;
-      if (!emulator || !key) return;
-      const battery = emulator.saveBattery();
-      if (battery.length > 0) void saveState(key, battery);
+    const id = window.setInterval(flushBattery, AUTOSAVE_MS);
+    return () => window.clearInterval(id);
+  }, [status, paused, flushBattery]);
+
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flushBattery();
     };
-    const id = window.setInterval(flush, AUTOSAVE_MS);
-    window.addEventListener("pagehide", flush);
+    window.addEventListener("pagehide", flushBattery);
+    document.addEventListener("visibilitychange", onHide);
     return () => {
-      window.clearInterval(id);
-      window.removeEventListener("pagehide", flush);
+      window.removeEventListener("pagehide", flushBattery);
+      document.removeEventListener("visibilitychange", onHide);
     };
-  }, [status, paused]);
+  }, [flushBattery]);
+
+  // Free the wasm engine when the app goes away. Starting another ROM
+  // already disposes the old one; unmounting did not.
+  useEffect(
+    () => () => {
+      emulatorRef.current?.dispose();
+      emulatorRef.current = null;
+    },
+    [],
+  );
 
   // Pause when the tab is hidden. The MBC3 real-time clock needs no help
   // here: the wasm layer reads the browser's wall clock itself, so it keeps

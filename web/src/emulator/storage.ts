@@ -69,12 +69,28 @@ function tx<T>(
   );
 }
 
-/** A stable id for a ROM: hash of its bytes, so the same file is one row. */
-async function romId(bytes: Uint8Array): Promise<string> {
-  // `subtle.drypto.digest` is unavailable on insecure origins, so fall back
-  // to a size+name hash there rather than failing to persist.
+/** FNV-1a over every byte, from one seed. Not cryptographic. */
+function fnv1a(bytes: Uint8Array, seed: number): number {
+  let h = seed >>> 0;
+  for (const byte of bytes) {
+    h ^= byte;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
+}
+
+/**
+ * A stable id for a ROM: a hash of its bytes, so the same file is one row and
+ * one save. This id is also the key of the battery save, so it must not
+ * change between sessions.
+ */
+export async function romId(bytes: Uint8Array): Promise<string> {
+  // `subtle.digest` is unavailable on insecure (plain HTTP) origins. The
+  // fallback hashes every byte, not just the length: two equal-sized ROMs must
+  // not share an id, or one game would load the other's save.
   if (!globalThis.crypto?.subtle) {
-    return `insecure-${bytes.length}-${bytes.byteLength}`;
+    const hex = (n: number) => n.toString(16).padStart(8, "0");
+    return `fnv-${bytes.length}-${hex(fnv1a(bytes, 0x811c9dc5))}${hex(fnv1a(bytes, 0x9747b28c))}`;
   }
   const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes as unknown as BufferSource);
   return Array.from(new Uint8Array(digest))
