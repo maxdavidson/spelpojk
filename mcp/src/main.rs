@@ -581,7 +581,7 @@ impl GameBot {
     name = "step",
     description = "Advance the emulator by N frames (each runs to its vblank boundary). Returns the frame counter."
   )]
-  async fn step(
+  fn step(
     &self,
     params: Parameters<StepParams>,
   ) -> Result<Json<StepResult>, rmcp::ErrorData> {
@@ -602,7 +602,7 @@ impl GameBot {
     name = "step_until",
     description = "Run frames until PC equals an address, a magic breakpoint fires, or a frame budget is spent. Returns the stop reason and PC."
   )]
-  async fn step_until(
+  fn step_until(
     &self,
     params: Parameters<StepUntilParams>,
   ) -> Result<Json<StepUntilResult>, rmcp::ErrorData> {
@@ -640,7 +640,7 @@ impl GameBot {
     name = "press",
     description = "Press or release one button, optionally held for N frames before flipping back. Deterministic frame grain."
   )]
-  async fn press(
+  fn press(
     &self,
     params: Parameters<PressParams>,
   ) -> Result<Json<PressResult>, rmcp::ErrorData> {
@@ -669,7 +669,7 @@ impl GameBot {
     name = "screenshot",
     description = "Capture the last completed frame as a PNG. Returns the absolute path of the file, written under the system temp dir."
   )]
-  async fn screenshot(
+  fn screenshot(
     &self,
     params: Parameters<ScreenshotParams>,
   ) -> Result<Json<ScreenshotResult>, rmcp::ErrorData> {
@@ -717,7 +717,7 @@ impl GameBot {
     name = "record",
     description = "Run N frames (optionally holding buttons) and write a PNG frame sequence to a directory. Mux to video with ffmpeg afterwards."
   )]
-  async fn record(
+  fn record(
     &self,
     params: Parameters<RecordParams>,
   ) -> Result<Json<RecordResult>, rmcp::ErrorData> {
@@ -763,7 +763,7 @@ impl GameBot {
     name = "read_memory",
     description = "Read up to 0x400 bytes from the address space (bus-routed: WRAM/VRAM/OAM/palette/cart RAM). Returns hex."
   )]
-  async fn read_memory(
+  fn read_memory(
     &self,
     params: Parameters<ReadMemoryParams>,
   ) -> Result<Json<ReadMemoryResult>, rmcp::ErrorData> {
@@ -790,7 +790,7 @@ impl GameBot {
     name = "write_memory",
     description = "Write up to 0x400 bytes into the address space through the bus (ROM writes go to the mapper)."
   )]
-  async fn write_memory(
+  fn write_memory(
     &self,
     params: Parameters<WriteMemoryParams>,
   ) -> Result<Json<WriteMemoryResult>, rmcp::ErrorData> {
@@ -834,7 +834,7 @@ impl GameBot {
     name = "save_state",
     description = "Snapshot the engine's internal state and store it under a key for later reproduction."
   )]
-  async fn save_state(
+  fn save_state(
     &self,
     params: Parameters<SaveStateParams>,
   ) -> Result<Json<SaveStateResult>, rmcp::ErrorData> {
@@ -865,7 +865,7 @@ impl GameBot {
     name = "load_state",
     description = "Restore a saved state by key. Use list_states to see available keys."
   )]
-  async fn load_state(
+  fn load_state(
     &self,
     params: Parameters<SaveStateParams>,
   ) -> Result<String, rmcp::ErrorData> {
@@ -905,7 +905,7 @@ impl GameBot {
     name = "battery_save",
     description = "Write the cartridge's battery-backed RAM to a .sav file."
   )]
-  async fn battery_save(
+  fn battery_save(
     &self,
     params: Parameters<BatteryPathParams>,
   ) -> Result<Json<BatteryResult>, rmcp::ErrorData> {
@@ -930,7 +930,7 @@ impl GameBot {
     name = "battery_load",
     description = "Load a .sav file into the cartridge's battery-backed RAM."
   )]
-  async fn battery_load(
+  fn battery_load(
     &self,
     params: Parameters<BatteryPathParams>,
   ) -> Result<Json<BatteryResult>, rmcp::ErrorData> {
