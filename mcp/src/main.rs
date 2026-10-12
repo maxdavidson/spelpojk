@@ -3,8 +3,8 @@
 //! It exposes a deterministic, frame-addressable tool set to an AI agent so it
 //! can play games and hunt bugs:
 //!
-//! - `start_game`    — load a ROM into a fresh engine
-//! - `reset`         — cold-boot the same ROM again
+//! - `start_game`    — load a ROM into a named session (opens or replaces it)
+//! - `reset`         — cold-boot the session's ROM again
 //! - `info`          — system mode, frame counter, mapper state, magic breakpoints
 //! - `step`          — advance N frames
 //! - `step_until`    — run frames until PC hits an address, a magic
@@ -22,6 +22,12 @@
 //! - `battery_save`  — persist cartridge RAM to a `.sav` file
 //! - `battery_load`  — restore cartridge RAM from a `.sav` file
 //! - `dump`          — dump CPU registers (debugging)
+//! - `list_sessions` — list open sessions
+//! - `close_session` — drop a session's engine, ROM and save states
+//!
+//! Several games run at once: every tool takes an optional `session` name
+//! (omitted = "default"), and each session has its own engine, ROM and save
+//! states. Sessions are opened by `start_game` and closed by `close_session`.
 //!
 //! The engine is frame-driven: one frame is 154 lines x 456 T-cycles = 70224
 //! cycles, which at the 4.19 MHz DMG clock is ~16.7 ms (59.7 Hz). Input is
@@ -32,8 +38,7 @@
 //! reproducibility.
 
 use std::collections::HashMap;
-use std::rc::Rc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rmcp::{
   ServerHandler,
@@ -51,6 +56,13 @@ const FRAME_CYCLES: u64 = 154 * 456;
 const VBLANK_BUDGET: u64 = 2 * FRAME_CYCLES;
 /// Max bytes a single `read_memory`/`write_memory` call may touch.
 const MAX_MEMORY_OPS: usize = 0x400;
+/// Session used when a call omits `session`. Single-game callers all land here.
+const DEFAULT_SESSION: &str = "default";
+/// Max concurrently open sessions. `start_game` refuses past this instead of
+/// evicting, so an agent never loses a game it is still driving.
+const MAX_SESSIONS: usize = 8;
+/// Max total save-state bytes one session may hold (a state is ~0.17-0.5 MB).
+const MAX_STATE_BYTES: usize = 64 << 20;
 
 /// Build an MCP error response from a human-readable message.
 fn err(msg: impl std::fmt::Display) -> rmcp::ErrorData {
@@ -128,31 +140,64 @@ fn framebuffer_to_png(fb_pixels: &[u16]) -> Result<Vec<u8>, String> {
   Ok(out)
 }
 
-/// Live server state: the engine under test, its ROM bytes (for `reset`),
-/// and its keyed save states.
-#[derive(Default)]
-struct BotState {
-  engine: Option<Engine>,
+/// One running game: its engine, the ROM bytes (for `reset`), and its keyed
+/// save states. Save-state keys are per session, so two games can both use
+/// "level-3" without colliding.
+struct Session {
+  engine: Engine,
   rom: Vec<u8>,
   states: HashMap<String, Vec<u8>>,
 }
 
-/// The MCP server. Holds shared state behind a mutex; tool fns lock briefly and
-/// never await while holding it.
+impl Session {
+  fn state_bytes(&self) -> usize {
+    self.states.values().map(Vec::len).sum()
+  }
+}
+
+/// Name -> session. Locked only to look up, insert or remove a handle; never
+/// held while a session's own lock is taken, so a long `step` in one session
+/// cannot block registry access for the others.
+#[derive(Default)]
+struct Registry {
+  sessions: HashMap<String, Arc<Mutex<Session>>>,
+}
+
+/// The MCP server. Tool bodies are synchronous, so each runs without yielding
+/// while it holds a session lock; there is no await under any lock.
 struct GameBot {
-  state: Rc<Mutex<BotState>>,
+  registry: Mutex<Registry>,
 }
 
 // ---- Tool parameter / result types ------------------------------------------
+
+/// Which session a call acts on. Flattened into every tool's params, so each
+/// tool gains an optional `session` field without repeating its docs.
+#[derive(Deserialize, JsonSchema, Default)]
+struct SessionRef {
+  /// Session to act on. Omit to use the "default" session. Sessions are
+  /// created by `start_game` and removed by `close_session`.
+  #[serde(default)]
+  session: Option<String>,
+}
+
+impl SessionRef {
+  fn name(&self) -> &str {
+    self.session.as_deref().unwrap_or(DEFAULT_SESSION)
+  }
+}
 
 #[derive(Deserialize, JsonSchema)]
 struct StartGameParams {
   /// Absolute path to a `.gb` / `.gbc` ROM file.
   rom: String,
+  #[serde(flatten)]
+  sid: SessionRef,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct StartGameResult {
+  session: String,
   title: String,
   size: u64,
   cgb: String,
@@ -166,6 +211,8 @@ struct StartGameResult {
 struct StepParams {
   /// Number of frames to advance (each runs to its vblank boundary).
   frames: u32,
+  #[serde(flatten)]
+  sid: SessionRef,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -184,6 +231,8 @@ struct StepUntilParams {
   /// `$0000`/`$1000`-style debug hooks the core fires).
   #[serde(default)]
   stop_on_magic: bool,
+  #[serde(flatten)]
+  sid: SessionRef,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -208,6 +257,8 @@ struct PressParams {
   /// buttons in `pressed` state (no timing change).
   #[serde(default)]
   hold_frames: u32,
+  #[serde(flatten)]
+  sid: SessionRef,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -223,6 +274,8 @@ struct ScreenshotParams {
   /// If given, write the PNG here and report the path; otherwise return a
   /// base64 data URL in `image`.
   path: Option<String>,
+  #[serde(flatten)]
+  sid: SessionRef,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -241,6 +294,8 @@ struct RecordParams {
   /// Optional button set held down for the whole recording.
   #[serde(default)]
   hold_buttons: Vec<String>,
+  #[serde(flatten)]
+  sid: SessionRef,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -255,6 +310,8 @@ struct ReadMemoryParams {
   address: u16,
   /// Number of bytes to read (1..=0x400).
   length: u16,
+  #[serde(flatten)]
+  sid: SessionRef,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -270,6 +327,8 @@ struct WriteMemoryParams {
   address: u16,
   /// Bytes to write, in order (1..=0x400).
   data: Vec<u8>,
+  #[serde(flatten)]
+  sid: SessionRef,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -300,6 +359,8 @@ struct InfoResult {
 struct SaveStateParams {
   /// Key under which to store the snapshot (e.g. "level-3" or "index:7").
   key: String,
+  #[serde(flatten)]
+  sid: SessionRef,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -317,6 +378,8 @@ struct ListStatesResult {
 struct BatteryPathParams {
   /// Path of the `.sav` file to write/read.
   path: String,
+  #[serde(flatten)]
+  sid: SessionRef,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -342,23 +405,91 @@ struct DumpResult {
   frames_completed: u64,
 }
 
+#[derive(Serialize, JsonSchema)]
+struct SessionInfo {
+  session: String,
+  frames_completed: u64,
+  state_bytes: u64,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ListSessionsResult {
+  sessions: Vec<SessionInfo>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct CloseSessionResult {
+  session: String,
+}
+
+// ---- Session plumbing -------------------------------------------------------
+
+impl GameBot {
+  /// Insert a new session, or replace the game of an existing one. The
+  /// registry lock is released before the old session's lock is taken.
+  fn install(&self, name: &str, session: Session) -> Result<(), rmcp::ErrorData> {
+    let existing = {
+      let mut registry = self.registry.lock().unwrap();
+      match registry.sessions.get(name) {
+        Some(handle) => handle.clone(),
+        None => {
+          if registry.sessions.len() >= MAX_SESSIONS {
+            return Err(err(format!(
+              "session limit reached ({MAX_SESSIONS}); close_session one first"
+            )));
+          }
+          registry
+            .sessions
+            .insert(name.to_string(), Arc::new(Mutex::new(session)));
+          return Ok(());
+        }
+      }
+    };
+    *existing.lock().unwrap() = session;
+    Ok(())
+  }
+
+  /// Clone out the handle for a session. Holds the registry lock only for the
+  /// map lookup.
+  fn handle(&self, name: &str) -> Result<Arc<Mutex<Session>>, rmcp::ErrorData> {
+    let registry = self.registry.lock().unwrap();
+    let found = registry.sessions.get(name).cloned();
+    found.ok_or_else(|| {
+      err(format!("no game in session '{name}'; call start_game first"))
+    })
+  }
+
+  /// Run `f` against one session under that session's lock only. Other
+  /// sessions stay available while it runs.
+  fn with_session<R>(
+    &self,
+    sid: &SessionRef,
+    f: impl FnOnce(&mut Session) -> Result<R, rmcp::ErrorData>,
+  ) -> Result<R, rmcp::ErrorData> {
+    let handle = self.handle(sid.name())?;
+    let mut guard = handle.lock().unwrap();
+    f(&mut guard)
+  }
+}
+
 // ---- Tool implementations ---------------------------------------------------
 
 #[tool_router]
 impl GameBot {
-  /// Load a ROM into a fresh engine, discarding any previous game and save
-  /// states. This is the "start a game" entry point.
+  /// Load a ROM into a fresh engine in a named session, replacing that
+  /// session's previous game and save states.
   #[tool(
     name = "start_game",
-    description = "Load a ROM file into a fresh emulator engine and report its header."
+    description = "Load a ROM file into a fresh emulator engine in a named session (default: \"default\"), replacing that session's game and save states. Reports the header."
   )]
   async fn start_game(
     &self,
     params: Parameters<StartGameParams>,
   ) -> Result<Json<StartGameResult>, rmcp::ErrorData> {
-    let rom_path = params.0.rom;
-    let bytes = std::fs::read(&rom_path)
-      .map_err(|e| err(format!("read {rom_path}: {e}")))?;
+    let p = params.0;
+    let name = p.sid.name().to_string();
+    let bytes = std::fs::read(&p.rom)
+      .map_err(|e| err(format!("read {}: {e}", p.rom)))?;
     let size = bytes.len() as u64;
     let engine = Engine::try_new(bytes.clone())
       .map_err(|e| err(format!("invalid ROM: {e}")))?;
@@ -373,12 +504,17 @@ impl GameBot {
     let ram_banks = header.ram_banks().map_err(err)?;
     let mode = format!("{:?}", engine.mode());
 
-    let mut state = self.state.lock().unwrap();
-    state.engine = Some(engine);
-    state.rom = bytes;
-    state.states.clear();
+    self.install(
+      &name,
+      Session {
+        engine,
+        rom: bytes,
+        states: HashMap::new(),
+      },
+    )?;
 
     Ok(Json(StartGameResult {
+      session: name,
       title,
       size,
       cgb,
@@ -389,18 +525,21 @@ impl GameBot {
     }))
   }
 
-  /// Cold-boot the currently loaded ROM: fresh engine, zeroed RAM, PC at
-  /// $0150. Keyed save states are kept (they decode against the same ROM).
+  /// Cold-boot the session's ROM: fresh engine, zeroed RAM, PC at $0150.
+  /// Keyed save states are kept (they decode against the same ROM).
   #[tool(
     name = "reset",
-    description = "Cold-boot the currently loaded ROM (fresh engine, PC at $0150). Keyed save states are kept."
+    description = "Cold-boot the session's ROM (fresh engine, PC at $0150). Keyed save states are kept."
   )]
-  async fn reset(&self) -> Result<Json<InfoResult>, rmcp::ErrorData> {
-    let mut state = self.state.lock().unwrap();
-    let engine = Engine::try_new(state.rom.clone())
-      .map_err(|e| err(format!("invalid ROM on reset: {e}")))?;
-    state.engine = Some(engine);
-    Ok(Json(engine_info(&state)))
+  async fn reset(
+    &self,
+    params: Parameters<SessionRef>,
+  ) -> Result<Json<InfoResult>, rmcp::ErrorData> {
+    self.with_session(&params.0, |s| {
+      s.engine = Engine::try_new(s.rom.clone())
+        .map_err(|e| err(format!("invalid ROM on reset: {e}")))?;
+      Ok(Json(engine_info(s)))
+    })
   }
 
   /// Report system mode, frame counter, mapper bank state, and magic
@@ -409,12 +548,11 @@ impl GameBot {
     name = "info",
     description = "Report system mode (DMG/CGB), completed frames, mapper bank state, rumble, and magic breakpoint count."
   )]
-  async fn info(&self) -> Result<Json<InfoResult>, rmcp::ErrorData> {
-    let state = self.state.lock().unwrap();
-    if state.engine.is_none() {
-      return Err(err("no game loaded; call start_game first"));
-    }
-    Ok(Json(engine_info(&state)))
+  async fn info(
+    &self,
+    params: Parameters<SessionRef>,
+  ) -> Result<Json<InfoResult>, rmcp::ErrorData> {
+    self.with_session(&params.0, |s| Ok(Json(engine_info(s))))
   }
 
   /// Advance the engine by N frames. Each frame runs to its vblank
@@ -427,17 +565,15 @@ impl GameBot {
     &self,
     params: Parameters<StepParams>,
   ) -> Result<Json<StepResult>, rmcp::ErrorData> {
-    let frames = params.0.frames;
-    let mut state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_mut()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    run_frames(engine, frames);
-    Ok(Json(StepResult {
-      frames,
-      frames_completed: engine.frames_completed(),
-    }))
+    let p = params.0;
+    let frames = p.frames;
+    self.with_session(&p.sid, |s| {
+      run_frames(&mut s.engine, frames);
+      Ok(Json(StepResult {
+        frames,
+        frames_completed: s.engine.frames_completed(),
+      }))
+    })
   }
 
   /// Run frames until PC hits `pc_equals`, a magic breakpoint fires, or
@@ -451,34 +587,32 @@ impl GameBot {
     params: Parameters<StepUntilParams>,
   ) -> Result<Json<StepUntilResult>, rmcp::ErrorData> {
     let p = params.0;
-    let mut state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_mut()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    let magic_base = engine.debug_magic_breakpoints();
-    let mut ran = 0u32;
-    let reason = loop {
-      run_frames(engine, 1);
-      ran += 1;
-      let pc = engine.cpu_regs().pc();
-      if p.stop_on_magic && engine.debug_magic_breakpoints() > magic_base {
-        break "magic_breakpoint";
-      }
-      if p.pc_equals == Some(pc) {
-        break "pc";
-      }
-      if ran >= p.max_frames {
-        break "max_frames";
-      }
-    };
-    Ok(Json(StepUntilResult {
-      reason: reason.to_string(),
-      frames: ran,
-      frames_completed: engine.frames_completed(),
-      pc: engine.cpu_regs().pc(),
-      magic_breakpoints: engine.debug_magic_breakpoints(),
-    }))
+    self.with_session(&p.sid, |s| {
+      let engine = &mut s.engine;
+      let magic_base = engine.debug_magic_breakpoints();
+      let mut ran = 0u32;
+      let reason = loop {
+        run_frames(engine, 1);
+        ran += 1;
+        let pc = engine.cpu_regs().pc();
+        if p.stop_on_magic && engine.debug_magic_breakpoints() > magic_base {
+          break "magic_breakpoint";
+        }
+        if p.pc_equals == Some(pc) {
+          break "pc";
+        }
+        if ran >= p.max_frames {
+          break "max_frames";
+        }
+      };
+      Ok(Json(StepUntilResult {
+        reason: reason.to_string(),
+        frames: ran,
+        frames_completed: engine.frames_completed(),
+        pc: engine.cpu_regs().pc(),
+        magic_breakpoints: engine.debug_magic_breakpoints(),
+      }))
+    })
   }
 
   /// Press or release one button, optionally held for a number of frames.
@@ -492,24 +626,20 @@ impl GameBot {
   ) -> Result<Json<PressResult>, rmcp::ErrorData> {
     let p = params.0;
     let button = button_from_name(&p.button).map_err(err)?;
-
-    let mut state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_mut()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    // Apply the state, run the hold, then flip back.
-    engine.set_button_pressed(button, p.pressed);
-    if p.hold_frames > 0 {
-      run_frames(engine, p.hold_frames);
-      engine.set_button_pressed(button, !p.pressed);
-    }
-    Ok(Json(PressResult {
-      button: p.button,
-      pressed: p.pressed,
-      hold_frames: p.hold_frames,
-      frames_completed: engine.frames_completed(),
-    }))
+    self.with_session(&p.sid, |s| {
+      // Apply the state, run the hold, then flip back.
+      s.engine.set_button_pressed(button, p.pressed);
+      if p.hold_frames > 0 {
+        run_frames(&mut s.engine, p.hold_frames);
+        s.engine.set_button_pressed(button, !p.pressed);
+      }
+      Ok(Json(PressResult {
+        button: p.button.clone(),
+        pressed: p.pressed,
+        hold_frames: p.hold_frames,
+        frames_completed: s.engine.frames_completed(),
+      }))
+    })
   }
 
   /// Capture the last completed frame. Writes a PNG to `path` if given, else
@@ -523,15 +653,14 @@ impl GameBot {
     &self,
     params: Parameters<ScreenshotParams>,
   ) -> Result<Json<ScreenshotResult>, rmcp::ErrorData> {
-    let want_path = params.0.path;
-    let mut state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_mut()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    let png = framebuffer_to_png(engine.completed_frame()).map_err(err)?;
-    let frames_completed = engine.frames_completed();
-    match want_path {
+    let p = params.0;
+    // Copy the 46 KB frame out, then release the session lock before PNG
+    // encoding and file I/O.
+    let (pixels, frames_completed) = self.with_session(&p.sid, |s| {
+      Ok((s.engine.completed_frame().to_vec(), s.engine.frames_completed()))
+    })?;
+    let png = framebuffer_to_png(&pixels).map_err(err)?;
+    match p.path {
       Some(path) => {
         std::fs::write(&path, &png)
           .map_err(|e| err(format!("write {path}: {e}")))?;
@@ -565,12 +694,6 @@ impl GameBot {
     params: Parameters<RecordParams>,
   ) -> Result<Json<RecordResult>, rmcp::ErrorData> {
     let p = params.0;
-    let mut state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_mut()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-
     // Pre-resolve held buttons once.
     let held: Result<Vec<Button>, String> =
       p.hold_buttons.iter().map(|s| button_from_name(s)).collect();
@@ -578,22 +701,29 @@ impl GameBot {
 
     std::fs::create_dir_all(&p.path)
       .map_err(|e| err(format!("mkdir {}: {e}", p.path)))?;
-    let mut count = 0u32;
-    for _ in 0..p.frames {
-      for &b in &held {
-        engine.set_button_pressed(b, true);
+    // The session lock is held for the whole run so no other call on this
+    // session interleaves between recorded frames.
+    self.with_session(&p.sid, |s| {
+      let mut count = 0u32;
+      for _ in 0..p.frames {
+        for &b in &held {
+          s.engine.set_button_pressed(b, true);
+        }
+        run_frames(&mut s.engine, 1);
+        for &b in &held {
+          s.engine.set_button_pressed(b, false);
+        }
+        let png = framebuffer_to_png(s.engine.completed_frame()).map_err(err)?;
+        let frame_path = format!("{}/frame-{:04}.png", p.path, count);
+        std::fs::write(&frame_path, &png)
+          .map_err(|e| err(format!("write {frame_path}: {e}")))?;
+        count += 1;
       }
-      run_frames(engine, 1);
-      for &b in &held {
-        engine.set_button_pressed(b, false);
-      }
-      let png = framebuffer_to_png(engine.completed_frame()).map_err(err)?;
-      let frame_path = format!("{}/frame-{:04}.png", p.path, count);
-      std::fs::write(&frame_path, &png)
-        .map_err(|e| err(format!("write {frame_path}: {e}")))?;
-      count += 1;
-    }
-    Ok(Json(RecordResult { dir: p.path, count }))
+      Ok(Json(RecordResult {
+        dir: p.path.clone(),
+        count,
+      }))
+    })
   }
 
   /// Peek a range of the address space through the bus: WRAM, VRAM, OAM,
@@ -611,23 +741,20 @@ impl GameBot {
     if p.length == 0 || usize::from(p.length) > MAX_MEMORY_OPS {
       return Err(err(format!("length must be 1..={MAX_MEMORY_OPS:#X}")));
     }
-    let mut state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_mut()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    let mut hex = String::with_capacity(usize::from(p.length) * 3);
-    for i in 0..usize::from(p.length) {
-      let addr = p.address.wrapping_add(i as u16);
-      if i > 0 {
-        hex.push(' ');
+    self.with_session(&p.sid, |s| {
+      let mut hex = String::with_capacity(usize::from(p.length) * 3);
+      for i in 0..usize::from(p.length) {
+        let addr = p.address.wrapping_add(i as u16);
+        if i > 0 {
+          hex.push(' ');
+        }
+        hex.push_str(&format!("{:02x}", s.engine.read(addr)));
       }
-      hex.push_str(&format!("{:02x}", engine.read(addr)));
-    }
-    Ok(Json(ReadMemoryResult {
-      address: p.address,
-      hex,
-    }))
+      Ok(Json(ReadMemoryResult {
+        address: p.address,
+        hex,
+      }))
+    })
   }
 
   /// Poke bytes into the address space through the bus.
@@ -643,18 +770,15 @@ impl GameBot {
     if p.data.is_empty() || p.data.len() > MAX_MEMORY_OPS {
       return Err(err(format!("data must be 1..={MAX_MEMORY_OPS:#X} bytes")));
     }
-    let mut state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_mut()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    for (i, &byte) in p.data.iter().enumerate() {
-      engine.write(p.address.wrapping_add(i as u16), byte);
-    }
-    Ok(Json(WriteMemoryResult {
-      address: p.address,
-      written: p.data.len(),
-    }))
+    self.with_session(&p.sid, |s| {
+      for (i, &byte) in p.data.iter().enumerate() {
+        s.engine.write(p.address.wrapping_add(i as u16), byte);
+      }
+      Ok(Json(WriteMemoryResult {
+        address: p.address,
+        written: p.data.len(),
+      }))
+    })
   }
 
   /// Drain the serial output queue. Blargg-style test ROMs report PASS/FAIL
@@ -663,17 +787,17 @@ impl GameBot {
     name = "serial",
     description = "Drain the serial output queue (test ROMs report PASS/FAIL here). Returns text and byte count."
   )]
-  async fn serial(&self) -> Result<Json<SerialResult>, rmcp::ErrorData> {
-    let mut state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_mut()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    let bytes = engine.take_serial();
-    Ok(Json(SerialResult {
-      text: String::from_utf8_lossy(&bytes).into_owned(),
-      bytes: bytes.len(),
-    }))
+  async fn serial(
+    &self,
+    params: Parameters<SessionRef>,
+  ) -> Result<Json<SerialResult>, rmcp::ErrorData> {
+    self.with_session(&params.0, |s| {
+      let bytes = s.engine.take_serial();
+      Ok(Json(SerialResult {
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+        bytes: bytes.len(),
+      }))
+    })
   }
 
   /// Snapshot the engine's internal state (RAM + registers + mapper) under a
@@ -686,23 +810,33 @@ impl GameBot {
     &self,
     params: Parameters<SaveStateParams>,
   ) -> Result<Json<SaveStateResult>, rmcp::ErrorData> {
-    let key = params.0.key;
-    let mut state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_mut()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    let mut bytes = Vec::new();
-    engine
-      .save_state()
-      .save_into(&mut bytes)
-      .map_err(|e| err(format!("encode save state: {e}")))?;
-    let bytes_len = bytes.len() as u64;
-    state.states.insert(key.clone(), bytes);
-    Ok(Json(SaveStateResult {
-      key,
-      bytes: bytes_len,
-    }))
+    let p = params.0;
+    self.with_session(&p.sid, |s| {
+      let mut bytes = Vec::new();
+      s.engine
+        .save_state()
+        .save_into(&mut bytes)
+        .map_err(|e| err(format!("encode save state: {e}")))?;
+      let new_len = bytes.len();
+      // Re-saving an existing key replaces it, so don't count it twice.
+      let others: usize = s
+        .states
+        .iter()
+        .filter(|(k, _)| k.as_str() != p.key.as_str())
+        .map(|(_, v)| v.len())
+        .sum();
+      if others + new_len > MAX_STATE_BYTES {
+        return Err(err(format!(
+          "save-state budget of {} MiB reached for this session; reuse a key or close_session",
+          MAX_STATE_BYTES >> 20
+        )));
+      }
+      s.states.insert(p.key.clone(), bytes);
+      Ok(Json(SaveStateResult {
+        key: p.key.clone(),
+        bytes: new_len as u64,
+      }))
+    })
   }
 
   /// Restore a previously saved state by key.
@@ -714,38 +848,32 @@ impl GameBot {
     &self,
     params: Parameters<SaveStateParams>,
   ) -> Result<String, rmcp::ErrorData> {
-    let key = params.0.key;
-    let bytes = {
-      let state = self.state.lock().unwrap();
-      state.states.get(&key).cloned().ok_or_else(|| {
-        err(format!(
-          "no save state keyed '{key}'; call save_state first"
-        ))
-      })?
-    };
-    let save = SaveState::load_from_bytes(&bytes)
-      .map_err(|e| err(format!("decode save state: {e}")))?;
-    let mut state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_mut()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    engine.load_state(save);
-    Ok(key)
+    let p = params.0;
+    self.with_session(&p.sid, |s| {
+      let bytes = s.states.get(&p.key).ok_or_else(|| {
+        err(format!("no save state keyed '{}'; call save_state first", p.key))
+      })?;
+      let save = SaveState::load_from_bytes(bytes)
+        .map_err(|e| err(format!("decode save state: {e}")))?;
+      s.engine.load_state(save);
+      Ok(p.key.clone())
+    })
   }
 
-  /// List the keys of all saved states.
+  /// List the keys of all saved states in the session.
   #[tool(
     name = "list_states",
-    description = "List the keys of all saved save states."
+    description = "List the keys of all saved save states in the session."
   )]
   async fn list_states(
     &self,
+    params: Parameters<SessionRef>,
   ) -> Result<Json<ListStatesResult>, rmcp::ErrorData> {
-    let state = self.state.lock().unwrap();
-    let mut keys: Vec<String> = state.states.keys().cloned().collect();
-    keys.sort();
-    Ok(Json(ListStatesResult { keys }))
+    self.with_session(&params.0, |s| {
+      let mut keys: Vec<String> = s.states.keys().cloned().collect();
+      keys.sort();
+      Ok(Json(ListStatesResult { keys }))
+    })
   }
 
   /// Persist the cartridge's battery-backed RAM to a `.sav` file.
@@ -757,20 +885,18 @@ impl GameBot {
     &self,
     params: Parameters<BatteryPathParams>,
   ) -> Result<Json<BatteryResult>, rmcp::ErrorData> {
-    let path = params.0.path;
-    let state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_ref()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    let bytes = engine.save_battery_bytes();
-    if bytes.is_empty() {
-      return Err(err("cartridge has no battery-backed RAM"));
-    }
-    std::fs::write(&path, &bytes)
-      .map_err(|e| err(format!("write {path}: {e}")))?;
+    let p = params.0;
+    let bytes = self.with_session(&p.sid, |s| {
+      let bytes = s.engine.save_battery_bytes();
+      if bytes.is_empty() {
+        return Err(err("cartridge has no battery-backed RAM"));
+      }
+      Ok(bytes)
+    })?;
+    std::fs::write(&p.path, &bytes)
+      .map_err(|e| err(format!("write {}: {e}", p.path)))?;
     Ok(Json(BatteryResult {
-      path,
+      path: p.path,
       bytes: bytes.len() as u64,
     }))
   }
@@ -784,17 +910,15 @@ impl GameBot {
     &self,
     params: Parameters<BatteryPathParams>,
   ) -> Result<Json<BatteryResult>, rmcp::ErrorData> {
-    let path = params.0.path;
-    let bytes =
-      std::fs::read(&path).map_err(|e| err(format!("read {path}: {e}")))?;
-    let mut state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_mut()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    engine.load_battery_bytes(&bytes);
+    let p = params.0;
+    let bytes = std::fs::read(&p.path)
+      .map_err(|e| err(format!("read {}: {e}", p.path)))?;
+    self.with_session(&p.sid, |s| {
+      s.engine.load_battery_bytes(&bytes);
+      Ok(())
+    })?;
     Ok(Json(BatteryResult {
-      path,
+      path: p.path,
       bytes: bytes.len() as u64,
     }))
   }
@@ -804,30 +928,81 @@ impl GameBot {
     name = "dump",
     description = "Dump the current CPU registers (PC, SP, AF, BC, DE, HL, IME, HALT) and frame counter for debugging."
   )]
-  async fn dump(&self) -> Result<Json<DumpResult>, rmcp::ErrorData> {
-    let state = self.state.lock().unwrap();
-    let engine = state
-      .engine
-      .as_ref()
-      .ok_or_else(|| err("no game loaded; call start_game first"))?;
-    let r = engine.cpu_regs();
-    Ok(Json(DumpResult {
-      pc: r.pc(),
-      sp: r.sp(),
-      a: r.a(),
-      f: r.f(),
-      b: r.b(),
-      c: r.c(),
-      d: r.d(),
-      e: r.e(),
-      h: r.h(),
-      l: r.l(),
-      ime: r.ime(),
-      halt: r.halt(),
-      frames_completed: engine.frames_completed(),
-    }))
+  async fn dump(
+    &self,
+    params: Parameters<SessionRef>,
+  ) -> Result<Json<DumpResult>, rmcp::ErrorData> {
+    self.with_session(&params.0, |s| {
+      let r = s.engine.cpu_regs();
+      Ok(Json(DumpResult {
+        pc: r.pc(),
+        sp: r.sp(),
+        a: r.a(),
+        f: r.f(),
+        b: r.b(),
+        c: r.c(),
+        d: r.d(),
+        e: r.e(),
+        h: r.h(),
+        l: r.l(),
+        ime: r.ime(),
+        halt: r.halt(),
+        frames_completed: s.engine.frames_completed(),
+      }))
+    })
+  }
+
+  /// List open sessions and their frame counters.
+  #[tool(
+    name = "list_sessions",
+    description = "List open sessions with their completed frame count and save-state bytes."
+  )]
+  async fn list_sessions(
+    &self,
+  ) -> Result<Json<ListSessionsResult>, rmcp::ErrorData> {
+    // Clone the handles under the registry lock, then lock each session in
+    // turn with the registry released.
+    let handles: Vec<(String, Arc<Mutex<Session>>)> = {
+      let registry = self.registry.lock().unwrap();
+      registry
+        .sessions
+        .iter()
+        .map(|(name, h)| (name.clone(), h.clone()))
+        .collect()
+    };
+    let mut sessions: Vec<SessionInfo> = handles
+      .into_iter()
+      .map(|(name, h)| {
+        let s = h.lock().unwrap();
+        SessionInfo {
+          session: name,
+          frames_completed: s.engine.frames_completed(),
+          state_bytes: s.state_bytes() as u64,
+        }
+      })
+      .collect();
+    sessions.sort_by(|a, b| a.session.cmp(&b.session));
+    Ok(Json(ListSessionsResult { sessions }))
+  }
+
+  /// Drop a session and everything it holds.
+  #[tool(
+    name = "close_session",
+    description = "Close a session, dropping its engine, ROM and save states. Frees capacity for start_game."
+  )]
+  async fn close_session(
+    &self,
+    params: Parameters<SessionRef>,
+  ) -> Result<Json<CloseSessionResult>, rmcp::ErrorData> {
+    let name = params.0.name().to_string();
+    let removed = self.registry.lock().unwrap().sessions.remove(&name);
+    if removed.is_none() {
+      return Err(err(format!("no session '{name}'")));
+    }
+    Ok(Json(CloseSessionResult { session: name }))
   }
 }
+
 #[tool_handler]
 impl ServerHandler for GameBot {
   /// Advertise our identity (not rmcp's default) and the tool capability.
@@ -844,15 +1019,14 @@ impl ServerHandler for GameBot {
   }
 }
 
-/// Shared `info`/`reset` projection of the live engine.
-fn engine_info(state: &BotState) -> InfoResult {
-  let engine = state.engine.as_ref().expect("engine present");
-  let mapper = engine.debug_mapper();
+/// Shared `info`/`reset` projection of a live session's engine.
+fn engine_info(s: &Session) -> InfoResult {
+  let mapper = s.engine.debug_mapper();
   InfoResult {
-    mode: format!("{:?}", engine.mode()),
-    frames_completed: engine.frames_completed(),
-    magic_breakpoints: engine.debug_magic_breakpoints(),
-    rumble: engine.rumble(),
+    mode: format!("{:?}", s.engine.mode()),
+    frames_completed: s.engine.frames_completed(),
+    magic_breakpoints: s.engine.debug_magic_breakpoints(),
+    rumble: s.engine.rumble(),
     rom_bank: mapper.rom_bank(),
     ram_bank: mapper.ram_bank(),
     ram_enabled: mapper.ram_enabled(),
@@ -867,7 +1041,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
   tokio::task::LocalSet::new()
     .run_until(async {
       let server = GameBot {
-        state: Rc::new(Mutex::new(BotState::default())),
+        registry: Mutex::new(Registry::default()),
       };
       // Stdio transport: the MCP client reads/writes JSON-RPC over our stdin/stdout.
       // `serve_server` completes the handshake and spawns the service loop;
