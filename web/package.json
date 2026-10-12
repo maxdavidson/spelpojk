@@ -15,7 +15,6 @@
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
-    "playwright": "^1.64.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
