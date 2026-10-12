@@ -194,7 +194,7 @@ enum MicroOp {
   separate, later decision that needs a version bump.
 - **PC during a multi-M-cycle instruction** is the hardware value. Consumers that
   disassemble from `cpu_regs().pc` need a boundary check: the debugger's disassembly (since removed),
-  `mcp/src/main.rs` (`step_until`, around 593-630), `core/tests/mooneye.rs:49`.
+  the MCP `step_until` (since replaced by `input`), `core/tests/mooneye.rs:49`.
 - **Frame-boundary consumers** rely on `tick_to_vblank` ending at a frame edge:
   `wasm/src/lib.rs:115`, `mcp/src/main.rs` (frame loop around 107-109).
 

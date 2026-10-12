@@ -162,11 +162,8 @@ fn drives_every_tool_over_stdio() {
     "start_game",
     "reset",
     "info",
-    "step",
-    "step_until",
-    "press",
+    "input",
     "screenshot",
-    "record",
     "read_memory",
     "write_memory",
     "serial",
@@ -188,13 +185,15 @@ fn drives_every_tool_over_stdio() {
   assert_eq!(started["mode"], "Cgb");
   assert_eq!(started["mapper"], "MBC1");
 
-  // Step: the core advances frames while the LCD is on (halt_bug.gb runs
-  // ~4 frames, then switches the LCD off as its own test design).
-  let stepped = c.call("step", &json!({"frames": 10}));
+  // Advance with no input: a wait-only lane. halt_bug.gb runs ~4 frames
+  // with the LCD on, then switches it off as its own test design.
+  let waited = c.call("input", &json!({"actions": [[{"frames": 10}]]}));
   assert!(
-    stepped["frames_completed"].as_u64().unwrap() >= 4,
-    "step: {stepped}"
+    waited["frames_completed"].as_u64().unwrap() >= 4,
+    "input wait: {waited}"
   );
+  assert_eq!(waited["frames"], 10);
+  assert_eq!(waited["stopped_by"], "end");
 
   // Serial drains cleanly (this ROM emits nothing).
   let serial = c.call("serial", &json!({}));
@@ -208,14 +207,17 @@ fn drives_every_tool_over_stdio() {
   let read = c.call("read_memory", &json!({"address": 0xC000, "length": 2}));
   assert_eq!(read["hex"], "2a ff");
 
-  // Input at frame grain, then a bounded run.
-  c.call(
-    "press",
-    &json!({"button": "start", "pressed": true, "hold_frames": 2}),
+  // A Start press at frame grain, then a bounded run.
+  let pressed = c.call(
+    "input",
+    &json!({"actions": [[{"button": "start", "frames": 2}]]}),
   );
-  let until = c.call("step_until", &json!({"max_frames": 5}));
-  assert_eq!(until["reason"], "max_frames");
-  assert_eq!(until["frames"], 5);
+  assert_eq!(pressed["pressed"][0]["frame"], 0);
+  assert_eq!(pressed["pressed"][0]["buttons"][0], "Start");
+  assert_eq!(pressed["released"][0]["frame"], 2);
+  let bounded = c.call("input", &json!({"actions": [[{"frames": 5}]]}));
+  assert_eq!(bounded["stopped_by"], "end");
+  assert_eq!(bounded["frames"], 5);
 
   // Save states round-trip.
   let saved = c.call("save_state", &json!({"key": "s1"}));
@@ -245,9 +247,12 @@ fn drives_every_tool_over_stdio() {
   let dump = c.call("dump", &json!({}));
   assert_eq!(dump["pc"], 0x0100);
 
-  // Recording writes a PNG per frame.
+  // Capture writes a PNG per frame run.
   let rec_dir = std::env::temp_dir().join("mcp-spelpojk-smoke-frames");
-  let rec = c.call("record", &json!({"path": rec_dir, "frames": 3}));
-  assert_eq!(rec["count"], 3);
+  let rec = c.call(
+    "input",
+    &json!({"actions": [[{"frames": 3}]], "capture": rec_dir}),
+  );
+  assert_eq!(rec["frames"], 3);
   assert!(rec_dir.join("frame-0002.png").exists());
 }

@@ -6,12 +6,10 @@
 //! - `start_game`    — load a ROM into a named session (opens or replaces it)
 //! - `reset`         — cold-boot the session's ROM again
 //! - `info`          — system mode, frame counter, mapper state, magic breakpoints
-//! - `step`          — advance N frames
-//! - `step_until`    — run frames until PC hits an address, a magic
-//!   breakpoint fires, or a frame budget is spent
-//! - `press`         — press/release one or more buttons, optionally held N frames
+//! - `input`         — play a schedule of button presses and waits, as lanes
+//!   of actions. The only tool that advances the emulator. Optionally stops
+//!   early at a PC or magic breakpoint, and captures a PNG per frame
 //! - `screenshot`    — capture the last completed frame to a temp-dir PNG, return its path
-//! - `record`        — run N frames (with an optional held button set) to a PNG sequence
 //! - `read_memory`   — peek a range of the address space (bus-routed: WRAM,
 //!   VRAM, OAM, palettes, cartridge RAM all readable here)
 //! - `write_memory`  — poke bytes through the bus
@@ -30,15 +28,15 @@
 //! states. Sessions are opened by `start_game` and closed by `close_session`.
 //!
 //! The engine is frame-driven: one frame is 154 lines x 456 T-cycles = 70224
-//! cycles, which at the 4.19 MHz DMG clock is ~16.7 ms (59.7 Hz). Input is
-//! sampled once per frame, so a button press only takes effect after at least
-//! one `step`/`press(hold_frames)` runs while it is held. Stepping uses
-//! `tick_to_vblank`, so a "frame" is a true frame boundary even in CGB
-//! double-speed mode. All tools operate on this frame grain for
-//! reproducibility.
+//! cycles, which at the 4.19 MHz DMG clock is ~16.7 ms (59.7 Hz). Only `input`
+//! runs frames. It applies each frame's buttons at the frame boundary, and
+//! releases everything when the call returns, so no button stays held between
+//! calls. Stepping uses `tick_to_vblank`, so a "frame" is a true frame boundary
+//! even in CGB double-speed mode.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::Path;
 use std::rc::Rc;
 
 use rmcp::{
@@ -83,27 +81,6 @@ fn bgr555_to_rgb(pixel: u16) -> [u8; 3] {
   [expand(r), expand(g), expand(b)]
 }
 
-/// A button name no tool recognises.
-#[derive(Debug, thiserror::Error)]
-#[error("unknown button '{0}' (valid: Up, Down, Left, Right, A, B, Select, Start)")]
-struct UnknownButton(String);
-
-/// Map a button name to the core `Button` variant. Kept in one place so every
-/// tool agrees on spelling (case-insensitive, "dpad" synonyms accepted).
-fn button_from_name(name: &str) -> Result<Button, UnknownButton> {
-  match name.to_ascii_lowercase().as_str() {
-    "right" | "r" => Ok(Button::Right),
-    "left" | "l" => Ok(Button::Left),
-    "up" | "u" => Ok(Button::Up),
-    "down" | "d" => Ok(Button::Down),
-    "a" => Ok(Button::A),
-    "b" => Ok(Button::B),
-    "select" => Ok(Button::Select),
-    "start" => Ok(Button::Start),
-    other => Err(UnknownButton(other.to_owned())),
-  }
-}
-
 /// Failure to encode a frame as PNG.
 #[derive(Debug, thiserror::Error)]
 enum PngError {
@@ -113,33 +90,6 @@ enum PngError {
   Header(png::EncodingError),
   #[error("png data: {0}")]
   Data(png::EncodingError),
-}
-
-/// Advance `frames` frames of emulated time. With the LCD on, each frame runs
-/// to its vblank boundary (correct under CGB double speed) and completes one
-/// frame. With the LCD off no vblank ever fires, so each frame is spent as
-/// plain cycles (one frame's worth) to keep the CPU (e.g. a map-load fade)
-/// progressing; `frames_completed` does not move in that case.
-/// Refuse a frame count above [`MAX_FRAMES_PER_CALL`], so one call cannot
-/// stall the server for minutes.
-fn check_frames(frames: u32) -> Result<(), rmcp::ErrorData> {
-  if frames > MAX_FRAMES_PER_CALL {
-    return Err(err(format!(
-      "frames must be 0..={MAX_FRAMES_PER_CALL}; split longer runs into calls"
-    )));
-  }
-  Ok(())
-}
-
-fn run_frames(engine: &mut Engine, frames: u32) {
-  for _ in 0..frames {
-    // LCDC bit 7 is the LCD enable.
-    if engine.read(0xFF40) & 0x80 == 0 {
-      engine.tick_cycles(FRAME_CYCLES);
-    } else {
-      engine.tick_to_vblank(VBLANK_BUDGET);
-    }
-  }
 }
 
 /// Convert a framebuffer to raw PNG bytes (160x144, 8-bit RGB). Returns an
@@ -168,6 +118,298 @@ fn framebuffer_to_png(fb_pixels: &[u16]) -> Result<Vec<u8>, PngError> {
       .map_err(PngError::Data)?;
   }
   Ok(out)
+}
+
+/// Every button, in the core's `Button` discriminant order. Index `i` is the
+/// bit `1 << i` in a held mask, and `ALL_BUTTONS[i] as u8 == i`.
+const ALL_BUTTONS: [Button; 8] = [
+  Button::Right,
+  Button::Left,
+  Button::Up,
+  Button::Down,
+  Button::A,
+  Button::B,
+  Button::Select,
+  Button::Start,
+];
+
+/// Maximum actions across all lanes of one `input` call.
+const MAX_ACTIONS: usize = 256;
+
+/// The spelling a button has in the schema, in results and in errors.
+fn button_name(button: Button) -> &'static str {
+  match button {
+    Button::Right => "Right",
+    Button::Left => "Left",
+    Button::Up => "Up",
+    Button::Down => "Down",
+    Button::A => "A",
+    Button::B => "B",
+    Button::Select => "Select",
+    Button::Start => "Start",
+  }
+}
+
+/// A schedule that cannot run. Each variant names where the problem is.
+#[derive(Debug, thiserror::Error)]
+enum ScheduleError {
+  #[error("actions must have at least one lane")]
+  NoLanes,
+  #[error("lane {lane} is empty; give it at least one action")]
+  EmptyLane { lane: usize },
+  #[error("actions[{lane}][{action}]: frames must be at least 1")]
+  ZeroFrames { lane: usize, action: usize },
+  #[error(
+    "actions[{lane}][{action}] presses {button} straight after {button} in the same lane, so the game sees one press; put a wait such as {{\"frames\": 1}} between them"
+  )]
+  SameButtonAdjacent {
+    lane: usize,
+    action: usize,
+    button: &'static str,
+  },
+  #[error(
+    "a lane runs {frames} frames; at most {MAX_FRAMES_PER_CALL} per call, so split the schedule across calls"
+  )]
+  TooLong { frames: u64 },
+  #[error("the schedule has {count} actions; at most {MAX_ACTIONS} per call")]
+  TooManyActions { count: usize },
+  #[error("until: magic must be true (false would never stop the run)")]
+  MagicFalse,
+}
+
+/// An action after validation: the button it holds, if any, and its length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Resolved {
+  button: Option<Button>,
+  frames: u32,
+}
+
+/// A validated schedule, ready to run.
+#[derive(Debug, PartialEq, Eq)]
+struct Plan {
+  /// Each lane's actions, with defaults applied.
+  lanes: Vec<Vec<Resolved>>,
+  /// Each lane's length in frames.
+  lane_frames: Vec<u32>,
+  /// Buttons held on each frame of the schedule, as a mask: bit `i` is
+  /// `ALL_BUTTONS[i]`. The schedule's duration is this vector's length.
+  masks: Vec<u8>,
+}
+
+/// Validate a schedule and paint it onto a per-frame mask. Pure: nothing runs.
+fn plan(actions: &[Vec<Action>]) -> Result<Plan, ScheduleError> {
+  if actions.is_empty() {
+    return Err(ScheduleError::NoLanes);
+  }
+  let count: usize = actions.iter().map(Vec::len).sum();
+  if count > MAX_ACTIONS {
+    return Err(ScheduleError::TooManyActions { count });
+  }
+  let mut lanes = Vec::with_capacity(actions.len());
+  let mut lane_frames = Vec::with_capacity(actions.len());
+  for (lane_index, lane) in actions.iter().enumerate() {
+    if lane.is_empty() {
+      return Err(ScheduleError::EmptyLane { lane: lane_index });
+    }
+    let mut resolved = Vec::with_capacity(lane.len());
+    let mut total = 0u64;
+    // The previous action's button, when it was a press. A wait clears it.
+    let mut previous: Option<ButtonName> = None;
+    for (action_index, action) in lane.iter().enumerate() {
+      if action.frames == 0 {
+        return Err(ScheduleError::ZeroFrames {
+          lane: lane_index,
+          action: action_index,
+        });
+      }
+      if let (Some(button), Some(before)) = (action.button, previous)
+        && button == before
+      {
+        return Err(ScheduleError::SameButtonAdjacent {
+          lane: lane_index,
+          action: action_index,
+          button: button_name(button.button()),
+        });
+      }
+      previous = action.button;
+      resolved.push(Resolved {
+        button: action.button.map(ButtonName::button),
+        frames: action.frames,
+      });
+      total += u64::from(action.frames);
+    }
+    if total > u64::from(MAX_FRAMES_PER_CALL) {
+      return Err(ScheduleError::TooLong { frames: total });
+    }
+    lane_frames.push(
+      u32::try_from(total).expect("lane length checked against the frame cap"),
+    );
+    lanes.push(resolved);
+  }
+
+  // Paint each lane onto the frame mask, from its own cursor. The schedule
+  // is as long as its longest lane.
+  let duration = lane_frames.iter().copied().max().unwrap_or(0) as usize;
+  let mut masks = vec![0u8; duration];
+  for lane in &lanes {
+    let mut cursor = 0usize;
+    for action in lane {
+      let frames = action.frames as usize;
+      if let Some(button) = action.button {
+        let bit = 1u8 << (button as u8);
+        for mask in &mut masks[cursor..cursor + frames] {
+          *mask |= bit;
+        }
+      }
+      cursor += frames;
+    }
+  }
+  Ok(Plan {
+    lanes,
+    lane_frames,
+    masks,
+  })
+}
+
+/// A set of buttons changing state on one frame boundary.
+#[derive(Serialize, JsonSchema)]
+struct Edge {
+  /// Frame boundary within this call: 0 is before the first frame.
+  frame: u32,
+  /// Buttons that changed state at this boundary, in the schema's spelling.
+  buttons: Vec<&'static str>,
+}
+
+/// One action as it ran, with defaults filled in.
+#[derive(Serialize, JsonSchema)]
+struct ResolvedAction {
+  /// Button held, or null for a wait.
+  button: Option<&'static str>,
+  /// Frames the action occupies.
+  frames: u32,
+}
+
+/// Apply the buttons that differ between `held` and `want`. Only changed bits
+/// reach the engine, so a held button raises no new joypad edge.
+fn apply_buttons(engine: &mut Engine, held: u8, want: u8) {
+  let changed = held ^ want;
+  for (index, button) in ALL_BUTTONS.iter().enumerate() {
+    let bit = 1u8 << index;
+    if changed & bit != 0 {
+      engine.set_button_pressed(*button, want & bit != 0);
+    }
+  }
+}
+
+/// Record which buttons went down and up at one boundary.
+fn record_edges(
+  frame: u32,
+  held: u8,
+  want: u8,
+  pressed: &mut Vec<Edge>,
+  released: &mut Vec<Edge>,
+) {
+  let names = |mask: u8| -> Vec<&'static str> {
+    ALL_BUTTONS
+      .iter()
+      .enumerate()
+      .filter(|(index, _)| mask & (1u8 << index) != 0)
+      .map(|(_, button)| button_name(*button))
+      .collect()
+  };
+  let down = want & !held;
+  let up = held & !want;
+  if down != 0 {
+    pressed.push(Edge {
+      frame,
+      buttons: names(down),
+    });
+  }
+  if up != 0 {
+    released.push(Edge {
+      frame,
+      buttons: names(up),
+    });
+  }
+}
+
+/// Run one frame. Returns whether the LCD was on: with it off no vblank ever
+/// fires, so the frame is spent as one frame's worth of cycles instead.
+fn run_one_frame(engine: &mut Engine) -> bool {
+  // LCDC bit 7 is the LCD enable.
+  let lcd_on = engine.read(0xFF40) & 0x80 != 0;
+  if lcd_on {
+    engine.tick_to_vblank(VBLANK_BUDGET);
+  } else {
+    engine.tick_cycles(FRAME_CYCLES);
+  }
+  lcd_on
+}
+
+/// What running a plan did.
+struct Run {
+  frames: u32,
+  stopped_by: &'static str,
+  lcd_off_frames: u32,
+  pressed: Vec<Edge>,
+  released: Vec<Edge>,
+}
+
+/// Run a plan on one engine. Before each frame the buttons for that frame are
+/// applied; after it, `until` is checked and `capture` (if set) gets a PNG.
+/// Anything still held is released at the end, so nothing stays down.
+fn run_plan(
+  engine: &mut Engine,
+  plan: &Plan,
+  until: Option<Until>,
+  capture: Option<&Path>,
+) -> Result<Run, rmcp::ErrorData> {
+  let magic_base = engine.debug_magic_breakpoints();
+  let mut held = 0u8;
+  let mut pressed = Vec::new();
+  let mut released = Vec::new();
+  let mut lcd_off_frames = 0u32;
+  let mut frames = 0u32;
+  let mut stopped_by = "end";
+  for (frame, &want) in (0u32..).zip(&plan.masks) {
+    record_edges(frame, held, want, &mut pressed, &mut released);
+    apply_buttons(engine, held, want);
+    held = want;
+    if !run_one_frame(engine) {
+      lcd_off_frames += 1;
+    }
+    frames += 1;
+    if let Some(dir) = capture {
+      let png = framebuffer_to_png(engine.completed_frame()).map_err(err)?;
+      let path = dir.join(format!("frame-{frame:04}.png"));
+      std::fs::write(&path, &png)
+        .map_err(|e| err(format!("write {}: {e}", path.display())))?;
+    }
+    match until {
+      Some(Until::Pc { pc }) if engine.cpu_regs().pc() == pc => {
+        stopped_by = "pc";
+        break;
+      }
+      Some(Until::Magic { .. })
+        if engine.debug_magic_breakpoints() > magic_base =>
+      {
+        stopped_by = "magic";
+        break;
+      }
+      _ => {}
+    }
+  }
+  if held != 0 {
+    record_edges(frames, held, 0, &mut pressed, &mut released);
+    apply_buttons(engine, held, 0);
+  }
+  Ok(Run {
+    frames,
+    stopped_by,
+    lcd_off_frames,
+    pressed,
+    released,
+  })
 }
 
 /// One running game: its engine, the ROM bytes (for `reset`), and its keyed
@@ -266,68 +508,6 @@ struct StartGameResult {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct StepParams {
-  /// Number of frames to advance (each runs to its vblank boundary). At most 10,000.
-  frames: u32,
-  #[serde(flatten)]
-  sid: SessionRef,
-}
-
-#[derive(Serialize, JsonSchema)]
-struct StepResult {
-  frames: u32,
-  frames_completed: u64,
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct StepUntilParams {
-  /// Hard budget: stop after this many frames no matter what. At most 10,000.
-  max_frames: u32,
-  /// Optional: stop when PC equals this address (checked after each frame).
-  pc_equals: Option<u16>,
-  /// Stop when the core's magic-breakpoint counter increases (the
-  /// `$0000`/`$1000`-style debug hooks the core fires).
-  #[serde(default)]
-  stop_on_magic: bool,
-  #[serde(flatten)]
-  sid: SessionRef,
-}
-
-#[derive(Serialize, JsonSchema)]
-struct StepUntilResult {
-  /// `magic_breakpoint` | `pc` | `max_frames`.
-  reason: String,
-  frames: u32,
-  frames_completed: u64,
-  pc: u16,
-  magic_breakpoints: u64,
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct PressParams {
-  /// Button name: Right, Left, Up, Down, A, B, Select or Start. For several
-  /// buttons at once, make parallel press calls.
-  button: String,
-  /// `true` to press (hold down), `false` to release. With `hold_frames > 0`
-  /// this pulses: apply the state, hold N frames, then flip it back.
-  pressed: bool,
-  /// Frames to hold the button set before flipping back. 0 = leave the
-  /// buttons in `pressed` state (no timing change).
-  #[serde(default)]
-  hold_frames: u32,
-  #[serde(flatten)]
-  sid: SessionRef,
-}
-
-#[derive(Serialize, JsonSchema)]
-struct PressResult {
-  button: String,
-  pressed: bool,
-  hold_frames: u32,
-  frames_completed: u64,
-}
-
-#[derive(Deserialize, JsonSchema)]
 struct ScreenshotParams {
   #[serde(flatten)]
   sid: SessionRef,
@@ -339,25 +519,6 @@ struct ScreenshotResult {
   path: String,
   /// Completed frames when the capture was taken.
   frames_completed: u64,
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct RecordParams {
-  /// Directory to write `frame-0000.png`, `frame-0001.png`, ... into.
-  path: String,
-  /// Frames to run. At most 10,000.
-  frames: u32,
-  /// Optional button set held down for the whole recording.
-  #[serde(default)]
-  hold_buttons: Vec<String>,
-  #[serde(flatten)]
-  sid: SessionRef,
-}
-
-#[derive(Serialize, JsonSchema)]
-struct RecordResult {
-  dir: String,
-  count: u32,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -510,6 +671,106 @@ struct CloseSessionResult {
   session: String,
 }
 
+/// A button, spelled as the core names it. The schema lists only these
+/// spellings; lowercase also decodes, through the aliases.
+#[derive(Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+enum ButtonName {
+  #[serde(alias = "right")]
+  Right,
+  #[serde(alias = "left")]
+  Left,
+  #[serde(alias = "up")]
+  Up,
+  #[serde(alias = "down")]
+  Down,
+  #[serde(alias = "a")]
+  A,
+  #[serde(alias = "b")]
+  B,
+  #[serde(alias = "select")]
+  Select,
+  #[serde(alias = "start")]
+  Start,
+}
+
+impl ButtonName {
+  fn button(self) -> Button {
+    match self {
+      Self::Right => Button::Right,
+      Self::Left => Button::Left,
+      Self::Up => Button::Up,
+      Self::Down => Button::Down,
+      Self::A => Button::A,
+      Self::B => Button::B,
+      Self::Select => Button::Select,
+      Self::Start => Button::Start,
+    }
+  }
+}
+
+fn default_frames() -> u32 {
+  6
+}
+
+/// One action in a lane: hold `button` for `frames` frames, or wait when
+/// `button` is omitted.
+#[derive(Deserialize, JsonSchema, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+struct Action {
+  /// Button to hold down. Omit for a wait.
+  button: Option<ButtonName>,
+  /// Frames to run, at least 1. The default is 6 frames (about 100 ms).
+  #[serde(default = "default_frames")]
+  #[schemars(range(min = 1), example = &6)]
+  frames: u32,
+}
+
+/// A stop condition, checked at each frame boundary. Exactly one form.
+#[derive(Deserialize, JsonSchema, Clone, Copy, Debug)]
+#[serde(untagged, deny_unknown_fields)]
+enum Until {
+  /// Stop when PC equals this address.
+  Pc { pc: u16 },
+  /// Stop when a magic breakpoint (`ld b,b`) runs. Must be `true`.
+  Magic { magic: bool },
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct InputParams {
+  /// The schedule: a list of lanes, each a list of actions. Lanes run at the
+  /// same time from frame 0, and the actions in a lane run in order. The
+  /// schedule's length is its longest lane.
+  #[schemars(length(min = 1))]
+  actions: Vec<Vec<Action>>,
+  /// Stop early when this condition is first met. The budget is the
+  /// schedule's length.
+  until: Option<Until>,
+  /// Directory to write one PNG per frame run, as `frame-0000.png`, and so on.
+  capture: Option<String>,
+  #[serde(flatten)]
+  sid: SessionRef,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct InputResult {
+  /// Frames this call ran: the schedule's length, or fewer if `until` stopped it.
+  frames: u32,
+  /// Why the call ended: `end` (the schedule finished), `pc`, or `magic`.
+  stopped_by: String,
+  /// Each lane's length in frames, in lane order.
+  lane_frames: Vec<u32>,
+  /// The actions as they ran, with defaults filled in, lane by lane.
+  actions: Vec<Vec<ResolvedAction>>,
+  /// Completed frames after the call.
+  frames_completed: u64,
+  /// Frames run with the LCD off. They do not advance `frames_completed`.
+  lcd_off_frames: u32,
+  /// Button presses across all lanes, in frame order.
+  pressed: Vec<Edge>,
+  /// Button releases across all lanes, in frame order.
+  released: Vec<Edge>,
+}
+
 // ---- Session plumbing -------------------------------------------------------
 
 impl GameBot {
@@ -650,96 +911,6 @@ impl GameBot {
     self.with_session(&params.0, |s| Ok(Json(engine_info(s))))
   }
 
-  /// Advance the engine by N frames. Each frame runs to its vblank
-  /// boundary (correct under CGB double speed). Returns the frame counter.
-  #[tool(
-    name = "step",
-    description = "Advance the emulator by N frames (each runs to its vblank boundary). Returns the frame counter."
-  )]
-  fn step(
-    &self,
-    params: Parameters<StepParams>,
-  ) -> Result<Json<StepResult>, rmcp::ErrorData> {
-    let p = params.0;
-    check_frames(p.frames)?;
-    let frames = p.frames;
-    self.with_session(&p.sid, |s| {
-      run_frames(&mut s.engine, frames);
-      Ok(Json(StepResult {
-        frames,
-        frames_completed: s.engine.frames_completed(),
-      }))
-    })
-  }
-
-  /// Run frames until PC hits `pc_equals`, a magic breakpoint fires, or
-  /// `max_frames` is spent. Reports which condition stopped the run.
-  #[tool(
-    name = "step_until",
-    description = "Run frames until PC equals an address, a magic breakpoint fires, or a frame budget is spent. Returns the stop reason and PC."
-  )]
-  fn step_until(
-    &self,
-    params: Parameters<StepUntilParams>,
-  ) -> Result<Json<StepUntilResult>, rmcp::ErrorData> {
-    let p = params.0;
-    check_frames(p.max_frames)?;
-    self.with_session(&p.sid, |s| {
-      let engine = &mut s.engine;
-      let magic_base = engine.debug_magic_breakpoints();
-      let mut ran = 0u32;
-      let reason = loop {
-        // Checked before running, so `max_frames: 0` runs nothing.
-        if ran >= p.max_frames {
-          break "max_frames";
-        }
-        run_frames(engine, 1);
-        ran += 1;
-        let pc = engine.cpu_regs().pc();
-        if p.stop_on_magic && engine.debug_magic_breakpoints() > magic_base {
-          break "magic_breakpoint";
-        }
-        if p.pc_equals == Some(pc) {
-          break "pc";
-        }
-      };
-      Ok(Json(StepUntilResult {
-        reason: reason.to_string(),
-        frames: ran,
-        frames_completed: engine.frames_completed(),
-        pc: engine.cpu_regs().pc(),
-        magic_breakpoints: engine.debug_magic_breakpoints(),
-      }))
-    })
-  }
-
-  /// Press or release one button, optionally held for a number of frames.
-  #[tool(
-    name = "press",
-    description = "Press or release one button, optionally held for N frames before flipping back. Deterministic frame grain."
-  )]
-  fn press(
-    &self,
-    params: Parameters<PressParams>,
-  ) -> Result<Json<PressResult>, rmcp::ErrorData> {
-    let p = params.0;
-    let button = button_from_name(&p.button).map_err(err)?;
-    self.with_session(&p.sid, |s| {
-      // Apply the state, run the hold, then flip back.
-      s.engine.set_button_pressed(button, p.pressed);
-      if p.hold_frames > 0 {
-        run_frames(&mut s.engine, p.hold_frames);
-        s.engine.set_button_pressed(button, !p.pressed);
-      }
-      Ok(Json(PressResult {
-        button: p.button.clone(),
-        pressed: p.pressed,
-        hold_frames: p.hold_frames,
-        frames_completed: s.engine.frames_completed(),
-      }))
-    })
-  }
-
   /// Capture the last completed frame as a PNG under the system temp dir and
   /// return its path. Uses the completed frame, never the mid-frame
   /// framebuffer, so captures never tear.
@@ -788,51 +959,52 @@ impl GameBot {
     }))
   }
 
-  /// Run N frames (optionally holding a button set) and write each frame to a
-  /// PNG sequence under `path`. For video, mux the sequence with ffmpeg:
-  /// `ffmpeg -i path/frame-%04d.png -c:v libx264 -pix_fmt yuv420p out.mp4`.
+  /// Play a schedule of button presses. The only tool that advances the
+  /// emulator: every frame runs here.
   #[tool(
-    name = "record",
-    description = "Run N frames (optionally holding buttons) and write a PNG frame sequence to a directory. Mux to video with ffmpeg afterwards."
+    name = "input",
+    description = "Play a schedule of button presses; the only tool that advances the emulator. `actions` is a list of lanes, each a list of actions run in order; lanes run at the same time from frame 0. An action holds `button` for `frames` (default 6, about 100 ms), or waits when `button` is omitted. The schedule's length is its longest lane, at most 10,000 frames. Two adjacent presses of the same button in one lane are an error: put a wait between them. `until` stops early at a PC or a magic breakpoint; `capture` writes a PNG per frame. Returns the frames run, the button presses and releases by frame, each action as it ran, and why the call stopped."
   )]
-  fn record(
+  fn input(
     &self,
-    params: Parameters<RecordParams>,
-  ) -> Result<Json<RecordResult>, rmcp::ErrorData> {
+    params: Parameters<InputParams>,
+  ) -> Result<Json<InputResult>, rmcp::ErrorData> {
     let p = params.0;
-    check_frames(p.frames)?;
-    // Pre-resolve held buttons once.
-    let held: Result<Vec<Button>, UnknownButton> =
-      p.hold_buttons.iter().map(|s| button_from_name(s)).collect();
-    let held = held.map_err(err)?;
-
-    std::fs::create_dir_all(&p.path)
-      .map_err(|e| err(format!("mkdir {}: {e}", p.path)))?;
-    // The session lock covers one frame at a time: the frame is copied out
-    // under it, then encoded and written with no lock held, so other calls on
-    // this session can run between recorded frames.
-    let mut count = 0u32;
-    for _ in 0..p.frames {
-      let frame = self.with_session(&p.sid, |s| {
-        for &b in &held {
-          s.engine.set_button_pressed(b, true);
-        }
-        run_frames(&mut s.engine, 1);
-        for &b in &held {
-          s.engine.set_button_pressed(b, false);
-        }
-        Ok(s.engine.completed_frame().to_vec())
-      })?;
-      let png = framebuffer_to_png(&frame).map_err(err)?;
-      let frame_path = format!("{}/frame-{:04}.png", p.path, count);
-      std::fs::write(&frame_path, &png)
-        .map_err(|e| err(format!("write {frame_path}: {e}")))?;
-      count += 1;
+    let schedule = plan(&p.actions).map_err(err)?;
+    if let Some(Until::Magic { magic: false }) = p.until {
+      return Err(err(ScheduleError::MagicFalse));
     }
-    Ok(Json(RecordResult {
-      dir: p.path.clone(),
-      count,
-    }))
+    let capture = p.capture.as_deref().map(Path::new);
+    if let Some(dir) = capture {
+      std::fs::create_dir_all(dir)
+        .map_err(|e| err(format!("mkdir {}: {e}", dir.display())))?;
+    }
+    self.with_session(&p.sid, |s| {
+      let run = run_plan(&mut s.engine, &schedule, p.until, capture)?;
+      let actions = schedule
+        .lanes
+        .iter()
+        .map(|lane| {
+          lane
+            .iter()
+            .map(|action| ResolvedAction {
+              button: action.button.map(button_name),
+              frames: action.frames,
+            })
+            .collect()
+        })
+        .collect();
+      Ok(Json(InputResult {
+        frames: run.frames,
+        stopped_by: run.stopped_by.to_string(),
+        lane_frames: schedule.lane_frames.clone(),
+        actions,
+        frames_completed: s.engine.frames_completed(),
+        lcd_off_frames: run.lcd_off_frames,
+        pressed: run.pressed,
+        released: run.released,
+      }))
+    })
   }
 
   /// Peek a range of the address space through the bus: WRAM, VRAM, OAM,
@@ -1228,5 +1400,154 @@ mod tests {
     assert!(state_fits(&states, "b", 10));
     // Re-saving "a" replaces it, so its old bytes are free.
     assert!(state_fits(&states, "a", MAX_STATE_BYTES));
+  }
+
+  fn tap(button: ButtonName, frames: u32) -> Action {
+    Action {
+      button: Some(button),
+      frames,
+    }
+  }
+
+  fn wait(frames: u32) -> Action {
+    Action {
+      button: None,
+      frames,
+    }
+  }
+
+  fn bit(button: Button) -> u8 {
+    1u8 << (button as u8)
+  }
+
+  #[test]
+  fn a_tap_holds_its_button_for_its_frames() {
+    let schedule = plan(&[vec![
+      tap(ButtonName::A, 3),
+      wait(2),
+      tap(ButtonName::B, 1),
+    ]])
+    .expect("valid schedule");
+    assert_eq!(schedule.lane_frames, vec![6]);
+    let (a, b) = (bit(Button::A), bit(Button::B));
+    assert_eq!(schedule.masks, vec![a, a, a, 0, 0, b]);
+  }
+
+  #[test]
+  fn lanes_run_together_and_their_masks_union() {
+    let schedule = plan(&[
+      vec![tap(ButtonName::Right, 4)],
+      vec![tap(ButtonName::B, 2), tap(ButtonName::A, 2)],
+    ])
+    .expect("valid schedule");
+    let (r, b, a) = (bit(Button::Right), bit(Button::B), bit(Button::A));
+    assert_eq!(schedule.lane_frames, vec![4, 4]);
+    assert_eq!(schedule.masks, vec![r | b, r | b, r | a, r | a]);
+  }
+
+  #[test]
+  fn the_schedule_is_as_long_as_its_longest_lane() {
+    let schedule =
+      plan(&[vec![wait(5)], vec![tap(ButtonName::Start, 2)]]).expect("valid");
+    let start = bit(Button::Start);
+    assert_eq!(schedule.masks, vec![start, start, 0, 0, 0]);
+  }
+
+  #[test]
+  fn frames_and_buttons_decode_with_their_defaults_and_spellings() {
+    let action: Action =
+      serde_json::from_str(r#"{"button": "A"}"#).expect("valid");
+    assert_eq!((action.button, action.frames), (Some(ButtonName::A), 6));
+    let wait: Action = serde_json::from_str("{}").expect("valid");
+    assert_eq!((wait.button, wait.frames), (None, 6));
+    let lower: ButtonName = serde_json::from_str(r#""start""#).expect("valid");
+    assert_eq!(lower, ButtonName::Start);
+    let upper: ButtonName = serde_json::from_str(r#""Start""#).expect("valid");
+    assert_eq!(upper, ButtonName::Start);
+    assert!(serde_json::from_str::<Action>(r#"{"key": "A"}"#).is_err());
+  }
+
+  #[test]
+  fn adjacent_presses_of_one_button_in_a_lane_are_refused() {
+    let err = plan(&[vec![tap(ButtonName::A, 6), tap(ButtonName::A, 6)]])
+      .expect_err("the game would see one press");
+    assert!(matches!(
+      err,
+      ScheduleError::SameButtonAdjacent {
+        lane: 0,
+        action: 1,
+        button: "A"
+      }
+    ));
+  }
+
+  #[test]
+  fn a_wait_or_another_lane_separates_presses_of_one_button() {
+    plan(&[vec![tap(ButtonName::A, 6), wait(1), tap(ButtonName::A, 6)]])
+      .expect("a wait separates them");
+    plan(&[vec![tap(ButtonName::A, 6)], vec![tap(ButtonName::A, 6)]])
+      .expect("lanes may press the same button together");
+  }
+
+  #[test]
+  fn malformed_schedules_are_refused_before_anything_runs() {
+    assert!(matches!(plan(&[]), Err(ScheduleError::NoLanes)));
+    assert!(matches!(
+      plan(&[vec![]]),
+      Err(ScheduleError::EmptyLane { lane: 0 })
+    ));
+    assert!(matches!(
+      plan(&[vec![wait(0)]]),
+      Err(ScheduleError::ZeroFrames { lane: 0, action: 0 })
+    ));
+  }
+
+  #[test]
+  fn schedules_over_the_frame_and_action_caps_are_refused() {
+    assert!(matches!(
+      plan(&[vec![wait(MAX_FRAMES_PER_CALL + 1)]]),
+      Err(ScheduleError::TooLong { .. })
+    ));
+    let many = vec![wait(1); MAX_ACTIONS + 1];
+    assert!(matches!(
+      plan(&[many]),
+      Err(ScheduleError::TooManyActions { count: 257 })
+    ));
+  }
+
+  #[test]
+  fn a_run_reports_presses_and_releases_by_frame() {
+    let mut engine = Engine::try_new(test_rom()).expect("valid test ROM");
+    let schedule = plan(&[
+      vec![tap(ButtonName::A, 3)],
+      vec![wait(1), tap(ButtonName::B, 2)],
+    ])
+    .expect("valid");
+    let run = run_plan(&mut engine, &schedule, None, None).expect("runs");
+    assert_eq!(run.frames, 3);
+    assert_eq!(run.stopped_by, "end");
+    assert_eq!(run.pressed.len(), 2);
+    assert_eq!((run.pressed[0].frame, run.pressed[0].buttons.clone()), (0, vec!["A"]));
+    assert_eq!((run.pressed[1].frame, run.pressed[1].buttons.clone()), (1, vec!["B"]));
+    // Both release at the end boundary, in one edge.
+    assert_eq!(run.released.len(), 1);
+    assert_eq!(
+      (run.released[0].frame, run.released[0].buttons.clone()),
+      (3, vec!["A", "B"])
+    );
+  }
+
+  #[test]
+  fn until_pc_stops_at_the_first_frame_boundary_that_matches() {
+    let mut probe = Engine::try_new(test_rom()).expect("valid test ROM");
+    run_one_frame(&mut probe);
+    let pc = probe.cpu_regs().pc();
+
+    let mut engine = Engine::try_new(test_rom()).expect("valid test ROM");
+    let schedule = plan(&[vec![wait(50)]]).expect("valid");
+    let run = run_plan(&mut engine, &schedule, Some(Until::Pc { pc }), None)
+      .expect("runs");
+    assert_eq!(run.frames, 1);
+    assert_eq!(run.stopped_by, "pc");
   }
 }
