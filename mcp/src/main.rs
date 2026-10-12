@@ -1,4 +1,4 @@
-//! `gamebot` — a headless MCP server that drives the `spelpojk` Game Boy core.
+//! `spelpojk-mcp` — a headless MCP server that drives the `spelpojk` Game Boy core.
 //!
 //! It exposes a deterministic, frame-addressable tool set to an AI agent so it
 //! can play games and hunt bugs:
@@ -198,8 +198,9 @@ struct StepUntilResult {
 
 #[derive(Deserialize, JsonSchema)]
 struct PressParams {
-  /// Button names to change (one or more). All are set to the same state.
-  buttons: Vec<String>,
+  /// Button name: Right, Left, Up, Down, A, B, Select or Start. For several
+  /// buttons at once, make parallel press calls.
+  button: String,
   /// `true` to press (hold down), `false` to release. With `hold_frames > 0`
   /// this pulses: apply the state, hold N frames, then flip it back.
   pressed: bool,
@@ -211,7 +212,7 @@ struct PressParams {
 
 #[derive(Serialize, JsonSchema)]
 struct PressResult {
-  buttons: Vec<String>,
+  button: String,
   pressed: bool,
   hold_frames: u32,
   frames_completed: u64,
@@ -480,25 +481,17 @@ impl GameBot {
     }))
   }
 
-  /// Press or release one or more buttons, optionally held for a number of
-  /// frames. Multiple buttons can be set at once (e.g. to hold D-pad + A).
+  /// Press or release one button, optionally held for a number of frames.
   #[tool(
     name = "press",
-    description = "Press or release one or more buttons, optionally held for N frames before flipping back. Deterministic frame grain."
+    description = "Press or release one button, optionally held for N frames before flipping back. Deterministic frame grain."
   )]
   async fn press(
     &self,
     params: Parameters<PressParams>,
   ) -> Result<Json<PressResult>, rmcp::ErrorData> {
     let p = params.0;
-    if p.buttons.is_empty() {
-      return Err(err("press requires at least one button"));
-    }
-    // Pre-resolve every name before touching the engine, so a typo in the
-    // last name can't leave earlier buttons half-applied.
-    let buttons: Result<Vec<Button>, String> =
-      p.buttons.iter().map(|s| button_from_name(s)).collect();
-    let buttons = buttons.map_err(err)?;
+    let button = button_from_name(&p.button).map_err(err)?;
 
     let mut state = self.state.lock().unwrap();
     let engine = state
@@ -506,17 +499,13 @@ impl GameBot {
       .as_mut()
       .ok_or_else(|| err("no game loaded; call start_game first"))?;
     // Apply the state, run the hold, then flip back.
-    for &button in &buttons {
-      engine.set_button_pressed(button, p.pressed);
-    }
+    engine.set_button_pressed(button, p.pressed);
     if p.hold_frames > 0 {
       run_frames(engine, p.hold_frames);
-      for &button in &buttons {
-        engine.set_button_pressed(button, !p.pressed);
-      }
+      engine.set_button_pressed(button, !p.pressed);
     }
     Ok(Json(PressResult {
-      buttons: p.buttons,
+      button: p.button,
       pressed: p.pressed,
       hold_frames: p.hold_frames,
       frames_completed: engine.frames_completed(),
@@ -849,7 +838,7 @@ impl ServerHandler for GameBot {
         .build(),
     )
     .with_server_info(rmcp::model::Implementation::new(
-      "gamebot",
+      "spelpojk",
       env!("CARGO_PKG_VERSION"),
     ))
   }

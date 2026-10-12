@@ -1,4 +1,4 @@
-//! End-to-end smoke test: spawn the `gamebot` binary, speak JSON-RPC over
+//! End-to-end smoke test: spawn the `spelpojk-mcp` binary, speak JSON-RPC over
 //! stdio, and drive every tool against a real ROM.
 //!
 //! Uses Blargg's `halt_bug.gb`: the core boots it, runs a handful of
@@ -27,12 +27,12 @@ struct Client {
 
 impl Client {
   fn spawn() -> Self {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_gamebot"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_spelpojk-mcp"))
       .stdin(Stdio::piped())
       .stdout(Stdio::piped())
       .stderr(Stdio::null())
       .spawn()
-      .expect("spawn gamebot");
+      .expect("spawn spelpojk-mcp");
     let out = BufReader::new(child.stdout.take().unwrap());
     Self {
       child,
@@ -67,8 +67,8 @@ impl Client {
       let n = self
         .out
         .read_line(&mut line)
-        .expect("read from gamebot stdout");
-      assert_ne!(n, 0, "gamebot closed stdout");
+        .expect("read from spelpojk-mcp stdout");
+      assert_ne!(n, 0, "spelpojk-mcp closed stdout");
       let v: Value =
         serde_json::from_str(line.trim()).expect("valid JSON-RPC line");
       if v.get("id").and_then(Value::as_u64) == Some(id) {
@@ -111,8 +111,8 @@ impl Client {
       let n = self
         .out
         .read_line(&mut line)
-        .expect("read from gamebot stdout");
-      assert_ne!(n, 0, "gamebot closed stdout");
+        .expect("read from spelpojk-mcp stdout");
+      assert_ne!(n, 0, "spelpojk-mcp closed stdout");
       let v: Value =
         serde_json::from_str(line.trim()).expect("valid JSON-RPC line");
       if v.get("id").and_then(Value::as_u64) == Some(id) {
@@ -147,7 +147,7 @@ fn drives_every_tool_over_stdio() {
       "clientInfo": {"name": "smoke", "version": "0"}
     }),
   );
-  assert_eq!(init["serverInfo"]["name"], "gamebot");
+  assert_eq!(init["serverInfo"]["name"], "spelpojk");
   c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
 
   // Every tool is advertised.
@@ -211,7 +211,7 @@ fn drives_every_tool_over_stdio() {
   // Input at frame grain, then a bounded run.
   c.call(
     "press",
-    json!({"buttons": ["a", "start"], "pressed": true, "hold_frames": 2}),
+    json!({"button": "start", "pressed": true, "hold_frames": 2}),
   );
   let until = c.call("step_until", json!({"max_frames": 5}));
   assert_eq!(until["reason"], "max_frames");
@@ -249,7 +249,7 @@ fn drives_every_tool_over_stdio() {
   assert_eq!(dump["pc"], 0x0100);
 
   // Recording writes a PNG per frame.
-  let rec_dir = std::env::temp_dir().join("mcp-gamebot-smoke-frames");
+  let rec_dir = std::env::temp_dir().join("mcp-spelpojk-smoke-frames");
   let rec = c.call("record", json!({"path": rec_dir, "frames": 3}));
   assert_eq!(rec["count"], 3);
   assert!(rec_dir.join("frame-0002.png").exists());

@@ -16,7 +16,7 @@ authors = ["Max Davidson <davidsonmax@gmail.com>"]
 license = "MIT"
 
 [[bin]]
-name = "gamebot"
+name = "spelpojk-mcp"
 path = "src/main.rs"
 
 [dependencies]
