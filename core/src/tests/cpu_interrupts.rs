@@ -168,6 +168,39 @@ fn halt_wake_services_with_ime() {
   assert_eq!(emu.read(0xFF0F) & 0x01, 0, "IF not acknowledged");
 }
 
+/// EI; HALT with an interrupt already pending: IME rises at the HALT, so
+/// HALT dispatches at once and must not leave the `halt` latch set. The
+/// old bug froze the CPU at the vector until the next interrupt.
+///
+/// The source is JOYPAD (vector $60), which no device raises, so nothing
+/// but the stuck halt could wake the CPU. VBLANK would not do: the PPU
+/// raises it within a frame, which masks the bug.
+#[test]
+fn halt_with_pending_ime1_dispatches_without_freezing() {
+  let mut rom = base_rom();
+  let (addr, code) = handler(0x60, 0xAA, 0xC000);
+  poke(&mut rom, addr, &code);
+  poke(
+    &mut rom,
+    0x0100,
+    &asm(&[
+      Instruction::LdRrN16(Reg16::SP, 0xDFF0),
+      Instruction::LdR8N(Reg8::A, 0x10),
+      Instruction::LdhStore(0x0F), // IF: JOYPAD
+      Instruction::LdhStore(0xFF), // IE: JOYPAD
+      Instruction::Ei,             // IME rises at the HALT below
+      Instruction::Halt,
+      Instruction::LdR8N(Reg8::A, 0xBB),
+      Instruction::LdA16R(0xC001),
+      Instruction::Jr(-2),
+    ]),
+  );
+  let mut emu = Engine::new(rom);
+  run(&mut emu, 3);
+  assert_eq!(emu.read(0xC000), 0xAA, "pending JOYPAD was not dispatched");
+  assert_eq!(emu.read(0xC001), 0xBB, "CPU stayed halted after dispatch");
+}
+
 /// HALT with IME=0 wakes on (IE & IF) but must not service. The handler
 /// writes a tripwire that must stay clear.
 #[test]

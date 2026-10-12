@@ -29,6 +29,10 @@ impl CPU {
       .find(|(flag, _)| pending.contains(*flag))
       .map_or((Interrupts::JOYPAD, 0x60), |&(flag, vector)| (flag, vector));
     bus.write(0xFF0F, iflag & !flag.bits());
+    // Dispatch leaves HALT: a HALT that dispatched at once (EI; HALT with
+    // the interrupt pending) would otherwise stay latched with nothing
+    // left to wake it.
+    self.halt = false;
     self.ime = false;
     self.ime_pending = false;
     let pc = self.pc;
