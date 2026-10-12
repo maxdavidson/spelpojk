@@ -66,12 +66,15 @@ fn save_into_reuses_the_callers_capacity() {
 
   let mut buf = Vec::new();
   emu.save_state().save_into(&mut buf).expect("encode");
-  let cap = buf.capacity();
   let len = buf.len();
+  let ptr = buf.as_ptr();
 
+  // Same-sized state into the same buffer: no reallocation, so the pointer
+  // is unchanged. (A capacity check alone cannot fail, since capacity never
+  // shrinks.)
   emu.save_state().save_into(&mut buf).expect("encode");
   assert_eq!(buf.len(), len);
-  assert!(buf.capacity() >= cap);
+  assert_eq!(buf.as_ptr(), ptr, "save_into reallocated the caller's buffer");
 }
 
 /// The envelope is what stops a buffer from some other source (or a

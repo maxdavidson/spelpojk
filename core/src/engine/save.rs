@@ -102,12 +102,12 @@ const SAVE_STATE_VERSION: u32 = 1;
 const ENVELOPE_LEN: usize = 12;
 
 impl SaveState {
-  /// Encode this state and append it to `out`.
+  /// Encode this state into `out`, replacing whatever it held.
   ///
-  /// Appending, rather than returning a fresh buffer, lets a frontend keep
-  /// one allocation across saves — a save state is roughly half a megabyte,
-  /// and the emulated frame rate makes per-save allocation measurable. The
-  /// `postcard` body extends the caller's `Vec` in place, so the buffer's
+  /// Reusing the caller's `Vec`, rather than returning a fresh buffer, lets a
+  /// frontend keep one allocation across saves — a save state is roughly half
+  /// a megabyte, and the emulated frame rate makes per-save allocation
+  /// measurable. The `postcard` body extends that `Vec` in place, so its
   /// capacity is reused and only grows when a state is larger than the
   /// previous one.
   ///
