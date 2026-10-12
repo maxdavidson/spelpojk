@@ -82,7 +82,7 @@ flags, an HBlank-pending latch). GDMA runs synchronously in the bus
 HBlank pacing is a rising-edge latch in the PPU (one block per visible-line
 mode-0 entry, not per tick inside it) that the engine drains, advancing source
 and destination sixteen bytes per block. Registers are CGB-only — DMG reads
-`$FF51-$FF55` as `$FF` and ignores writes. `tests/hdma.rs` (9 tests) covers
+`$FF51-$FF55` as `$FF` and ignores writes. `core/tests/hdma.rs` (9 tests) covers
 copy, source/destination selection, length encoding, ROM source, masking,
 DMG-ignore, HBlank pacing→completion, and manual termination. Real-game
 acceptance (Crystal intro screenshot) is deferred with phase 6 — it needs a
@@ -100,26 +100,19 @@ ch3 | ch4, read straight from the APU's per-channel 4-bit DACs; read-only,
 unmapped ($FF) on DMG. The bus routes `$FF76/$FF77` to a new `APU::pcm`;
 `mem` owns RP and primes the post-boot palette defaults (BGP `$FC`, OBP0/OBP1
 `$FF`) for both modes. OAM DMA source ranges were already covered by the
-instant-copy model (phase 2). `tests/small_regs.rs` (5 tests) covers the
+instant-copy model (phase 2). `core/tests/small_regs.rs` (5 tests) covers the
 palette defaults, RP echo/gating, PCM read-only/gating, and PCM tracking the
 ch2/ch4 DACs.
 
-### 6. Acceptance 🟡 in progress
+### 6. Acceptance ✅
 Vendor `cgb-acid2` + Blargg `cgb_sound`; full matrix (all DMG suites,
 dmg-acid2, new CGB suites) green. Stretch: mooneye CGB timing tests.
 
-Status: Blargg `cgb_sound` is vendored (`tests/roms/blargg/cgb_sound_singles/`,
-12 singles) and wired into `tests/blargg_cgb_sound.rs` on the shared Blargg
-harness (the ROMs carry the CGB-required header flag, so `Engine::new` boots
-them in CGB mode). **7/12 pass.** The five failures — `08-len ctr during
-power`, `09-wave read while on`, `10-wave trigger while on`, `11-regs after
-power`, `12-wave` — all probe *CGB-specific* APU behavior the DMG twins don't:
-the wider CGB wave-RAM access window and the channel-register state across
-power cycling. The APU is mode-agnostic today, so closing these needs a
-mode-aware APU (a scoped follow-up, tracked in the roadmap Blocked section).
-Quick mode-blind tweaks regressed `dmg_sound`, so they were reverted rather
-than traded away. `cgb-acid2` is a visual gate: vendored and dumped to a
-framebuffer image for human review (it reports no PASS/FAIL).
+Status: done. Blargg `cgb_sound` (12 singles, `core/tests/roms/blargg/cgb_sound_singles/`)
+is wired into `core/tests/blargg_cgb_sound.rs` on the shared Blargg harness, and
+all 12 pass. The five CGB-specific APU cases (wave-RAM access window, channel
+state across power cycles) needed a mode-aware APU, which is now in place.
+`cgb-acid2` is a pixel gate (`core/tests/cgb_acid2.rs`) and passes.
 
 ## Ordering rationale
 
