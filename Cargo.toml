@@ -12,6 +12,8 @@ nonstandard_style = "warn"
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
 must_use_candidate = "allow"
+# Use `module.rs` with a `module/` directory, not `module/mod.rs`.
+mod_module_files = "warn"
 
 # Cargo only reads profiles from the workspace root, so they live here.
 # Opt-level 1 halves the test suite's runtime (36s to 14s) with no change to
