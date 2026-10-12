@@ -212,9 +212,8 @@ fn drives_every_tool_over_stdio() {
     "input",
     &json!({"actions": [[{"button": "start", "frames": 2}]]}),
   );
-  assert_eq!(pressed["pressed"][0]["frame"], 0);
-  assert_eq!(pressed["pressed"][0]["buttons"][0], "Start");
-  assert_eq!(pressed["released"][0]["frame"], 2);
+  assert_eq!(pressed["frames"], 2);
+  assert_eq!(pressed["stopped_by"], "end");
   let bounded = c.call("input", &json!({"actions": [[{"frames": 5}]]}));
   assert_eq!(bounded["stopped_by"], "end");
   assert_eq!(bounded["frames"], 5);

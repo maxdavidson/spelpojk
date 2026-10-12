@@ -184,13 +184,9 @@ struct Resolved {
   frames: u32,
 }
 
-/// A validated schedule, ready to run.
+/// A validated schedule, ready to run: the buttons held on each frame.
 #[derive(Debug, PartialEq, Eq)]
 struct Plan {
-  /// Each lane's actions, with defaults applied.
-  lanes: Vec<Vec<Resolved>>,
-  /// Each lane's length in frames.
-  lane_frames: Vec<u32>,
   /// Buttons held on each frame of the schedule, as a mask: bit `i` is
   /// `ALL_BUTTONS[i]`. The schedule's duration is this vector's length.
   masks: Vec<u8>,
@@ -205,8 +201,7 @@ fn plan(actions: &[Vec<Action>]) -> Result<Plan, ScheduleError> {
   if count > MAX_ACTIONS {
     return Err(ScheduleError::TooManyActions { count });
   }
-  let mut lanes = Vec::with_capacity(actions.len());
-  let mut lane_frames = Vec::with_capacity(actions.len());
+  let mut lanes: Vec<Vec<Resolved>> = Vec::with_capacity(actions.len());
   for (lane_index, lane) in actions.iter().enumerate() {
     if lane.is_empty() {
       return Err(ScheduleError::EmptyLane { lane: lane_index });
@@ -241,15 +236,16 @@ fn plan(actions: &[Vec<Action>]) -> Result<Plan, ScheduleError> {
     if total > u64::from(MAX_FRAMES_PER_CALL) {
       return Err(ScheduleError::TooLong { frames: total });
     }
-    lane_frames.push(
-      u32::try_from(total).expect("lane length checked against the frame cap"),
-    );
     lanes.push(resolved);
   }
 
-  // Paint each lane onto the frame mask, from its own cursor. The schedule
-  // is as long as its longest lane.
-  let duration = lane_frames.iter().copied().max().unwrap_or(0) as usize;
+  // Paint each lane onto the frame mask from its own cursor. Lanes start
+  // together at frame 0, so the schedule is as long as its longest lane.
+  let duration = lanes
+    .iter()
+    .map(|lane| lane.iter().map(|a| a.frames as usize).sum::<usize>())
+    .max()
+    .unwrap_or(0);
   let mut masks = vec![0u8; duration];
   for lane in &lanes {
     let mut cursor = 0usize;
@@ -264,29 +260,7 @@ fn plan(actions: &[Vec<Action>]) -> Result<Plan, ScheduleError> {
       cursor += frames;
     }
   }
-  Ok(Plan {
-    lanes,
-    lane_frames,
-    masks,
-  })
-}
-
-/// A set of buttons changing state on one frame boundary.
-#[derive(Serialize, JsonSchema)]
-struct Edge {
-  /// Frame boundary within this call: 0 is before the first frame.
-  frame: u32,
-  /// Buttons that changed state at this boundary, in the schema's spelling.
-  buttons: Vec<&'static str>,
-}
-
-/// One action as it ran, with defaults filled in.
-#[derive(Serialize, JsonSchema)]
-struct ResolvedAction {
-  /// Button held, or null for a wait.
-  button: Option<&'static str>,
-  /// Frames the action occupies.
-  frames: u32,
+  Ok(Plan { masks })
 }
 
 /// Apply the buttons that differ between `held` and `want`. Only changed bits
@@ -298,38 +272,6 @@ fn apply_buttons(engine: &mut Engine, held: u8, want: u8) {
     if changed & bit != 0 {
       engine.set_button_pressed(*button, want & bit != 0);
     }
-  }
-}
-
-/// Record which buttons went down and up at one boundary.
-fn record_edges(
-  frame: u32,
-  held: u8,
-  want: u8,
-  pressed: &mut Vec<Edge>,
-  released: &mut Vec<Edge>,
-) {
-  let names = |mask: u8| -> Vec<&'static str> {
-    ALL_BUTTONS
-      .iter()
-      .enumerate()
-      .filter(|(index, _)| mask & (1u8 << index) != 0)
-      .map(|(_, button)| button_name(*button))
-      .collect()
-  };
-  let down = want & !held;
-  let up = held & !want;
-  if down != 0 {
-    pressed.push(Edge {
-      frame,
-      buttons: names(down),
-    });
-  }
-  if up != 0 {
-    released.push(Edge {
-      frame,
-      buttons: names(up),
-    });
   }
 }
 
@@ -351,8 +293,6 @@ struct Run {
   frames: u32,
   stopped_by: &'static str,
   lcd_off_frames: u32,
-  pressed: Vec<Edge>,
-  released: Vec<Edge>,
 }
 
 /// Run a plan on one engine. Before each frame the buttons for that frame are
@@ -366,13 +306,10 @@ fn run_plan(
 ) -> Result<Run, rmcp::ErrorData> {
   let magic_base = engine.debug_magic_breakpoints();
   let mut held = 0u8;
-  let mut pressed = Vec::new();
-  let mut released = Vec::new();
   let mut lcd_off_frames = 0u32;
   let mut frames = 0u32;
   let mut stopped_by = "end";
   for (frame, &want) in (0u32..).zip(&plan.masks) {
-    record_edges(frame, held, want, &mut pressed, &mut released);
     apply_buttons(engine, held, want);
     held = want;
     if !run_one_frame(engine) {
@@ -399,16 +336,11 @@ fn run_plan(
       _ => {}
     }
   }
-  if held != 0 {
-    record_edges(frames, held, 0, &mut pressed, &mut released);
-    apply_buttons(engine, held, 0);
-  }
+  apply_buttons(engine, held, 0);
   Ok(Run {
     frames,
     stopped_by,
     lcd_off_frames,
-    pressed,
-    released,
   })
 }
 
@@ -753,24 +685,16 @@ struct InputParams {
 
 #[derive(Serialize, JsonSchema)]
 struct InputResult {
-  /// Frames this call ran: the schedule's length, or fewer if `until` stopped it.
+  /// Frames run by this call: the schedule's length, or fewer if `until` stopped it.
   frames: u32,
   /// Why the call ended: `end` (the schedule finished), `pc`, or `magic`.
   stopped_by: String,
-  /// Each lane's length in frames, in lane order.
-  lane_frames: Vec<u32>,
-  /// The actions as they ran, with defaults filled in, lane by lane.
-  actions: Vec<Vec<ResolvedAction>>,
   /// The engine's completed-frame counter after the call. It moves only for
   /// frames run with the LCD on, so it advances by `frames - lcd_off_frames`.
   frames_completed: u64,
   /// Frames run with the LCD off. Each is spent as one frame's worth of cycles
   /// but does not advance `frames_completed`.
   lcd_off_frames: u32,
-  /// Button presses across all lanes, in frame order.
-  pressed: Vec<Edge>,
-  /// Button releases across all lanes, in frame order.
-  released: Vec<Edge>,
 }
 
 // ---- Session plumbing -------------------------------------------------------
@@ -965,7 +889,7 @@ impl GameBot {
   /// emulator: every frame runs here.
   #[tool(
     name = "input",
-    description = "Play a schedule of button presses; the only tool that advances the emulator. `actions` is a list of lanes, each a list of actions run in order; lanes run at the same time from frame 0, so a sequence of presses belongs in one lane, and lanes are for things that happen together. An action holds `button` for `frames` (default 6, about 100 ms), or waits when `button` is omitted. The schedule's length is its longest lane, at most 10,000 frames. Two adjacent presses of the same button in one lane are an error: put a wait between them. `until` stops early at a PC or a magic breakpoint; `capture` writes a PNG per frame. Returns `frames` run (the time that passed), the button presses and releases by frame, each action as it ran, and why the call stopped. `frames_completed` moves only for frames with the LCD on; `lcd_off_frames` counts the rest."
+    description = "Play a schedule of button presses; the only tool that advances the emulator. `actions` is a list of lanes, each a list of actions run in order; lanes run at the same time from frame 0, so a sequence of presses belongs in one lane, and lanes are for things that happen together. An action holds `button` for `frames` (default 6, about 100 ms), or waits when `button` is omitted. The schedule's length is its longest lane, at most 10,000 frames. Two adjacent presses of the same button in one lane are an error: put a wait between them. `until` stops early at a PC or a magic breakpoint; `capture` writes a PNG per frame. Returns `frames` run, why the call stopped, and the frame counters. `frames_completed` moves only for frames with the LCD on; `lcd_off_frames` counts the rest."
   )]
   fn input(
     &self,
@@ -983,28 +907,11 @@ impl GameBot {
     }
     self.with_session(&p.sid, |s| {
       let run = run_plan(&mut s.engine, &schedule, p.until, capture)?;
-      let actions = schedule
-        .lanes
-        .iter()
-        .map(|lane| {
-          lane
-            .iter()
-            .map(|action| ResolvedAction {
-              button: action.button.map(button_name),
-              frames: action.frames,
-            })
-            .collect()
-        })
-        .collect();
       Ok(Json(InputResult {
         frames: run.frames,
         stopped_by: run.stopped_by.to_string(),
-        lane_frames: schedule.lane_frames.clone(),
-        actions,
         frames_completed: s.engine.frames_completed(),
         lcd_off_frames: run.lcd_off_frames,
-        pressed: run.pressed,
-        released: run.released,
       }))
     })
   }
@@ -1430,7 +1337,6 @@ mod tests {
       tap(ButtonName::B, 1),
     ]])
     .expect("valid schedule");
-    assert_eq!(schedule.lane_frames, vec![6]);
     let (a, b) = (bit(Button::A), bit(Button::B));
     assert_eq!(schedule.masks, vec![a, a, a, 0, 0, b]);
   }
@@ -1443,7 +1349,6 @@ mod tests {
     ])
     .expect("valid schedule");
     let (r, b, a) = (bit(Button::Right), bit(Button::B), bit(Button::A));
-    assert_eq!(schedule.lane_frames, vec![4, 4]);
     assert_eq!(schedule.masks, vec![r | b, r | b, r | a, r | a]);
   }
 
@@ -1518,7 +1423,7 @@ mod tests {
   }
 
   #[test]
-  fn a_run_reports_presses_and_releases_by_frame() {
+  fn a_run_counts_frames_and_says_why_it_ended() {
     let mut engine = Engine::try_new(test_rom()).expect("valid test ROM");
     let schedule = plan(&[
       vec![tap(ButtonName::A, 3)],
@@ -1528,15 +1433,6 @@ mod tests {
     let run = run_plan(&mut engine, &schedule, None, None).expect("runs");
     assert_eq!(run.frames, 3);
     assert_eq!(run.stopped_by, "end");
-    assert_eq!(run.pressed.len(), 2);
-    assert_eq!((run.pressed[0].frame, run.pressed[0].buttons.clone()), (0, vec!["A"]));
-    assert_eq!((run.pressed[1].frame, run.pressed[1].buttons.clone()), (1, vec!["B"]));
-    // Both release at the end boundary, in one edge.
-    assert_eq!(run.released.len(), 1);
-    assert_eq!(
-      (run.released[0].frame, run.released[0].buttons.clone()),
-      (3, vec!["A", "B"])
-    );
   }
 
   #[test]
