@@ -706,7 +706,8 @@ impl Instruction {
     match self {
       Instruction::Nop => [0x00].into(),
       Instruction::Halt => [0x76].into(),
-      Instruction::Stop => [0x10].into(),
+      // STOP is two bytes: the opcode and its padding byte.
+      Instruction::Stop => [0x10, 0x00].into(),
       Instruction::Reti => [0xD9].into(),
       Instruction::Di => [0xF3].into(),
       Instruction::Ei => [0xFB].into(),
@@ -899,8 +900,7 @@ mod tests {
     assert_eq!(JP_LEN, 3);
     assert_eq!(Instruction::decode(0x3E, [1, 0]).size(), 2);
     assert_eq!(Instruction::decode(0xC3, [0, 0]).size(), 3);
-    // STOP is 1 byte per the opcode reference (the two trailing bytes on
-    // real hardware are not counted).
+    // STOP is two bytes: the opcode and a padding byte (Pan Docs "STOP").
     assert_eq!(Instruction::decode(0x10, [0, 0]).size(), 2);
     assert_eq!(Instruction::decode(0xCB, [0, 0]).size(), 2);
     assert_eq!(Instruction::decode(0xE8, [1, 0]).size(), 2);
