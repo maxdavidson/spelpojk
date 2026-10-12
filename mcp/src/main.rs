@@ -149,6 +149,17 @@ struct Session {
   states: HashMap<String, Vec<u8>>,
 }
 
+/// Whether a save of `new_len` bytes under `key` keeps the session within its
+/// budget. Re-saving an existing key replaces it, so its old size is not counted.
+fn state_fits(states: &HashMap<String, Vec<u8>>, key: &str, new_len: usize) -> bool {
+  let others: usize = states
+    .iter()
+    .filter(|(k, _)| k.as_str() != key)
+    .map(|(_, v)| v.len())
+    .sum();
+  others + new_len <= MAX_STATE_BYTES
+}
+
 impl Session {
   fn state_bytes(&self) -> usize {
     self.states.values().map(Vec::len).sum()
@@ -701,11 +712,12 @@ impl GameBot {
 
     std::fs::create_dir_all(&p.path)
       .map_err(|e| err(format!("mkdir {}: {e}", p.path)))?;
-    // The session lock is held for the whole run so no other call on this
-    // session interleaves between recorded frames.
-    self.with_session(&p.sid, |s| {
-      let mut count = 0u32;
-      for _ in 0..p.frames {
+    // The session lock covers one frame at a time: the frame is copied out
+    // under it, then encoded and written with no lock held, so other calls on
+    // this session can run between recorded frames.
+    let mut count = 0u32;
+    for _ in 0..p.frames {
+      let frame = self.with_session(&p.sid, |s| {
         for &b in &held {
           s.engine.set_button_pressed(b, true);
         }
@@ -713,17 +725,18 @@ impl GameBot {
         for &b in &held {
           s.engine.set_button_pressed(b, false);
         }
-        let png = framebuffer_to_png(s.engine.completed_frame()).map_err(err)?;
-        let frame_path = format!("{}/frame-{:04}.png", p.path, count);
-        std::fs::write(&frame_path, &png)
-          .map_err(|e| err(format!("write {frame_path}: {e}")))?;
-        count += 1;
-      }
-      Ok(Json(RecordResult {
-        dir: p.path.clone(),
-        count,
-      }))
-    })
+        Ok(s.engine.completed_frame().to_vec())
+      })?;
+      let png = framebuffer_to_png(&frame).map_err(err)?;
+      let frame_path = format!("{}/frame-{:04}.png", p.path, count);
+      std::fs::write(&frame_path, &png)
+        .map_err(|e| err(format!("write {frame_path}: {e}")))?;
+      count += 1;
+    }
+    Ok(Json(RecordResult {
+      dir: p.path.clone(),
+      count,
+    }))
   }
 
   /// Peek a range of the address space through the bus: WRAM, VRAM, OAM,
@@ -818,14 +831,7 @@ impl GameBot {
         .save_into(&mut bytes)
         .map_err(|e| err(format!("encode save state: {e}")))?;
       let new_len = bytes.len();
-      // Re-saving an existing key replaces it, so don't count it twice.
-      let others: usize = s
-        .states
-        .iter()
-        .filter(|(k, _)| k.as_str() != p.key.as_str())
-        .map(|(_, v)| v.len())
-        .sum();
-      if others + new_len > MAX_STATE_BYTES {
+      if !state_fits(&s.states, &p.key, new_len) {
         return Err(err(format!(
           "save-state budget of {} MiB reached for this session; reuse a key or close_session",
           MAX_STATE_BYTES >> 20
@@ -1051,4 +1057,58 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
       Ok::<(), Box<dyn std::error::Error>>(())
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// A 32 KiB ROM the header validator accepts: mapper None, no RAM, valid
+  /// header checksum.
+  fn test_rom() -> Vec<u8> {
+    let mut rom = vec![0u8; 32 * 1024];
+    rom[0x0143] = 0xC0; // CGB required
+    rom[0x0147] = 0x00; // mapper None
+    rom[0x0148] = 0x00; // 32 KiB
+    rom[0x0149] = 0x00; // no RAM
+    let mut checksum: u8 = 0;
+    for &b in &rom[0x0134..=0x014C] {
+      checksum = checksum.wrapping_sub(b).wrapping_sub(1);
+    }
+    rom[0x014D] = checksum;
+    rom
+  }
+
+  fn session() -> Session {
+    let rom = test_rom();
+    Session {
+      engine: Engine::try_new(rom.clone()).expect("valid test ROM"),
+      rom,
+      states: HashMap::new(),
+    }
+  }
+
+  #[test]
+  fn session_limit_refuses_the_ninth() {
+    let bot = GameBot {
+      registry: Mutex::new(Registry::default()),
+    };
+    for i in 0..MAX_SESSIONS {
+      bot.install(&format!("s{i}"), session()).expect("within the limit");
+    }
+    assert!(bot.install("one-too-many", session()).is_err());
+    // Replacing an existing session is not a new session, so it still works.
+    bot.install("s0", session()).expect("replace is allowed at the limit");
+  }
+
+  #[test]
+  fn state_budget_counts_other_keys_but_not_the_one_replaced() {
+    let mut states = HashMap::new();
+    states.insert("a".to_string(), vec![0u8; MAX_STATE_BYTES - 10]);
+    // Another key that fills the budget leaves no room for a new key.
+    assert!(!state_fits(&states, "b", 11));
+    assert!(state_fits(&states, "b", 10));
+    // Re-saving "a" replaces it, so its old bytes are free.
+    assert!(state_fits(&states, "a", MAX_STATE_BYTES));
+  }
 }
