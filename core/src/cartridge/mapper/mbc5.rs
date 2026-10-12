@@ -90,7 +90,7 @@ impl Mapper for Mbc5 {
     }
   }
 
-  fn debug_state(&self) -> super::MapperState {
+  fn debug_state(&self, _rom: &[u8]) -> super::MapperState {
     super::MapperState {
       rom_bank: self.rom_bank(),
       // Raw RAM-bank register. The effective bank depends on the cart's RAM

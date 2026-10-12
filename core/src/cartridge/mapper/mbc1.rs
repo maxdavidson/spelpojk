@@ -129,9 +129,9 @@ impl Mapper for Mbc1 {
     }
   }
 
-  fn debug_state(&self) -> super::MapperState {
+  fn debug_state(&self, rom: &[u8]) -> super::MapperState {
     super::MapperState {
-      rom_bank: self.upper_bank(),
+      rom_bank: self.upper_bank() & Self::bank_mask(rom),
       // Effective RAM bank (mode-gated), matching `ram_index`.
       ram_bank: Some(if self.ram_mode { self.bank2 } else { 0 }),
       ram_enabled: self.ram_enabled,
@@ -230,6 +230,15 @@ mod tests {
       rom[file],
       "high=1 low=0 must map to bank 0x21"
     );
+  }
+
+  #[test]
+  fn debug_bank_matches_the_bank_reads_use() {
+    // Bank 4 on a 64 KiB cart reads bank 0, so the readout must say 0 too.
+    let rom = test_rom();
+    let mut m = Mbc1::default();
+    m.write_rom(0x2000, 0x04);
+    assert_eq!(m.debug_state(&rom).rom_bank(), 0);
   }
 
   #[test]

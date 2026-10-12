@@ -22,7 +22,7 @@ impl Mapper for NoneMapper {
     }
   }
 
-  fn debug_state(&self) -> super::MapperState {
+  fn debug_state(&self, _rom: &[u8]) -> super::MapperState {
     super::MapperState {
       rom_bank: 1,
       ram_bank: None,

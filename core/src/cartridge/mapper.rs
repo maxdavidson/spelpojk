@@ -95,7 +95,7 @@ pub trait Mapper {
   fn write_rom(&mut self, offset: u16, value: u8);
 
   /// Live bank selection snapshot (see [`MapperState`]).
-  fn debug_state(&self) -> MapperState;
+  fn debug_state(&self, rom: &[u8]) -> MapperState;
 
   /// Write to RAM at the given offset
   fn write_ram(&mut self, ram: &mut [u8], offset: u16, value: u8);

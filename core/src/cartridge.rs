@@ -155,7 +155,7 @@ impl Cartridge<'_> {
 
   /// Live mapper bank selection for debuggers (see [`MapperState`]).
   pub fn debug_state(&self) -> MapperState {
-    self.mapper.debug_state()
+    self.mapper.debug_state(&self.rom)
   }
 
   /// Install the wall clock driving MBC3's RTC (hosts with their own
