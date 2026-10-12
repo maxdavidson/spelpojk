@@ -2,9 +2,10 @@
 //!
 //! Design notes for the JS side:
 //! - The core is panic-free across this API: construction validates the
-//!   ROM header and returns an error string instead of panicking.
-//! - Video is BGR555 words; use [`Engine::copy_frame_bgr555`] into a
-//!   `Uint16Array` over wasm memory, or [`Engine::frame_rgba`] for a
+//!   ROM header and returns a [`WasmError`] (an `Error` in JS) instead of
+//!   panicking.
+//! - Video is BGR555 words; use [`Engine::copy_completed_frame_bgr555`] into a
+//!   `Uint16Array` over wasm memory, or [`Engine::completed_frame_rgba`] for a
 //!   freshly allocated RGBA copy.
 //! - Audio is 44.1 kHz stereo `i16` (L,R interleaved) via
 //!   [`Engine::take_audio`]; drain it once per emulated frame (~735
@@ -13,7 +14,7 @@
 //!   [`Engine::audio_frames_available`] + [`Engine::copy_audio_stereo`]
 //!   + [`Engine::consume_audio`] instead: one host copy, zero core churn.
 //! - Time: the MBC3 real-time clock reads the browser's own wall clock via
-//!   `Date::now()` (see [`JsClock`]), so RTC games keep real time with no
+//!   `Date::now()` (see `JsClock`), so RTC games keep real time with no
 //!   frontend involvement.
 //! - Battery RAM travels as plain bytes ([`Engine::save_battery`],
 //!   [`Engine::load_battery`]); persistence (`IndexedDB`,
@@ -167,7 +168,7 @@ impl Engine {
     rgba
   }
 
-  /// Press or release a button by index (see [`BUTTONS`]).
+  /// Press or release a button by index (see `BUTTONS`).
   pub fn set_button(&mut self, button: u8, pressed: bool) {
     if let Some(b) = BUTTONS.get(usize::from(button)) {
       self.inner.set_button_pressed(*b, pressed);
