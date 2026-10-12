@@ -37,24 +37,7 @@ impl Engine {
       // HDMA HBlank pacing: drain one sixteen-byte block the PPU entered.
       // The engine does it, not the PPU, so the source may be ROM/SRAM
       // (the bus, which the PPU lacks). One block per detected HBlank.
-      if mem.hdma_hblank_pending() {
-        mem.clear_hdma_hblank_pending();
-        // Advance the source and destination by one block each drain, so a
-        // multi-block run copies contiguous regions rather than overwriting
-        // the same sixteen bytes.
-        let (src, dst) = mem.hdma_block();
-        // Overflow past VRAM stops the transfer early (Pan Docs).
-        if dst.wrapping_add(16) > 0xA000 {
-          mem.finish_gdma();
-        } else {
-          for j in 0..16u16 {
-            let byte = Bus::new(joypad, apu, timer, serial, cartridge, mem)
-              .read(src.wrapping_add(j));
-            mem.write(dst.wrapping_add(j), byte);
-          }
-          mem.advance_hdma_block();
-        }
-      }
+      drain_hdma_block(joypad, apu, timer, serial, cartridge, mem);
 
       cycles_advanced += u64::from(t.0);
     }
@@ -225,20 +208,7 @@ impl Engine {
       serial.tick(t.cpu_scaled(speed), mem);
       ppu.tick(t, mem);
 
-      if mem.hdma_hblank_pending() {
-        mem.clear_hdma_hblank_pending();
-        let (src, dst) = mem.hdma_block();
-        if dst.wrapping_add(16) > 0xA000 {
-          mem.finish_gdma();
-        } else {
-          for j in 0..16u16 {
-            let byte = Bus::new(joypad, apu, timer, serial, cartridge, mem)
-              .read(src.wrapping_add(j));
-            mem.write(dst.wrapping_add(j), byte);
-          }
-          mem.advance_hdma_block();
-        }
-      }
+      drain_hdma_block(joypad, apu, timer, serial, cartridge, mem);
 
       run += u64::from(t.0);
       if ppu.vblanks() == target {
@@ -247,4 +217,34 @@ impl Engine {
     }
     run
   }
+}
+
+/// Copy one HBlank DMA block when the PPU has entered HBlank. The copy runs
+/// through the bus so the source may be ROM or SRAM, which `Memory` alone
+/// cannot reach. Advancing by one block per drain lets a multi-block run copy
+/// contiguous regions rather than overwriting the same sixteen bytes. Overflow
+/// past VRAM stops the transfer early (Pan Docs).
+fn drain_hdma_block(
+  joypad: &mut Joypad,
+  apu: &mut APU,
+  timer: &mut Timer,
+  serial: &mut Serial,
+  cartridge: &mut Cartridge<'static>,
+  mem: &mut Memory,
+) {
+  if !mem.hdma_hblank_pending() {
+    return;
+  }
+  mem.clear_hdma_hblank_pending();
+  let (src, dst) = mem.hdma_block();
+  if dst.wrapping_add(16) > 0xA000 {
+    mem.finish_gdma();
+    return;
+  }
+  for j in 0..16u16 {
+    let byte =
+      Bus::new(joypad, apu, timer, serial, cartridge, mem).read(src.wrapping_add(j));
+    mem.write(dst.wrapping_add(j), byte);
+  }
+  mem.advance_hdma_block();
 }
