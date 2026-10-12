@@ -42,6 +42,5 @@ pub use cpu::CpuRegs;
 pub use engine::{
   Engine, EngineOptions, SaveState, SaveStateError, SystemMode,
 };
-pub use instr::{Disassembly, disassemble};
 pub use joypad::Button;
 pub use ppu::DMG_GRAY;

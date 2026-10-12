@@ -3,7 +3,7 @@
 //! `Instruction` is the single source of truth for what an opcode means:
 //! the CPU executes it, and `Display` renders its canonical mnemonic.
 //! Because both derive from the same decoded value, the executor and the
-//! disassembler can never drift apart.
+//! mnemonic text can never drift apart.
 //!
 //! `decode` is exhaustive over all 256 base opcodes (and the 256 CB
 //! sub-opcodes) — there is no catch-all arm, so a missing mapping is a
@@ -936,33 +936,3 @@ mod tests {
   }
 }
 
-/// One decoded instruction as a debugger shows it: its text and length.
-pub struct Disassembly {
-  text: String,
-  size: u8,
-}
-
-impl Disassembly {
-  /// The mnemonic and operands, e.g. `LD A,$12`.
-  #[must_use]
-  pub fn text(&self) -> &str {
-    &self.text
-  }
-
-  /// Bytes the instruction occupies, opcode included.
-  #[must_use]
-  pub fn size(&self) -> u8 {
-    self.size
-  }
-}
-
-/// Decode the instruction at the start of `bytes`: the opcode followed by up
-/// to two operand bytes. Bytes past the instruction's length are ignored.
-#[must_use]
-pub fn disassemble(bytes: [u8; 3]) -> Disassembly {
-  let instr = Instruction::decode(bytes[0], [bytes[1], bytes[2]]);
-  Disassembly {
-    text: instr.to_string(),
-    size: instr.size(),
-  }
-}
