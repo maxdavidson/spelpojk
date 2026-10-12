@@ -141,6 +141,8 @@ impl Cartridge<'_> {
     };
     let n = ram.len().min(ram_len);
     self.ram[..n].copy_from_slice(&ram[..n]);
+    // A short file zero-fills the rest, as the docs promise.
+    self.ram[n..].fill(0);
   }
 
   /// Rumble motor state: true only on RUMBLE-header carts whose mapper
