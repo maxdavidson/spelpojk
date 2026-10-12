@@ -98,16 +98,18 @@ fn button_from_name(name: &str) -> Result<Button, String> {
   }
 }
 
-/// Advance exactly `frames` completed frames. Each frame runs to its vblank
-/// boundary (correct under CGB double speed); with the LCD off no vblanks
-/// fire, so the remaining budget is spent as plain cycles to keep the CPU
-/// (e.g. a map-load fade) progressing.
+/// Advance `frames` frames of emulated time. With the LCD on, each frame runs
+/// to its vblank boundary (correct under CGB double speed) and completes one
+/// frame. With the LCD off no vblank ever fires, so each frame is spent as
+/// plain cycles (one frame's worth) to keep the CPU (e.g. a map-load fade)
+/// progressing; `frames_completed` does not move in that case.
 fn run_frames(engine: &mut Engine, frames: u32) {
   for _ in 0..frames {
-    let before = engine.frames_completed();
-    let ran = engine.tick_to_vblank(VBLANK_BUDGET);
-    if engine.frames_completed() == before {
-      engine.tick_cycles(VBLANK_BUDGET.saturating_sub(ran));
+    // LCDC bit 7 is the LCD enable.
+    if engine.read(0xFF40) & 0x80 == 0 {
+      engine.tick_cycles(FRAME_CYCLES);
+    } else {
+      engine.tick_to_vblank(VBLANK_BUDGET);
     }
   }
 }
@@ -612,6 +614,10 @@ impl GameBot {
       let magic_base = engine.debug_magic_breakpoints();
       let mut ran = 0u32;
       let reason = loop {
+        // Checked before running, so `max_frames: 0` runs nothing.
+        if ran >= p.max_frames {
+          break "max_frames";
+        }
         run_frames(engine, 1);
         ran += 1;
         let pc = engine.cpu_regs().pc();
@@ -620,9 +626,6 @@ impl GameBot {
         }
         if p.pc_equals == Some(pc) {
           break "pc";
-        }
-        if ran >= p.max_frames {
-          break "max_frames";
         }
       };
       Ok(Json(StepUntilResult {
