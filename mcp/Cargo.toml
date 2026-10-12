@@ -5,8 +5,8 @@
 #
 # The server runs headless over stdio, so it works as an MCP client's tool
 # source without any display. State (the live engine + keyed save states) lives
-# in one Arc<Mutex<>> shared across tool calls; tool bodies never await while
-# holding that lock, so there is no deadlock or data race.
+# in one Rc<RefCell<>> graph owned by a single-threaded runtime; tool bodies
+# never await while borrowing a session, so no borrow spans a yield point.
 [package]
 name = "spelpojk-mcp"
 version = "0.0.0"
@@ -19,6 +19,9 @@ license = "MIT"
 name = "spelpojk-mcp"
 path = "src/main.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 spelpojk = { path = "../core" }
 # server + macros for the #[tool] system, schemars for JSON Schema tool defs,
@@ -27,7 +30,6 @@ rmcp = { version = "3.5.1", features = ["server", "macros", "schemars", "transpo
 tokio = { version = "1", features = ["rt", "macros", "io-util", "sync"] }
 # PNG encoding for screenshots/recorded frame sequences.
 png = "0.17"
-base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 schemars = "1"
 

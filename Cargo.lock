@@ -3085,7 +3085,6 @@ dependencies = [
 name = "spelpojk-mcp"
 version = "0.0.0"
 dependencies = [
- "base64 0.22.1",
  "png",
  "rmcp",
  "schemars",

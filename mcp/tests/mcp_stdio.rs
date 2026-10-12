@@ -41,8 +41,8 @@ impl Client {
     }
   }
 
-  fn send(&mut self, msg: Value) {
-    let mut line = serde_json::to_string(&msg).unwrap();
+  fn send(&mut self, msg: &Value) {
+    let mut line = serde_json::to_string(msg).unwrap();
     line.push('\n');
     self
       .child
@@ -56,11 +56,11 @@ impl Client {
 
   /// Send a request and return the `result` of the matching response,
   /// skipping notifications.
-  fn request(&mut self, method: &str, params: Value) -> Value {
+  fn request(&mut self, method: &str, params: &Value) -> Value {
     let id = self.next_id;
     self.next_id += 1;
     self.send(
-      json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+      &json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
     );
     loop {
       let mut line = String::new();
@@ -79,9 +79,9 @@ impl Client {
   }
 
   /// Call a tool and parse its first content item as JSON.
-  fn call(&mut self, name: &str, arguments: Value) -> Value {
-    let result =
-      self.request("tools/call", json!({"name": name, "arguments": arguments}));
+  fn call(&mut self, name: &str, arguments: &Value) -> Value {
+    let result = self
+      .request("tools/call", &json!({"name": name, "arguments": arguments}));
     assert!(
       result.get("isError").and_then(Value::as_bool) != Some(true),
       "tool {name} failed: {result}"
@@ -91,9 +91,9 @@ impl Client {
   }
 
   /// Call a tool whose result content is plain text (not JSON).
-  fn call_text(&mut self, name: &str, arguments: Value) -> String {
-    let result =
-      self.request("tools/call", json!({"name": name, "arguments": arguments}));
+  fn call_text(&mut self, name: &str, arguments: &Value) -> String {
+    let result = self
+      .request("tools/call", &json!({"name": name, "arguments": arguments}));
     assert!(
       result.get("isError").and_then(Value::as_bool) != Some(true),
       "tool {name} failed: {result}"
@@ -102,10 +102,10 @@ impl Client {
   }
 
   /// Call a tool expected to fail with a JSON-RPC error; returns the message.
-  fn call_expect_error(&mut self, name: &str, arguments: Value) -> String {
+  fn call_expect_error(&mut self, name: &str, arguments: &Value) -> String {
     let id = self.next_id;
     self.next_id += 1;
-    self.send(json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": arguments}}));
+    self.send(&json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": arguments}}));
     loop {
       let mut line = String::new();
       let n = self
@@ -141,17 +141,17 @@ fn drives_every_tool_over_stdio() {
   // Handshake.
   let init = c.request(
     "initialize",
-    json!({
+    &json!({
       "protocolVersion": "2025-03-26",
       "capabilities": {},
       "clientInfo": {"name": "smoke", "version": "0"}
     }),
   );
   assert_eq!(init["serverInfo"]["name"], "spelpojk");
-  c.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+  c.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
 
   // Every tool is advertised.
-  let tools = c.request("tools/list", json!({}));
+  let tools = c.request("tools/list", &json!({}));
   let names: Vec<&str> = tools["tools"]
     .as_array()
     .unwrap()
@@ -184,73 +184,70 @@ fn drives_every_tool_over_stdio() {
   }
 
   // Boot the ROM.
-  let started = c.call("start_game", json!({"rom": rom}));
+  let started = c.call("start_game", &json!({"rom": rom}));
   assert_eq!(started["mode"], "Cgb");
   assert_eq!(started["mapper"], "MBC1");
 
   // Step: the core advances frames while the LCD is on (halt_bug.gb runs
   // ~4 frames, then switches the LCD off as its own test design).
-  let stepped = c.call("step", json!({"frames": 10}));
+  let stepped = c.call("step", &json!({"frames": 10}));
   assert!(
     stepped["frames_completed"].as_u64().unwrap() >= 4,
     "step: {stepped}"
   );
 
   // Serial drains cleanly (this ROM emits nothing).
-  let serial = c.call("serial", json!({}));
+  let serial = c.call("serial", &json!({}));
   assert_eq!(serial["bytes"], 0);
 
   // Poke through the bus, peek it back.
   c.call(
     "write_memory",
-    json!({"address": 0xC000, "data": [0x2A, 0xFF]}),
+    &json!({"address": 0xC000, "data": [0x2A, 0xFF]}),
   );
-  let read = c.call("read_memory", json!({"address": 0xC000, "length": 2}));
+  let read = c.call("read_memory", &json!({"address": 0xC000, "length": 2}));
   assert_eq!(read["hex"], "2a ff");
 
   // Input at frame grain, then a bounded run.
   c.call(
     "press",
-    json!({"button": "start", "pressed": true, "hold_frames": 2}),
+    &json!({"button": "start", "pressed": true, "hold_frames": 2}),
   );
-  let until = c.call("step_until", json!({"max_frames": 5}));
+  let until = c.call("step_until", &json!({"max_frames": 5}));
   assert_eq!(until["reason"], "max_frames");
   assert_eq!(until["frames"], 5);
 
   // Save states round-trip.
-  let saved = c.call("save_state", json!({"key": "s1"}));
+  let saved = c.call("save_state", &json!({"key": "s1"}));
   assert!(saved["bytes"].as_u64().unwrap() > 0);
-  assert_eq!(c.call("list_states", json!({}))["keys"][0], "s1");
-  assert_eq!(c.call_text("load_state", json!({"key": "s1"})), "s1");
+  assert_eq!(c.call("list_states", &json!({}))["keys"][0], "s1");
+  assert_eq!(c.call_text("load_state", &json!({"key": "s1"})), "s1");
 
   // No battery on this cart: battery_save must report a clean error.
   let battery_err =
-    c.call_expect_error("battery_save", json!({"path": format!("{rom}.sav")}));
+    c.call_expect_error("battery_save", &json!({"path": format!("{rom}.sav")}));
   assert!(
     battery_err.contains("battery"),
     "battery_save error: {battery_err}"
   );
 
-  // Screenshot returns a PNG data URL; dump reports registers.
-  let shot = c.call("screenshot", json!({}));
-  assert!(
-    shot["image"]
-      .as_str()
-      .unwrap()
-      .starts_with("data:image/png;base64,")
-  );
-  let dump = c.call("dump", json!({}));
+  // Screenshot writes a PNG to the temp dir and returns its path; dump
+  // reports registers.
+  let shot = c.call("screenshot", &json!({}));
+  let png = std::fs::read(shot["path"].as_str().unwrap()).unwrap();
+  assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+  let dump = c.call("dump", &json!({}));
   assert!(dump["pc"].as_u64().unwrap() > 0);
 
   // Reset cold-boots: PC back at $0100, frame counter reset.
-  let info = c.call("reset", json!({}));
+  let info = c.call("reset", &json!({}));
   assert_eq!(info["frames_completed"], 0);
-  let dump = c.call("dump", json!({}));
+  let dump = c.call("dump", &json!({}));
   assert_eq!(dump["pc"], 0x0100);
 
   // Recording writes a PNG per frame.
   let rec_dir = std::env::temp_dir().join("mcp-spelpojk-smoke-frames");
-  let rec = c.call("record", json!({"path": rec_dir, "frames": 3}));
+  let rec = c.call("record", &json!({"path": rec_dir, "frames": 3}));
   assert_eq!(rec["count"], 3);
   assert!(rec_dir.join("frame-0002.png").exists());
 }

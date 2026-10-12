@@ -10,7 +10,7 @@
 //! - `step_until`    — run frames until PC hits an address, a magic
 //!   breakpoint fires, or a frame budget is spent
 //! - `press`         — press/release one or more buttons, optionally held N frames
-//! - `screenshot`    — capture the last completed frame (file or base64 data URL)
+//! - `screenshot`    — capture the last completed frame to a temp-dir PNG, return its path
 //! - `record`        — run N frames (with an optional held button set) to a PNG sequence
 //! - `read_memory`   — peek a range of the address space (bus-routed: WRAM,
 //!   VRAM, OAM, palettes, cartridge RAM all readable here)
@@ -37,8 +37,9 @@
 //! double-speed mode. All tools operate on this frame grain for
 //! reproducibility.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
 
 use rmcp::{
   ServerHandler,
@@ -51,7 +52,7 @@ use serde::Deserialize;
 use spelpojk::{Button, Engine, SaveState};
 
 const FRAME_CYCLES: u64 = 154 * 456;
-/// `tick_to_vblank` budget per frame. Generous: a frame is FRAME_CYCLES at
+/// `tick_to_vblank` budget per frame. Generous: a frame is `FRAME_CYCLES` at
 /// single speed, and the loop breaks at the vblank boundary anyway.
 const VBLANK_BUDGET: u64 = 2 * FRAME_CYCLES;
 /// Max bytes a single `read_memory`/`write_memory` call may touch.
@@ -151,7 +152,11 @@ struct Session {
 
 /// Whether a save of `new_len` bytes under `key` keeps the session within its
 /// budget. Re-saving an existing key replaces it, so its old size is not counted.
-fn state_fits(states: &HashMap<String, Vec<u8>>, key: &str, new_len: usize) -> bool {
+fn state_fits(
+  states: &HashMap<String, Vec<u8>>,
+  key: &str,
+  new_len: usize,
+) -> bool {
   let others: usize = states
     .iter()
     .filter(|(k, _)| k.as_str() != key)
@@ -166,18 +171,19 @@ impl Session {
   }
 }
 
-/// Name -> session. Locked only to look up, insert or remove a handle; never
-/// held while a session's own lock is taken, so a long `step` in one session
-/// cannot block registry access for the others.
+/// Name -> session. Borrowed only to look up, insert or remove a handle; never
+/// held while a session itself is borrowed. The server runs on a
+/// single-threaded runtime (see `main`), so `Rc` and `RefCell` suffice: a
+/// session holds a `Box<dyn RealTimeClock>`, which is neither `Send` nor `Sync`.
 #[derive(Default)]
 struct Registry {
-  sessions: HashMap<String, Arc<Mutex<Session>>>,
+  sessions: HashMap<String, Rc<RefCell<Session>>>,
 }
 
 /// The MCP server. Tool bodies are synchronous, so each runs without yielding
-/// while it holds a session lock; there is no await under any lock.
+/// while it borrows a session; there is no await while any borrow is held.
 struct GameBot {
-  registry: Mutex<Registry>,
+  registry: RefCell<Registry>,
 }
 
 // ---- Tool parameter / result types ------------------------------------------
@@ -248,7 +254,7 @@ struct StepUntilParams {
 
 #[derive(Serialize, JsonSchema)]
 struct StepUntilResult {
-  /// "magic_breakpoint" | "pc" | "max_frames".
+  /// `magic_breakpoint` | `pc` | `max_frames`.
   reason: String,
   frames: u32,
   frames_completed: u64,
@@ -282,17 +288,13 @@ struct PressResult {
 
 #[derive(Deserialize, JsonSchema)]
 struct ScreenshotParams {
-  /// If given, write the PNG here and report the path; otherwise return a
-  /// base64 data URL in `image`.
-  path: Option<String>,
   #[serde(flatten)]
   sid: SessionRef,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct ScreenshotResult {
-  path: Option<String>,
-  image: Option<String>,
+  path: String,
   frames_completed: u64,
 }
 
@@ -437,48 +439,55 @@ struct CloseSessionResult {
 
 impl GameBot {
   /// Insert a new session, or replace the game of an existing one. The
-  /// registry lock is released before the old session's lock is taken.
-  fn install(&self, name: &str, session: Session) -> Result<(), rmcp::ErrorData> {
+  /// registry borrow is released before the old session is borrowed.
+  fn install(
+    &self,
+    name: &str,
+    session: Session,
+  ) -> Result<(), rmcp::ErrorData> {
     let existing = {
-      let mut registry = self.registry.lock().unwrap();
-      match registry.sessions.get(name) {
-        Some(handle) => handle.clone(),
-        None => {
-          if registry.sessions.len() >= MAX_SESSIONS {
-            return Err(err(format!(
-              "session limit reached ({MAX_SESSIONS}); close_session one first"
-            )));
-          }
-          registry
-            .sessions
-            .insert(name.to_string(), Arc::new(Mutex::new(session)));
-          return Ok(());
+      let mut registry = self.registry.borrow_mut();
+      if let Some(handle) = registry.sessions.get(name) {
+        handle.clone()
+      } else {
+        if registry.sessions.len() >= MAX_SESSIONS {
+          return Err(err(format!(
+            "session limit reached ({MAX_SESSIONS}); close_session one first"
+          )));
         }
+        registry
+          .sessions
+          .insert(name.to_string(), Rc::new(RefCell::new(session)));
+        return Ok(());
       }
     };
-    *existing.lock().unwrap() = session;
+    *existing.borrow_mut() = session;
     Ok(())
   }
 
-  /// Clone out the handle for a session. Holds the registry lock only for the
+  /// Clone out the handle for a session. Borrows the registry only for the
   /// map lookup.
-  fn handle(&self, name: &str) -> Result<Arc<Mutex<Session>>, rmcp::ErrorData> {
-    let registry = self.registry.lock().unwrap();
+  fn handle(
+    &self,
+    name: &str,
+  ) -> Result<Rc<RefCell<Session>>, rmcp::ErrorData> {
+    let registry = self.registry.borrow();
     let found = registry.sessions.get(name).cloned();
     found.ok_or_else(|| {
-      err(format!("no game in session '{name}'; call start_game first"))
+      err(format!(
+        "no game in session '{name}'; call start_game first"
+      ))
     })
   }
 
-  /// Run `f` against one session under that session's lock only. Other
-  /// sessions stay available while it runs.
+  /// Run `f` against one session, borrowing only that session.
   fn with_session<R>(
     &self,
     sid: &SessionRef,
     f: impl FnOnce(&mut Session) -> Result<R, rmcp::ErrorData>,
   ) -> Result<R, rmcp::ErrorData> {
     let handle = self.handle(sid.name())?;
-    let mut guard = handle.lock().unwrap();
+    let mut guard = handle.borrow_mut();
     f(&mut guard)
   }
 }
@@ -499,8 +508,8 @@ impl GameBot {
   ) -> Result<Json<StartGameResult>, rmcp::ErrorData> {
     let p = params.0;
     let name = p.sid.name().to_string();
-    let bytes = std::fs::read(&p.rom)
-      .map_err(|e| err(format!("read {}: {e}", p.rom)))?;
+    let bytes =
+      std::fs::read(&p.rom).map_err(|e| err(format!("read {}: {e}", p.rom)))?;
     let size = bytes.len() as u64;
     let engine = Engine::try_new(bytes.clone())
       .map_err(|e| err(format!("invalid ROM: {e}")))?;
@@ -508,7 +517,7 @@ impl GameBot {
     // Read the header before moving the engine in, so the title/CGB flags
     // are reported from this ROM even after reset.
     let header = engine.header();
-    let title = header.title().map(|s| s.to_string()).unwrap_or_default();
+    let title = header.title().map(ToString::to_string).unwrap_or_default();
     let cgb = format!("{:?}", header.cgb());
     let mapper = format!("{:?}", header.mapper_type().map_err(err)?);
     let rom_banks = header.rom_banks().map_err(err)?;
@@ -653,12 +662,12 @@ impl GameBot {
     })
   }
 
-  /// Capture the last completed frame. Writes a PNG to `path` if given, else
-  /// returns a base64 data URL. Uses the completed frame, never the
-  /// mid-frame framebuffer, so captures never tear.
+  /// Capture the last completed frame as a PNG under the system temp dir and
+  /// return its path. Uses the completed frame, never the mid-frame
+  /// framebuffer, so captures never tear.
   #[tool(
     name = "screenshot",
-    description = "Capture the last completed frame as a PNG. With 'path', writes a file; otherwise returns a base64 data URL."
+    description = "Capture the last completed frame as a PNG. Returns the absolute path of the file, written under the system temp dir."
   )]
   async fn screenshot(
     &self,
@@ -668,29 +677,37 @@ impl GameBot {
     // Copy the 46 KB frame out, then release the session lock before PNG
     // encoding and file I/O.
     let (pixels, frames_completed) = self.with_session(&p.sid, |s| {
-      Ok((s.engine.completed_frame().to_vec(), s.engine.frames_completed()))
+      Ok((
+        s.engine.completed_frame().to_vec(),
+        s.engine.frames_completed(),
+      ))
     })?;
     let png = framebuffer_to_png(&pixels).map_err(err)?;
-    match p.path {
-      Some(path) => {
-        std::fs::write(&path, &png)
-          .map_err(|e| err(format!("write {path}: {e}")))?;
-        Ok(Json(ScreenshotResult {
-          path: Some(path),
-          image: None,
-          frames_completed,
-        }))
-      }
-      None => {
-        use base64::Engine as _;
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&png);
-        Ok(Json(ScreenshotResult {
-          path: None,
-          image: Some(format!("data:image/png;base64,{encoded}")),
-          frames_completed,
-        }))
-      }
-    }
+    // One directory per server process, so concurrent servers never collide.
+    let dir =
+      std::env::temp_dir().join(format!("spelpojk-mcp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir)
+      .map_err(|e| err(format!("create {}: {e}", dir.display())))?;
+    // Session names are caller-chosen, so keep only path-safe characters.
+    let session: String = p
+      .sid
+      .name()
+      .chars()
+      .map(|c| {
+        if c.is_ascii_alphanumeric() || c == '-' {
+          c
+        } else {
+          '_'
+        }
+      })
+      .collect();
+    let file = dir.join(format!("{session}-{frames_completed}.png"));
+    std::fs::write(&file, &png)
+      .map_err(|e| err(format!("write {}: {e}", file.display())))?;
+    Ok(Json(ScreenshotResult {
+      path: file.to_string_lossy().into_owned(),
+      frames_completed,
+    }))
   }
 
   /// Run N frames (optionally holding a button set) and write each frame to a
@@ -755,14 +772,12 @@ impl GameBot {
       return Err(err(format!("length must be 1..={MAX_MEMORY_OPS:#X}")));
     }
     self.with_session(&p.sid, |s| {
-      let mut hex = String::with_capacity(usize::from(p.length) * 3);
-      for i in 0..usize::from(p.length) {
-        let addr = p.address.wrapping_add(i as u16);
-        if i > 0 {
-          hex.push(' ');
-        }
-        hex.push_str(&format!("{:02x}", s.engine.read(addr)));
-      }
+      let hex = (0..p.length)
+        .map(|offset| {
+          format!("{:02x}", s.engine.read(p.address.wrapping_add(offset)))
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
       Ok(Json(ReadMemoryResult {
         address: p.address,
         hex,
@@ -784,8 +799,8 @@ impl GameBot {
       return Err(err(format!("data must be 1..={MAX_MEMORY_OPS:#X} bytes")));
     }
     self.with_session(&p.sid, |s| {
-      for (i, &byte) in p.data.iter().enumerate() {
-        s.engine.write(p.address.wrapping_add(i as u16), byte);
+      for (offset, &byte) in (0u16..).zip(p.data.iter()) {
+        s.engine.write(p.address.wrapping_add(offset), byte);
       }
       Ok(Json(WriteMemoryResult {
         address: p.address,
@@ -857,7 +872,10 @@ impl GameBot {
     let p = params.0;
     self.with_session(&p.sid, |s| {
       let bytes = s.states.get(&p.key).ok_or_else(|| {
-        err(format!("no save state keyed '{}'; call save_state first", p.key))
+        err(format!(
+          "no save state keyed '{}'; call save_state first",
+          p.key
+        ))
       })?;
       let save = SaveState::load_from_bytes(bytes)
         .map_err(|e| err(format!("decode save state: {e}")))?;
@@ -966,10 +984,10 @@ impl GameBot {
   async fn list_sessions(
     &self,
   ) -> Result<Json<ListSessionsResult>, rmcp::ErrorData> {
-    // Clone the handles under the registry lock, then lock each session in
+    // Clone the handles under the registry borrow, then borrow each session in
     // turn with the registry released.
-    let handles: Vec<(String, Arc<Mutex<Session>>)> = {
-      let registry = self.registry.lock().unwrap();
+    let handles: Vec<(String, Rc<RefCell<Session>>)> = {
+      let registry = self.registry.borrow();
       registry
         .sessions
         .iter()
@@ -979,7 +997,7 @@ impl GameBot {
     let mut sessions: Vec<SessionInfo> = handles
       .into_iter()
       .map(|(name, h)| {
-        let s = h.lock().unwrap();
+        let s = h.borrow();
         SessionInfo {
           session: name,
           frames_completed: s.engine.frames_completed(),
@@ -1001,7 +1019,7 @@ impl GameBot {
     params: Parameters<SessionRef>,
   ) -> Result<Json<CloseSessionResult>, rmcp::ErrorData> {
     let name = params.0.name().to_string();
-    let removed = self.registry.lock().unwrap().sessions.remove(&name);
+    let removed = self.registry.borrow_mut().sessions.remove(&name);
     if removed.is_none() {
       return Err(err(format!("no session '{name}'")));
     }
@@ -1009,6 +1027,10 @@ impl GameBot {
   }
 }
 
+#[allow(
+  clippy::unused_async_trait_impl,
+  reason = "rmcp's tool_handler emits list_tools as an async fn with no await"
+)]
 #[tool_handler]
 impl ServerHandler for GameBot {
   /// Advertise our identity (not rmcp's default) and the tool capability.
@@ -1047,7 +1069,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
   tokio::task::LocalSet::new()
     .run_until(async {
       let server = GameBot {
-        registry: Mutex::new(Registry::default()),
+        registry: RefCell::new(Registry::default()),
       };
       // Stdio transport: the MCP client reads/writes JSON-RPC over our stdin/stdout.
       // `serve_server` completes the handshake and spawns the service loop;
@@ -1091,14 +1113,18 @@ mod tests {
   #[test]
   fn session_limit_refuses_the_ninth() {
     let bot = GameBot {
-      registry: Mutex::new(Registry::default()),
+      registry: RefCell::new(Registry::default()),
     };
     for i in 0..MAX_SESSIONS {
-      bot.install(&format!("s{i}"), session()).expect("within the limit");
+      bot
+        .install(&format!("s{i}"), session())
+        .expect("within the limit");
     }
     assert!(bot.install("one-too-many", session()).is_err());
     // Replacing an existing session is not a new session, so it still works.
-    bot.install("s0", session()).expect("replace is allowed at the limit");
+    bot
+      .install("s0", session())
+      .expect("replace is allowed at the limit");
   }
 
   #[test]
