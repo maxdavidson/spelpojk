@@ -39,6 +39,10 @@ pub fn assert_rom_passes(name: &str, rom: &'static [u8]) {
 
 /// [`assert_rom_passes`] with the system mode forced. See
 /// [`run_rom_in`] for why that matters here.
+///
+/// # Panics
+///
+/// Panics if the ROM reports a failure or does not finish within its budget.
 pub fn assert_rom_passes_in(
   name: &str,
   rom: &'static [u8],

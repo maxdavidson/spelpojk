@@ -1100,7 +1100,7 @@ fn engine_info(s: &Session) -> InfoResult {
 #[derive(Debug, thiserror::Error)]
 enum ServerError {
   #[error("MCP handshake failed: {0}")]
-  Handshake(#[from] rmcp::service::ServerInitializeError),
+  Handshake(Box<rmcp::service::ServerInitializeError>),
   #[error("MCP service loop failed: {0}")]
   Service(#[from] tokio::task::JoinError),
 }
@@ -1118,7 +1118,9 @@ async fn main() -> Result<(), ServerError> {
       // Stdio transport: the MCP client reads/writes JSON-RPC over our stdin/stdout.
       // `serve_server` completes the handshake and spawns the service loop;
       // `waiting` keeps this task alive until the transport closes.
-      let service = serve_server(server, rmcp::transport::stdio()).await?;
+      let service = serve_server(server, rmcp::transport::stdio())
+        .await
+        .map_err(|e| ServerError::Handshake(Box::new(e)))?;
       service.waiting().await?;
       Ok::<(), ServerError>(())
     })

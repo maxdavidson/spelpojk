@@ -41,6 +41,8 @@ struct AudioState {
 /// Next stereo frame in [-1, 1]: linear interpolation between `prev`
 /// and the queue head, holding on underrun. The `f64` position reads
 /// as `f32` here; sub-ULP precision there is inaudible.
+// `frac` is in [0, 1), so narrowing it to f32 loses nothing audible.
+#[allow(clippy::cast_possible_truncation)]
 fn next_frame(state: &mut AudioState) -> [f32; 2] {
   while state.frac >= 1.0 {
     state.prev[0] = state.samples.pop_front().unwrap_or(state.prev[0]);
@@ -167,6 +169,11 @@ impl AudioOut {
   }
 
   /// Mute/unmute the output (mutes while paused).
+  ///
+  /// # Panics
+  ///
+  /// Panics if the audio queue lock is poisoned, which only happens after
+  /// another thread panicked while holding it.
   pub fn set_muted(&self, muted: bool) {
     self
       .state
@@ -178,6 +185,11 @@ impl AudioOut {
   /// Pending source frames (L,R pairs) in the resampler queue.
   /// The emulation loop paces itself off this: produce while it runs
   /// low, so output tracks the device clock on any display rate.
+  ///
+  /// # Panics
+  ///
+  /// Panics if the audio queue lock is poisoned, which only happens after
+  /// another thread panicked while holding it.
   pub fn queued_frames(&self) -> usize {
     self
       .state
@@ -191,6 +203,11 @@ impl AudioOut {
   /// Queue a frame's samples (L,R interleaved); drops the oldest past
   /// ~1 s of backlog so a stalled consumer cannot grow memory without
   /// bound.
+  ///
+  /// # Panics
+  ///
+  /// Panics if the audio queue lock is poisoned, which only happens after
+  /// another thread panicked while holding it.
   pub fn push(&self, samples: &[i16]) {
     let mut st = self.state.lock().expect("audio queue lock must not fail");
     while st.samples.len() > 2 * 44_100 {

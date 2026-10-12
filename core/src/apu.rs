@@ -55,6 +55,7 @@ const FRAME_STEP_CYCLES: u32 = 8192;
 /// oldest frames first (audio-appropriate: glitch, don't balloon).
 const MAX_PENDING_SAMPLES: usize = 2 * 44_100 * 2;
 
+#[allow(clippy::struct_excessive_bools, clippy::upper_case_acronyms)] // Hardware flags; the name is the hardware's.
 pub(crate) struct APU {
   /// NR52 bit 7: APU powered.
   power: bool,
@@ -218,6 +219,7 @@ impl APU {
     }
   }
 
+  #[allow(clippy::too_many_lines)] // One arm per register address; splitting would scatter the map.
   pub fn write(&mut self, addr: u16, value: u8) {
     debug_assert_matches!(
       addr,

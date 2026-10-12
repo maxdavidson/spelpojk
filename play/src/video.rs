@@ -24,6 +24,10 @@ pub const SCALE: u32 = 4;
 pub const FRAME_PERIOD: Duration = Duration::from_nanos(16_742_706);
 
 /// Build the window (owned, so `pixels` can borrow it for its lifetime).
+///
+/// # Panics
+///
+/// Panics if the OS refuses to create the window.
 pub fn build_window(
   elwt: &winit::event_loop::ActiveEventLoop,
   title: &str,
@@ -46,6 +50,10 @@ pub fn build_window(
 /// every subsequent change. Returns the surface plus a readable mode
 /// name for logging; `present_mode()` is read back because pixels
 /// degrades unsupported modes.
+///
+/// # Panics
+///
+/// Panics if the pixel surface cannot be created on this window.
 pub fn build_pixels(
   window: &Arc<Window>,
 ) -> (pixels::Pixels<'static>, &'static str) {
@@ -72,7 +80,7 @@ pub fn present_name(mode: pixels::wgpu::PresentMode) -> &'static str {
     PresentMode::Mailbox => "mailbox",
     PresentMode::Fifo | PresentMode::AutoVsync => "vsync",
     PresentMode::Immediate | PresentMode::AutoNoVsync => "no-vsync",
-    _ => "driver default",
+    PresentMode::FifoRelaxed => "driver default",
   }
 }
 

@@ -57,6 +57,10 @@ impl Engine {
   /// bus. Stops early on a HALT stall (no pending interrupt) or a detected
   /// loop rather than printing thousands of repeated lines.
   pub fn trace_instructions(&mut self, count: usize) -> String {
+    // The five interrupt vectors ($40/$48/$50/$58/$60). A PC landing here
+    // without matching the just-executed instruction's natural fallthrough
+    // means an interrupt was serviced.
+    const VECTORS: [u16; 5] = [0x0040, 0x0048, 0x0050, 0x0058, 0x0060];
     let Self {
       cpu,
       joypad,
@@ -68,10 +72,7 @@ impl Engine {
       ..
     } = self;
 
-    // The five interrupt vectors ($40/$48/$50/$58/$60). A PC landing here
-    // without matching the just-executed instruction's natural fallthrough
-    // means an interrupt was serviced.
-    const VECTORS: [u16; 5] = [0x0040, 0x0048, 0x0050, 0x0058, 0x0060];
+
 
     let mut out = String::new();
 

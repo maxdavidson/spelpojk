@@ -66,8 +66,8 @@ impl Mbc1 {
   /// register (so bank 0 stays reachable on small ROMs by setting bit
   /// 4 with the low bits clear).
   fn bank_mask(rom: &[u8]) -> u32 {
-    let banks = rom.len() / 0x4000;
-    (banks.max(1).next_power_of_two() as u32).saturating_sub(1)
+    let banks = u32::try_from(rom.len() / 0x4000).unwrap_or(u32::MAX);
+    banks.max(1).next_power_of_two().saturating_sub(1)
   }
 }
 

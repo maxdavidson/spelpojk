@@ -278,7 +278,7 @@ impl<'a> CartridgeHeader<'a> {
   /// Returns the licensee name.
   // Every code is listed explicitly for grep-ability even though old/new
   // licensee schemes reuse names (hence the identical-arms lint).
-  #[allow(clippy::match_same_arms)]
+  #[allow(clippy::match_same_arms, clippy::too_many_lines)] // A flat code table: one arm per licensee code.
   pub fn licensee(&self) -> &str {
     match self.rom[0x014B] {
       0x00 => "none",

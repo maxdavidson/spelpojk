@@ -37,6 +37,7 @@ impl Cond {
   }
 }
 
+#[allow(clippy::struct_excessive_bools, clippy::upper_case_acronyms)] // CPU flags and name follow the hardware.
 pub struct CPU {
   a: u8,
   f: Flags,

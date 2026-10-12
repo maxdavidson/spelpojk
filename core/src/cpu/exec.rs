@@ -1,6 +1,8 @@
 use super::{CPU, Bus, Instruction, MCycles, Flags, Reg8, RotDir, CbOp};
 
 impl CPU {
+  // One arm per instruction. Kept as one table: the micro-op rewrite replaces it.
+  #[allow(clippy::too_many_lines)]
   pub(super) fn exec(&mut self, bus: &mut Bus, instr: Instruction) -> MCycles {
     match instr {
       // ---- flags / misc control ----

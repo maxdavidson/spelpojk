@@ -31,14 +31,18 @@ fn cgb() -> Engine {
 /// Write `len` bytes starting at `addr`, byte `i` = `base + i`.
 fn fill(emu: &mut Engine, addr: u16, len: usize, base: u8) {
   for i in 0..len {
-    emu.write(addr + i as u16, base.wrapping_add(i as u8));
+    let offset = u16::try_from(i).expect("fill length fits u16");
+    let byte = u8::try_from(i).expect("fill length fits u8");
+    emu.write(addr + offset, base.wrapping_add(byte));
   }
 }
 
 /// Assert VRAM from `addr` is `base + i` for `len` bytes.
 fn assert_vram(emu: &mut Engine, addr: u16, len: usize, base: u8) {
   for i in 0..len {
-    assert_eq!(emu.read(addr + i as u16), base.wrapping_add(i as u8));
+    let offset = u16::try_from(i).expect("fill length fits u16");
+    let byte = u8::try_from(i).expect("fill length fits u8");
+    assert_eq!(emu.read(addr + offset), base.wrapping_add(byte));
   }
 }
 

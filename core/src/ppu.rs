@@ -100,6 +100,7 @@ const LINES_PER_FRAME: u8 = 154;
 /// *is* the whole DMG palette implementation (Pan Docs "Palettes").
 pub const DMG_GRAY: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000];
 
+#[allow(clippy::upper_case_acronyms)] // The name is the hardware's.
 pub struct PPU {
   /// Current line within the frame (0-153).
   line: u8,

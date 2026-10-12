@@ -241,7 +241,7 @@ impl Engine {
     self.serial.restore(state.serial);
     self.joypad.restore(&state.joypad);
     self.mem.restore(&state.memory);
-    self.cartridge.restore_snapshot(state.cartridge);
+    self.cartridge.restore_snapshot(&state.cartridge);
     self.mode = state.mode;
     Ok(())
   }

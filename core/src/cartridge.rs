@@ -194,9 +194,9 @@ impl Cartridge {
   }
 
   /// Restore a snapshot taken by [`Cartridge::snapshot`].
-  pub(crate) fn restore_snapshot(&mut self, state: CartridgeSaveState) {
-    let mapper = MapperSaveState::from(&state);
-    self.restore(&state.ram, mapper);
+  pub(crate) fn restore_snapshot(&mut self, state: &CartridgeSaveState) {
+    let mapper = MapperSaveState::from(state);
+    self.restore(&state.ram, &mapper);
   }
 
   /// Restore battery RAM and the mapper registers.
@@ -205,7 +205,7 @@ impl Cartridge {
   /// than rejected, so a snapshot taken under a different RAM
   /// configuration still restores as much as this cartridge can hold and
   /// zero-pads the rest.
-  pub(crate) fn restore(&mut self, ram: &[u8], mapper: MapperSaveState) {
+  pub(crate) fn restore(&mut self, ram: &[u8], mapper: &MapperSaveState) {
     if ram.len() == self.ram.len() {
       self.ram.copy_from_slice(ram);
     } else {
@@ -214,7 +214,7 @@ impl Cartridge {
       resized[..copy].copy_from_slice(&ram[..copy]);
       self.ram = resized.into_boxed_slice();
     }
-    self.mapper.load_state(&mapper);
+    self.mapper.load_state(mapper);
   }
 }
 

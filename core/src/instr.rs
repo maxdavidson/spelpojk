@@ -203,6 +203,7 @@ impl Instruction {
   /// Decode a base opcode together with up to two raw operand bytes as they
   /// appear in memory after it. For the `CB` prefix, `operands[0]` is the
   /// sub-opcode. Exhaustive: every one of the 256 opcodes has an arm.
+  #[allow(clippy::too_many_lines)] // One arm per opcode: the table itself, which the micro-op rewrite replaces.
   pub fn decode(op: u8, operands: [u8; 2]) -> Instruction {
     let n8 = operands[0];
     let n16: u16 = u16::from_le_bytes(operands);
@@ -384,7 +385,7 @@ impl Instruction {
 
   /// Total instruction length in bytes (opcode + operands).
   /// Pure decode-table lookup, so it is usable in const contexts.
-  pub const fn size(&self) -> u8 {
+  pub const fn size(self) -> u8 {
     match self {
       Instruction::LdRrN16(..)
       | Instruction::LdA16Sp(..)
@@ -569,7 +570,7 @@ impl fmt::Display for Instruction {
 /// Owned byte encoding of one instruction (1-3 bytes).
 ///
 /// Iterates without allocating, so programs assemble with
-/// `program.iter().flat_map(Instruction::encoding)`.
+/// `program.iter().copied().flat_map(Instruction::encoding)`.
 #[cfg(test)]
 #[derive(Clone, Debug)]
 pub struct Encoding {
@@ -702,7 +703,8 @@ impl Instruction {
   /// Byte encoding, mirroring the `Display` arms one for one. Register
   /// combinations with no hardware encoding (e.g. `Push(SP)`,
   /// `LdR8R8(Hl, Hl)`) cannot be produced by `decode` and panic here.
-  pub fn encoding(&self) -> Encoding {
+  #[allow(clippy::too_many_lines)] // Mirrors decode arm for arm, so it is as long.
+  pub fn encoding(self) -> Encoding {
     match self {
       Instruction::Nop => [0x00].into(),
       Instruction::Halt => [0x76].into(),
@@ -715,7 +717,7 @@ impl Instruction {
       Instruction::Cpl => [0x2F].into(),
       Instruction::Scf => [0x37].into(),
       Instruction::Ccf => [0x3F].into(),
-      Instruction::Undefined(code) => [*code].into(),
+      Instruction::Undefined(code) => [code].into(),
 
       Instruction::LdRrN16(rr, v) => {
         let [lo, hi] = v.to_le_bytes();
@@ -728,12 +730,12 @@ impl Instruction {
         };
         [base, lo, hi].into()
       }
-      Instruction::LdR8N(r, v) => [0x06 | reg_code(*r) << 3, *v].into(),
+      Instruction::LdR8N(r, v) => [0x06 | reg_code(r) << 3, v].into(),
       Instruction::LdR8R8(d, s) => {
         if matches!(d, Reg8::HL) && matches!(s, Reg8::HL) {
           unreachable!("no hardware encoding");
         }
-        [0x40 | reg_code(*d) << 3 | reg_code(*s)].into()
+        [0x40 | reg_code(d) << 3 | reg_code(s)].into()
       }
       Instruction::LdA16Sp(v) => {
         let [lo, hi] = v.to_le_bytes();
@@ -755,15 +757,15 @@ impl Instruction {
       Instruction::LdAHlInc => [0x2A].into(),
       Instruction::LdHlDecA => [0x32].into(),
       Instruction::LdAHlDec => [0x3A].into(),
-      Instruction::LdhStore(n) => [0xE0, *n].into(),
-      Instruction::LdhLoad(n) => [0xF0, *n].into(),
+      Instruction::LdhStore(n) => [0xE0, n].into(),
+      Instruction::LdhLoad(n) => [0xF0, n].into(),
       Instruction::LdhCStore => [0xE2].into(),
       Instruction::LdhCLoad => [0xF2].into(),
 
       Instruction::AluR8(a, r) => {
-        [0x80 | alu_code(*a) << 3 | reg_code(*r)].into()
+        [0x80 | alu_code(a) << 3 | reg_code(r)].into()
       }
-      Instruction::AluN(a, v) => [0xC6 | alu_code(*a) << 3, *v].into(),
+      Instruction::AluN(a, v) => [0xC6 | alu_code(a) << 3, v].into(),
 
       Instruction::Rlca => [0x07].into(),
       Instruction::Rrca => [0x0F].into(),
@@ -776,7 +778,7 @@ impl Instruction {
       }
       Instruction::JpCond(c, v) => {
         let [lo, hi] = v.to_le_bytes();
-        [0xC2 | cond_code(*c) << 3, lo, hi].into()
+        [0xC2 | cond_code(c) << 3, lo, hi].into()
       }
       Instruction::JpHl => [0xE9].into(),
       Instruction::Call(v) => {
@@ -785,30 +787,30 @@ impl Instruction {
       }
       Instruction::CallCond(c, v) => {
         let [lo, hi] = v.to_le_bytes();
-        [0xC4 | cond_code(*c) << 3, lo, hi].into()
+        [0xC4 | cond_code(c) << 3, lo, hi].into()
       }
       Instruction::Ret => [0xC9].into(),
-      Instruction::RetCond(c) => [0xC0 | cond_code(*c) << 3].into(),
+      Instruction::RetCond(c) => [0xC0 | cond_code(c) << 3].into(),
       Instruction::Rst(v) => [0xC7 | v].into(),
       Instruction::Jr(n) => [0x18, n.to_le_bytes()[0]].into(),
       Instruction::JrCond(c, n) => {
-        [0x20 | cond_code(*c) << 3, n.to_le_bytes()[0]].into()
+        [0x20 | cond_code(c) << 3, n.to_le_bytes()[0]].into()
       }
 
-      Instruction::Push(rr) => [0xC5 | stk_code(*rr) << 4].into(),
-      Instruction::Pop(rr) => [0xC1 | stk_code(*rr) << 4].into(),
-      Instruction::AddHl(rr) => [0x09 | rr16_code(*rr) << 4].into(),
-      Instruction::IncRr(rr) => [0x03 | rr16_code(*rr) << 4].into(),
-      Instruction::DecRr(rr) => [0x0B | rr16_code(*rr) << 4].into(),
+      Instruction::Push(rr) => [0xC5 | stk_code(rr) << 4].into(),
+      Instruction::Pop(rr) => [0xC1 | stk_code(rr) << 4].into(),
+      Instruction::AddHl(rr) => [0x09 | rr16_code(rr) << 4].into(),
+      Instruction::IncRr(rr) => [0x03 | rr16_code(rr) << 4].into(),
+      Instruction::DecRr(rr) => [0x0B | rr16_code(rr) << 4].into(),
       Instruction::LdSpHl => [0xF9].into(),
       Instruction::LdHlSpR8(n) => [0xF8, n.to_le_bytes()[0]].into(),
       Instruction::AddSp(n) => [0xE8, n.to_le_bytes()[0]].into(),
 
-      Instruction::IncR8(r) => [0x04 | reg_code(*r) << 3].into(),
-      Instruction::DecR8(r) => [0x05 | reg_code(*r) << 3].into(),
+      Instruction::IncR8(r) => [0x04 | reg_code(r) << 3].into(),
+      Instruction::DecR8(r) => [0x05 | reg_code(r) << 3].into(),
 
       Instruction::Cb(cb, r) => {
-        let rc = reg_code(*r);
+        let rc = reg_code(r);
         let sub = match cb {
           CbOp::Bit(b) => 0x40 | (b << 3) | rc,
           CbOp::Res(b) => 0x80 | (b << 3) | rc,

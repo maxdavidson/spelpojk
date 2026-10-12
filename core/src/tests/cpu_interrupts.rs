@@ -12,7 +12,7 @@ use crate::instr::{Alu, Cond, Instruction, Reg8, Reg16};
 
 /// Assemble a program into bytes.
 fn asm(program: &[Instruction]) -> Vec<u8> {
-  program.iter().flat_map(Instruction::encoding).collect()
+  program.iter().copied().flat_map(Instruction::encoding).collect()
 }
 
 /// 32 KiB zeroed ROM with a valid header (mapper None, matching size,

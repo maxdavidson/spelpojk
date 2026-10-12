@@ -53,7 +53,8 @@ fn dmg_acid2_matches_reference() {
     .enumerate()
     .filter_map(|(i, &px)| {
       let want =
-        u16::from_le_bytes([expected[i * 2], expected[i * 2 + 1]]) as u8;
+        u8::try_from(u16::from_le_bytes([expected[i * 2], expected[i * 2 + 1]]))
+          .expect("expected shade index fits a byte");
       match dmg_shade(px) {
         Some(got) if got == want => None,
         Some(got) => Some((

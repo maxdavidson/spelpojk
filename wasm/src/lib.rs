@@ -50,6 +50,8 @@ const FRAME_CYCLES: u64 = 154 * 456;
 struct JsClock;
 
 impl spelpojk::RealTimeClock for JsClock {
+  // Seconds since the epoch are positive and fit a u32 until 2106.
+  #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
   fn current_seconds(&self) -> u32 {
     // The core saturates when subtracting, so a clock that jumps backwards
     // (NTP correction, user changing the date) is treated as no time
@@ -134,7 +136,7 @@ impl Engine {
   /// Completed frames since power-on. Advancing by one means a whole new
   /// frame is available to present.
   pub fn frames_completed(&self) -> u32 {
-    self.inner.frames_completed() as u32
+    u32::try_from(self.inner.frames_completed()).unwrap_or(u32::MAX)
   }
 
   /// Copy the last *complete* frame (160x144 BGR555) into `out` (must hold
