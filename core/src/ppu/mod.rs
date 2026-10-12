@@ -37,9 +37,9 @@ mod tests;
 /// Written progressively, one scanline at a time, so mid-frame register
 /// changes only affect later lines (as on hardware).
 ///
-/// Two buffers, not one. The PPU renders into `pixels`; at each VBlank the
+/// Two buffers, not one. The PPU renders into `back`; at each VBlank the
 /// two are swapped, which moves the just-completed frame into `front`.
-/// `pixels` is therefore always the buffer in progress and may be half of
+/// `back` is therefore always the buffer in progress and may be half of
 /// one frame and half of the next, while `front` is always a whole frame.
 /// Frontends must read {@link Framebuffer::front} — the live one is the
 /// buffer that produces tearing.
@@ -47,7 +47,7 @@ mod tests;
 pub struct Framebuffer {
   /// The buffer the PPU is currently rendering into. Mid-frame this holds a
   /// vertical split: the top of the new frame over the tail of the old one.
-  pixels: Box<[u16]>,
+  back: Box<[u16]>,
   /// The last complete frame, swapped in when the PPU entered VBlank.
   front: Box<[u16]>,
 }
@@ -58,7 +58,7 @@ impl Framebuffer {
 
   pub fn new() -> Self {
     Self {
-      pixels: vec![0u16; Framebuffer::WIDTH * Framebuffer::HEIGHT].into(),
+      back: vec![0u16; Framebuffer::WIDTH * Framebuffer::HEIGHT].into(),
       front: vec![0u16; Framebuffer::WIDTH * Framebuffer::HEIGHT].into(),
     }
   }
@@ -72,15 +72,15 @@ impl Framebuffer {
     &self.front
   }
 
-  /// Exchange the render buffer with the published one.
+  /// Exchange the back buffer with the front one.
   ///
   /// Called when the PPU enters VBlank, which is the first moment all 144
   /// visible lines are done. After the swap the buffer that was just
   /// written is `front`, and the one that had been published becomes the
   /// render target for the next frame — so the two alternate, and neither
   /// is ever read while it is being written.
-  pub fn publish(&mut self) {
-    std::mem::swap(&mut self.pixels, &mut self.front);
+  pub fn swap(&mut self) {
+    std::mem::swap(&mut self.back, &mut self.front);
   }
 }
 
@@ -195,8 +195,8 @@ impl PPU {
     }
   }
 
-  pub fn framebuffer(&self) -> &[u16] {
-    &self.framebuffer.pixels
+  pub fn back_buffer(&self) -> &[u16] {
+    &self.framebuffer.back
   }
 
   /// The last complete frame: the buffer hosts present.
@@ -280,7 +280,7 @@ impl PPU {
       // reading the buffer would see the last line of the previous frame.
       if self.line == 144 {
         self.vblanks = self.vblanks.wrapping_add(1);
-        self.framebuffer.publish();
+        self.framebuffer.swap();
       }
       if self.line == 0 {
         self.win_line = 0;
@@ -415,11 +415,11 @@ impl PPU {
     self.win_line = state.win_line;
     self.scanline_cycles = state.scanline_cycles;
     assert_eq!(
-      self.framebuffer.pixels.len(),
+      self.framebuffer.back.len(),
       state.framebuffer.len(),
       "PPU snapshot framebuffer length does not match the live one"
     );
-    self.framebuffer.pixels.copy_from_slice(&state.framebuffer);
+    self.framebuffer.back.copy_from_slice(&state.framebuffer);
     self.framebuffer.front.copy_from_slice(&state.framebuffer);
     self.line_ids.copy_from_slice(&state.line_ids);
     self.line_prio.copy_from_slice(&state.line_prio);

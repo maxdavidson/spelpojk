@@ -32,7 +32,7 @@ fn solid_tile_renders_white() {
   mem.write(reg::BGP, 0xE4);
   run_lines(&mut ppu, &mut mem, 10);
   assert!(
-    ppu.framebuffer.pixels[..10 * 160]
+    ppu.framebuffer.back[..10 * 160]
       .iter()
       .all(|&p| p == 0x7FFF)
   );
@@ -46,13 +46,13 @@ fn checker_pattern_and_palette() {
   // Top-left 8x8 tile is solid 0 -> white; its right neighbor starts
   // with pixel (7,0),(0,1)... = color 3 -> black under identity BGP.
   // Tile row 1 starts at framebuffer row 8.
-  assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
-  assert_eq!(ppu.framebuffer.pixels[8], 0x0000);
-  assert_eq!(ppu.framebuffer.pixels[8 * 160], 0x0000);
+  assert_eq!(ppu.framebuffer.back[0], 0x7FFF);
+  assert_eq!(ppu.framebuffer.back[8], 0x0000);
+  assert_eq!(ppu.framebuffer.back[8 * 160], 0x0000);
   // Inverted palette flips them.
   mem.write(reg::BGP, 0x1B);
   run_lines(&mut ppu, &mut mem, 154);
-  assert_eq!(ppu.framebuffer.pixels[8], 0x7FFF);
+  assert_eq!(ppu.framebuffer.back[8], 0x7FFF);
 }
 
 #[test]
@@ -68,12 +68,12 @@ fn window_covers_background() {
   mem.write(reg::WX, 7); // WX = 7: window starts at screen x = 0
   run_lines(&mut ppu, &mut mem, 8);
   // Window column 0, row 0: checker tile starts black.
-  assert_eq!(ppu.framebuffer.pixels[0], 0x0000);
+  assert_eq!(ppu.framebuffer.back[0], 0x0000);
   // WX = 0 shifts the window 7px left: pixel 0 shows window column 7
   // (row 0 of 0xAA is 1,0,1,0... from bit 7, so column 7 reads 0).
   mem.write(reg::WX, 0);
   run_lines(&mut ppu, &mut mem, 154 + 8);
-  assert_eq!(ppu.framebuffer.pixels[8 * 160], 0x7FFF);
+  assert_eq!(ppu.framebuffer.back[8 * 160], 0x7FFF);
 }
 #[test]
 fn scroll_shifts_pattern() {
@@ -85,8 +85,8 @@ fn scroll_shifts_pattern() {
   // tile 1, so pixel 4 (was color 3) moves to pixel 0... but tile 0
   // still covers pixels 0-3 shifted: tile 0 spans sx 252-255,0-3.
   // sx=252..255 are tile 0 (white), sx=0..3 of next... check black at 4.
-  assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
-  assert_eq!(ppu.framebuffer.pixels[4], 0x0000);
+  assert_eq!(ppu.framebuffer.back[0], 0x7FFF);
+  assert_eq!(ppu.framebuffer.back[4], 0x0000);
 }
 
 /// Sprite-capable VRAM/LCDC/OBP setup over the checker background.
@@ -114,8 +114,8 @@ fn sprite_draws_over_background() {
   // Checker tile 1 over the white tile-0 corner: black/white alternating.
   put_sprite(&mut mem, 0, 0, 0, 1, 0);
   run_lines(&mut ppu, &mut mem, 8);
-  assert_eq!(ppu.framebuffer.pixels[0], 0x0000);
-  assert_eq!(ppu.framebuffer.pixels[1], 0x7FFF);
+  assert_eq!(ppu.framebuffer.back[0], 0x0000);
+  assert_eq!(ppu.framebuffer.back[1], 0x7FFF);
 }
 
 #[test]
@@ -124,15 +124,15 @@ fn sprite_flip() {
   let mut mem = sprite_mem();
   put_sprite(&mut mem, 0, 0, 0, 1, 0x20); // X-flip mirrors the row
   run_lines(&mut ppu, &mut mem, 8);
-  assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
-  assert_eq!(ppu.framebuffer.pixels[1], 0x0000);
+  assert_eq!(ppu.framebuffer.back[0], 0x7FFF);
+  assert_eq!(ppu.framebuffer.back[1], 0x0000);
 
   let mut ppu = PPU::new();
   let mut mem = sprite_mem();
   put_sprite(&mut mem, 0, 0, 0, 1, 0x40); // Y-flip shows tile row 7
   run_lines(&mut ppu, &mut mem, 8);
   // Row 7 of 0x55 starts white (bit 7 clear).
-  assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
+  assert_eq!(ppu.framebuffer.back[0], 0x7FFF);
 }
 
 #[test]
@@ -142,7 +142,7 @@ fn sprite_behind_flag_and_palette() {
   // Over the black background pixel (8,8): behind flag keeps BG black.
   put_sprite(&mut mem, 0, 8, 8, 1, 0x80);
   run_lines(&mut ppu, &mut mem, 16);
-  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], 0x0000);
+  assert_eq!(ppu.framebuffer.back[8 * 160 + 8], 0x0000);
 
   // Same sprite, OBP1 inverted, no behind flag: draws white instead.
   let mut ppu = PPU::new();
@@ -150,7 +150,7 @@ fn sprite_behind_flag_and_palette() {
   mem.write(reg::OBP1, 0x1B); // OBP1 inverted
   put_sprite(&mut mem, 0, 8, 8, 1, 0x10);
   run_lines(&mut ppu, &mut mem, 16);
-  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], 0x7FFF);
+  assert_eq!(ppu.framebuffer.back[8 * 160 + 8], 0x7FFF);
 }
 
 #[test]
@@ -161,8 +161,8 @@ fn sprite_8x16_halves() {
   // Odd index pairs down: top = tile 0 (white), bottom = tile 1.
   put_sprite(&mut mem, 0, 0, 0, 1, 0);
   run_lines(&mut ppu, &mut mem, 16);
-  assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
-  assert_eq!(ppu.framebuffer.pixels[8 * 160], 0x0000);
+  assert_eq!(ppu.framebuffer.back[0], 0x7FFF);
+  assert_eq!(ppu.framebuffer.back[8 * 160], 0x0000);
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn ten_sprite_limit() {
   mem.write(reg::OBP1, 0x1B); // OBP1 inverted
   put_sprite(&mut mem, 10, 8, 8, 1, 0x10);
   run_lines(&mut ppu, &mut mem, 16);
-  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], 0x0000);
+  assert_eq!(ppu.framebuffer.back[8 * 160 + 8], 0x0000);
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn lcd_back_on_starts_a_fresh_frame() {
   // The line counter advances again once the LCD is re-enabled, and
   // line 0's pixel is re-rendered from the (white) tile at screen (0,0).
   assert_eq!(mem.read(reg::LY), 8);
-  assert_eq!(ppu.framebuffer.pixels[0], 0x7FFF);
+  assert_eq!(ppu.framebuffer.back[0], 0x7FFF);
 }
 
 #[test]
@@ -373,7 +373,7 @@ fn cgb_palette_and_color_id_reach_framebuffer() {
     mem.poke_vram(1, 0x1800 + i, 0x03);
   }
   run_lines(&mut ppu, &mut mem, 1);
-  let px = |x: usize, y: usize| ppu.framebuffer.pixels[y * 160 + x];
+  let px = |x: usize, y: usize| ppu.framebuffer.back[y * 160 + x];
   // Tile 0 is all color 0; tile 1's first pixel is color 3.
   assert_eq!(px(0, 0), cgb_color(3, 0));
   assert_eq!(px(8, 0), cgb_color(3, 3));
@@ -390,7 +390,7 @@ fn cgb_bg_tile_bank_selects_vram_bank() {
   }
   fill_bg_attr(&mut mem, 0x1800, 0x03);
   run_lines(&mut ppu, &mut mem, 1);
-  assert_eq!(ppu.framebuffer.pixels[8], cgb_color(3, 3)); // bank 0
+  assert_eq!(ppu.framebuffer.back[8], cgb_color(3, 3)); // bank 0
 
   let mut ppu = PPU::new();
   let mut mem = cgb_mem();
@@ -400,7 +400,7 @@ fn cgb_bg_tile_bank_selects_vram_bank() {
   }
   fill_bg_attr(&mut mem, 0x1800, 0x0B); // palette 3 + bank 1
   run_lines(&mut ppu, &mut mem, 1);
-  assert_eq!(ppu.framebuffer.pixels[8], cgb_color(3, 0)); // bank 1
+  assert_eq!(ppu.framebuffer.back[8], cgb_color(3, 0)); // bank 1
 }
 
 #[test]
@@ -413,7 +413,7 @@ fn cgb_bg_flips() {
   let mut mem = cgb_mem();
   fill_bg_attr(&mut mem, 0x1800, 0x03 | 0x20); // X-flip
   run_lines(&mut ppu, &mut mem, 1);
-  assert_eq!(ppu.framebuffer.pixels[8], cgb_color(3, 0));
+  assert_eq!(ppu.framebuffer.back[8], cgb_color(3, 0));
 
   // Y-flip on the tile at row 1: tile row 7 (0x55) starts color 0.
   let mut ppu = PPU::new();
@@ -421,7 +421,7 @@ fn cgb_bg_flips() {
   fill_bg_attr(&mut mem, 0x1800, 0x03 | 0x40);
   // Line 8 renders when line 9 begins, so tick 9 lines.
   run_lines(&mut ppu, &mut mem, 9);
-  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], cgb_color(3, 0));
+  assert_eq!(ppu.framebuffer.back[8 * 160 + 8], cgb_color(3, 0));
 }
 
 #[test]
@@ -430,7 +430,7 @@ fn cgb_sprite_palette_and_bank() {
   let mut mem = cgb_mem();
   put_sprite(&mut mem, 0, 8, 8, 1, 0x05); // palette 5, bank 0
   run_lines(&mut ppu, &mut mem, 16);
-  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], cgb_color(5, 3));
+  assert_eq!(ppu.framebuffer.back[8 * 160 + 8], cgb_color(5, 3));
 
   // Bank 1 holds tile 1 as solid color 1, so the bank bit changes the
   // rendered color id rather than making the sprite transparent.
@@ -442,7 +442,7 @@ fn cgb_sprite_palette_and_bank() {
   }
   put_sprite(&mut mem, 0, 8, 8, 1, 0x0D); // palette 5 + bank 1
   run_lines(&mut ppu, &mut mem, 16);
-  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], cgb_color(5, 1));
+  assert_eq!(ppu.framebuffer.back[8 * 160 + 8], cgb_color(5, 1));
 }
 
 #[test]
@@ -454,7 +454,7 @@ fn cgb_bg_priority_attribute_beats_sprite() {
   set_bg_attr(&mut mem, 0x1800, 1, 1, 0x80);
   put_sprite(&mut mem, 0, 8, 8, 1, 0x00);
   run_lines(&mut ppu, &mut mem, 16);
-  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], cgb_color(0, 3));
+  assert_eq!(ppu.framebuffer.back[8 * 160 + 8], cgb_color(0, 3));
 }
 
 #[test]
@@ -468,7 +468,7 @@ fn cgb_master_priority_lifts_sprites_above_bg() {
   put_sprite(&mut mem, 0, 8, 8, 1, 0x00);
   run_lines(&mut ppu, &mut mem, 16);
   // Sprite tile 1 row 0 pixel 0 is color 3 in object palette 0.
-  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], cgb_color(0, 3));
+  assert_eq!(ppu.framebuffer.back[8 * 160 + 8], cgb_color(0, 3));
 }
 
 #[test]
@@ -496,6 +496,6 @@ fn dmg_ignores_cgb_attribute_map() {
   run_lines(&mut ppu, &mut dmg, 16);
   // Sprite draws over the black checker pixel; the bank-1 attribute
   // is never consulted in DMG mode (pixel 9 is the sprite's white).
-  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 8], 0x0000);
-  assert_eq!(ppu.framebuffer.pixels[8 * 160 + 9], 0x7FFF);
+  assert_eq!(ppu.framebuffer.back[8 * 160 + 8], 0x0000);
+  assert_eq!(ppu.framebuffer.back[8 * 160 + 9], 0x7FFF);
 }

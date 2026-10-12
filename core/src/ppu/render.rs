@@ -157,7 +157,7 @@ impl PPU {
       };
       self.line_ids[x] = px.id;
       self.line_prio[x] = px.prio;
-      self.framebuffer.pixels[usize::from(ly) * Framebuffer::WIDTH + x] =
+      self.framebuffer.back[usize::from(ly) * Framebuffer::WIDTH + x] =
         px.color;
     }
   }
@@ -224,7 +224,7 @@ impl PPU {
       );
       self.line_ids[x] = px.id;
       self.line_prio[x] = px.prio;
-      self.framebuffer.pixels[usize::from(ly) * Framebuffer::WIDTH + x] =
+      self.framebuffer.back[usize::from(ly) * Framebuffer::WIDTH + x] =
         px.color;
     }
     true
@@ -411,7 +411,7 @@ impl PPU {
       };
       // The bare 160 below (and the loop bound above) is
       // Framebuffer::WIDTH spelled out; both are 160 today.
-      self.framebuffer.pixels[usize::from(ly) * 160 + bg] = out;
+      self.framebuffer.back[usize::from(ly) * 160 + bg] = out;
     }
   }
 }

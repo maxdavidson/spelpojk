@@ -63,7 +63,7 @@ fn advance_to_line(emu: &mut Engine, target: u8) {
 
 /// The distinct pixel values found in one scanline row.
 fn row_values(emu: &Engine, y: usize) -> Vec<u16> {
-  let fb = emu.framebuffer();
+  let fb = emu.back_buffer();
   let base = y * 160;
   let mut out = Vec::new();
   for &p in &fb[base..base + 160] {

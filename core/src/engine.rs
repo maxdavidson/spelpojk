@@ -342,8 +342,8 @@ impl Engine {
     self.apu.consume_samples(frames);
   }
 
-  pub fn framebuffer(&self) -> &[u16] {
-    self.ppu.framebuffer()
+  pub fn back_buffer(&self) -> &[u16] {
+    self.ppu.back_buffer()
   }
 
   /// The last complete frame, as BGR555 words (160x144, row-major).
