@@ -524,10 +524,15 @@ impl ApplicationHandler for DbgApp {
     match event {
       WindowEvent::CloseRequested => elwt.exit(),
       WindowEvent::Resized(size) => {
-        if let Some(pixels) = &mut self.pixels {
-          pixels
-            .resize_surface(size.width, size.height)
-            .expect("surface must resize");
+        // A minimised window reports 0x0, which the surface cannot take.
+        // Skip it; the next real size resizes.
+        if size.width == 0 || size.height == 0 {
+          return;
+        }
+        if let Some(pixels) = &mut self.pixels
+          && let Err(err) = pixels.resize_surface(size.width, size.height)
+        {
+          eprintln!("could not resize the surface: {err}");
         }
       }
       WindowEvent::RedrawRequested => {

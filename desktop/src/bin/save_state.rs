@@ -91,6 +91,17 @@ fn print_cpu(emu: &mut spelpojk::Engine) {
   eprintln!("IME: {}  HALT: {}  Line: {}", regs.ime(), regs.halt(), ly);
 }
 
+/// The value after flag `args[i]`. Exits with a message when the flag is last.
+fn value_after(args: &[String], i: usize) -> &str {
+  match args.get(i + 1) {
+    Some(v) => v,
+    None => {
+      eprintln!("{} needs a value", args[i]);
+      std::process::exit(2);
+    }
+  }
+}
+
 fn main() {
   let args: Vec<String> = env::args().collect();
 
@@ -191,11 +202,11 @@ fn main() {
         match args[i].as_str() {
           "--frames" => {
             load_frames =
-              args[i + 1].parse().expect("--frames must be a number");
+              value_after(&args, i).parse().expect("--frames must be a number");
             i += 2;
           }
           "--press" => {
-            let spec = &args[i + 1];
+            let spec = value_after(&args, i);
             let (name, range) = spec.split_once('@').expect("want BTN@FROM-TO");
             let (from, to) = range.split_once('-').expect("want FROM-TO");
             presses.push((
@@ -206,7 +217,7 @@ fn main() {
             i += 2;
           }
           "--save" => {
-            save_output_path = Some(args[i + 1].clone());
+            save_output_path = Some(value_after(&args, i).to_owned());
             i += 2;
           }
           _ => {
@@ -310,7 +321,7 @@ fn main() {
         match args[i].as_str() {
           "--max-instr" => {
             max_instr =
-              args[i + 1].parse().expect("--max-instr must be a number");
+              value_after(&args, i).parse().expect("--max-instr must be a number");
             i += 2;
           }
           _ => {
@@ -359,6 +370,7 @@ fn main() {
       let save_path = &args[3];
       let frames: u32 = args[4].parse().expect("frames must be a number");
       let every: u32 = args[5].parse().expect("every must be a number");
+      assert!(every > 0, "every must be at least 1");
       let out_prefix = &args[6];
 
       let mut presses: Vec<(Button, u32, u32)> = Vec::new();

@@ -110,11 +110,6 @@ impl Cartridge<'_> {
     self.mapper.write_ram(&mut self.ram, offset, value);
   }
 
-  /// Raw cartridge RAM contents (for battery persistence).
-  pub fn ram_bytes(&self) -> &[u8] {
-    &self.ram
-  }
-
   /// Battery file contents: the RAM, then the mapper's clock footer if it
   /// has one (see [`RTC_FOOTER_LEN`]).
   pub fn battery_bytes(&self) -> Vec<u8> {
