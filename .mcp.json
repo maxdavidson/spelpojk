@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "spelpojk": {
-      "command": "/Users/max.davidson/Developer/spelpojk/target/debug/spelpojk-mcp",
-      "args": []
+      "command": "cargo",
+      "args": ["run", "--quiet", "--package", "spelpojk-mcp"]
     }
   }
 }
