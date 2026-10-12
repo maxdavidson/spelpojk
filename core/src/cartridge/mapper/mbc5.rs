@@ -1,5 +1,8 @@
 use super::Mapper;
 
+/// One external RAM bank: 8 KiB.
+const RAM_BANK_LEN: usize = 0x2000;
+
 #[derive(Default)]
 pub struct Mbc5 {
   rom_low: u8,
@@ -14,22 +17,20 @@ impl Mbc5 {
     (u32::from(self.rom_high) << 8) | u32::from(self.rom_low)
   }
 
-  /// RAM byte index, or `None` when the RAM is disabled. Bit 3 of the
-  /// register is the rumble motor on rumble carts, not a bank bit
-  /// (Pan Docs MBC5 "Rumble": "bit 3 of the RAM Bank register is
-  /// connected to the Rumble circuitry instead of the RAM chip"), and
-  /// no MBC5 cart carries more than 8 RAM banks (128 KiB) anyway — so
-  /// mask it out here. Otherwise a rumble pulse relocates RAM bank 0
-  /// to the nonexistent bank 8 mid-save: reads go $FF and writes are
-  /// dropped while the motor runs.
-  fn ram_index(&self, offset: u16) -> Option<usize> {
+  /// RAM byte index, or `None` when the RAM is disabled. The bank select
+  /// is masked to the banks this cartridge's RAM has, so a 128 KiB cart
+  /// reaches all 16 banks. Bit 3 is the rumble motor on rumble carts (Pan
+  /// Docs MBC5 "Rumble": "bit 3 of the RAM Bank register is connected to
+  /// the Rumble circuitry instead of the RAM chip"). Those carts never
+  /// have more than 32 KiB of RAM, so the mask keeps bit 3 out of the
+  /// index and a pulse leaves the selected bank alone.
+  fn ram_index(&self, offset: u16, ram_len: usize) -> Option<usize> {
     if !self.ram_enabled {
       return None;
     }
-    Some(
-      ((u32::from(self.ram_bank & 0x07) << 13) | u32::from(offset & 0x1FFF))
-        as usize,
-    )
+    let banks = (ram_len / RAM_BANK_LEN).max(1);
+    let bank = usize::from(self.ram_bank) & (banks - 1);
+    Some(bank * RAM_BANK_LEN + usize::from(offset & 0x1FFF))
   }
 
   /// Bit 3 of the RAM-bank register drives the rumble motor on
@@ -52,7 +53,7 @@ impl Mapper for Mbc5 {
   }
 
   fn read_ram(&self, ram: &[u8], offset: u16) -> u8 {
-    match self.ram_index(offset) {
+    match self.ram_index(offset, ram.len()) {
       Some(i) => ram.get(i).copied().unwrap_or(0xFF),
       None => 0xFF,
     }
@@ -82,7 +83,7 @@ impl Mapper for Mbc5 {
   }
 
   fn write_ram(&mut self, ram: &mut [u8], offset: u16, value: u8) {
-    if let Some(i) = self.ram_index(offset)
+    if let Some(i) = self.ram_index(offset, ram.len())
       && let Some(slot) = ram.get_mut(i)
     {
       *slot = value;
@@ -92,8 +93,10 @@ impl Mapper for Mbc5 {
   fn debug_state(&self) -> super::MapperState {
     super::MapperState {
       rom_bank: self.rom_bank(),
-      // Effective RAM bank (bit 3 is the motor, never a bank).
-      ram_bank: Some(self.ram_bank & 0x07),
+      // Raw RAM-bank register. The effective bank depends on the cart's RAM
+      // size, which this readout does not know; bit 3 is the motor on rumble
+      // carts.
+      ram_bank: Some(self.ram_bank),
       ram_enabled: self.ram_enabled,
     }
   }
@@ -167,6 +170,19 @@ mod tests {
     assert_eq!(m.read_ram(&ram, 0x0000), 0x42);
     m.write_rom(0x0000, 0x00);
     assert_eq!(m.read_ram(&ram, 0x0000), 0xFF);
+  }
+
+  #[test]
+  fn ram_bank_fifteen_is_reachable_on_128_kib() {
+    // Banks 8-15 used to alias onto 0-7: the mask was 0x07 on every cart.
+    let mut ram = vec![0u8; 16 * RAM_BANK_LEN];
+    let mut m = Mbc5::default();
+    m.write_rom(0x0000, 0x0A); // enable RAM
+    m.write_rom(0x4000, 0x0F); // RAM bank 15
+    m.write_ram(&mut ram, 0x0001, 0x42);
+    assert_eq!(ram[15 * RAM_BANK_LEN + 1], 0x42);
+    assert_eq!(ram[1], 0, "bank 15 must not alias bank 0");
+    assert_eq!(m.read_ram(&ram, 0x0001), 0x42);
   }
 
   #[test]
