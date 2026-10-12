@@ -1,6 +1,7 @@
 //! HDMA ($FF51-$FF55) integration tests: GDMA (synchronous copy) and HBlank
 //! DMA (one block paced into each visible-line HBlank), plus register
 //! masking, length encoding, readback, and the running-bit lifecycle.
+mod support;
 
 use spelpojk::{Engine, EngineOptions, SystemMode};
 
@@ -12,11 +13,7 @@ fn cgb_rom() -> Vec<u8> {
   rom[0x0143] = 0x80; // CGB + DMG compatible
   rom[0x0147] = 0x00; // Mapper None
   rom[0x0148] = 0x00; // 2 banks (32 KiB)
-  let mut checksum: u8 = 0;
-  for &byte in &rom[0x0134..=0x014C] {
-    checksum = checksum.wrapping_sub(byte).wrapping_sub(1);
-  }
-  rom[0x014D] = checksum;
+    support::fix_header_checksum(&mut rom);
   rom
 }
 

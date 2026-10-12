@@ -1,6 +1,7 @@
 //! OAM DMA ($FF46) integration tests: the 160-byte transfer into OAM
 //! from bus-readable sources (WRAM, ROM, HRAM), write-only register
 //! behavior, and restart-by-rewrite.
+mod support;
 
 use spelpojk::Engine;
 
@@ -10,11 +11,7 @@ fn base_rom() -> Vec<u8> {
   let mut rom = vec![0u8; 32 * 1024];
   rom[0x0147] = 0x00; // Mapper None
   rom[0x0148] = 0x00; // 2 banks (32 KiB)
-  let mut checksum: u8 = 0;
-  for &byte in &rom[0x0134..=0x014C] {
-    checksum = checksum.wrapping_sub(byte).wrapping_sub(1);
-  }
-  rom[0x014D] = checksum;
+    support::fix_header_checksum(&mut rom);
   rom
 }
 

@@ -1,5 +1,6 @@
 //! Hardware mode selection: header-flag auto-detection plus the
 //! `with_mode` override (like the hardware boot choice).
+mod support;
 
 use spelpojk::{Engine, EngineOptions, SystemMode};
 
@@ -9,11 +10,7 @@ fn mode_rom(cgb_flag: u8) -> Vec<u8> {
   rom[0x0143] = cgb_flag;
   rom[0x0147] = 0x00; // Mapper None
   rom[0x0148] = 0x00; // 2 banks (32 KiB)
-  let mut checksum: u8 = 0;
-  for &byte in &rom[0x0134..=0x014C] {
-    checksum = checksum.wrapping_sub(byte).wrapping_sub(1);
-  }
-  rom[0x014D] = checksum;
+    support::fix_header_checksum(&mut rom);
   rom
 }
 

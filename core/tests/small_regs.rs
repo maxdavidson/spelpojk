@@ -1,6 +1,7 @@
 //! Phase 5 small-register integration tests: the CGB infrared port (RP,
 //! $FF56), the read-only PCM digital-output readback ($FF76/$FF77), and the
 //! post-boot BGP/OBP palette defaults the boot ROM leaves behind.
+mod support;
 
 use spelpojk::{Engine, EngineOptions, SystemMode};
 
@@ -12,11 +13,7 @@ fn rom(cgb_flag: u8) -> Vec<u8> {
   rom[0x0143] = cgb_flag; // 0x80 = CGB+DMG, 0x00 = DMG-only
   rom[0x0147] = 0x00; // Mapper None
   rom[0x0148] = 0x00; // 2 banks (32 KiB)
-  let mut checksum: u8 = 0;
-  for &byte in &rom[0x0134..=0x014C] {
-    checksum = checksum.wrapping_sub(byte).wrapping_sub(1);
-  }
-  rom[0x014D] = checksum;
+    support::fix_header_checksum(&mut rom);
   rom
 }
 
