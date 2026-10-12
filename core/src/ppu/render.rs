@@ -180,7 +180,12 @@ impl PPU {
   /// both must leave `win_line` alone.
   pub(super) fn render_window_line(&mut self, ly: u8, mem: &Memory) -> bool {
     let lcdc = Lcdc::from_bits_truncate(mem.read(reg::LCDC));
-    if !lcdc.contains(Lcdc::LCD_ON | Lcdc::WINDOW_ON) {
+    // On DMG, LCDC.0 clear blanks the window as well as the background, and
+    // the window-enable bit is ignored (Pan Docs "LCDC": "When Bit 0 is
+    // cleared, both background and window become blank (white), and the
+    // Window Display Bit is ignored in that case").
+    let dmg_bg_off = !lcdc.contains(Lcdc::BG_ON) && mem.mode() == SystemMode::Dmg;
+    if !lcdc.contains(Lcdc::LCD_ON | Lcdc::WINDOW_ON) || dmg_bg_off {
       return false;
     }
     let wx = mem.read(reg::WX);
@@ -264,11 +269,15 @@ impl PPU {
         if taken[slot] {
           continue;
         }
-        let sx = mem.sprite(usize::from(sel)).1.wrapping_sub(8);
-        let lower = best.is_none() || sx < best_x;
-        if x.wrapping_sub(sx) < 8 && lower {
+        // Priority compares the raw OAM X: an X=1 sprite (partly off the
+        // left edge) beats an X=8 one. The wrapped value only decides
+        // whether the sprite covers this pixel.
+        let raw_x = mem.sprite(usize::from(sel)).1;
+        let covers = x.wrapping_sub(raw_x.wrapping_sub(8)) < 8;
+        let lower = best.is_none() || raw_x < best_x;
+        if covers && lower {
           best = Some(slot);
-          best_x = sx;
+          best_x = raw_x;
         }
       }
       let Some(slot) = best else {

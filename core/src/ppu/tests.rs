@@ -513,3 +513,28 @@ fn check_snapshot_accepts_own_state_and_rejects_out_of_range_lines() {
   bad.scanline_cycles = 456;
   assert_eq!(ppu.check_snapshot(&bad), Err("ppu.scanline_cycles"));
 }
+
+#[test]
+fn dmg_sprite_priority_uses_raw_oam_x() {
+  // Both cover screen x=0. The X=1 sprite is partly off-screen but has the
+  // lower X, so it wins on DMG; a wrapped compare would pick X=8.
+  let mut mem = Memory::new();
+  mem.write(0xFE00, 16); // sprite 0: y
+  mem.write(0xFE01, 8); // sprite 0: x = 8
+  mem.write(0xFE04, 16); // sprite 1: y
+  mem.write(0xFE05, 1); // sprite 1: x = 1
+  let (ord, nord) = PPU::sprite_draw_order(&[0, 1, 0, 0, 0, 0, 0, 0, 0, 0], 2, 0, false, &mem);
+  assert_eq!(nord, 2);
+  assert_eq!(ord[0], 1, "lower raw OAM X must draw first on DMG");
+}
+
+#[test]
+fn dmg_window_is_blank_when_bg_enable_is_clear() {
+  // LCDC: LCD on, window on, BG bit 0 clear. On DMG the window is blanked
+  // and the window-enable bit ignored, so no window line is drawn.
+  let mut mem = Memory::new();
+  mem.write(reg::LCDC, 0xA0);
+  mem.write(reg::WX, 7);
+  let mut ppu = PPU::new();
+  assert!(!ppu.render_window_line(0, &mem));
+}
