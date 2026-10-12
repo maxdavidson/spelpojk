@@ -1,5 +1,5 @@
 //! Host audio output fed from the APU's per-frame sample drain.
-//! Shared by the play and debugger frontends: device-rate resample,
+//! Shared by the play frontend: device-rate resample,
 //! per-channel mapping, and a queue-depth query for audio-clock pacing.
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -33,7 +33,7 @@ struct AudioState {
   /// Source frames per output frame: `44_100` / device rate.
   step: f64,
   channels: usize,
-  /// When set (debugger paused), the callback emits silence instead of
+  /// When set (paused), the callback emits silence instead of
   /// holding the last value (which would buzz).
   muted: bool,
 }
@@ -121,7 +121,7 @@ impl AudioOut {
               let mut st =
                 producer.lock().expect("audio queue lock must not fail");
               for frame in data.chunks_mut(channels) {
-                // Muted (debugger paused): emit silence. Holding the
+                // Muted (paused): emit silence. Holding the
                 // last value would buzz; still advance so resume is
                 // click-free.
                 let [l, r] = if st.muted {
@@ -166,7 +166,7 @@ impl AudioOut {
     })
   }
 
-  /// Mute/unmute the output (the debugger mutes while paused).
+  /// Mute/unmute the output (mutes while paused).
   pub fn set_muted(&self, muted: bool) {
     self
       .state

@@ -8,7 +8,6 @@
 //!   persistence built on the core's byte-level battery API.
 
 pub mod audio;
-pub mod dbg;
 pub mod platform;
 pub mod png;
 pub mod video;

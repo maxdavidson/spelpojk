@@ -5,7 +5,7 @@
 			"label": "Run Rust project",
 			"type": "shell",
 			"command": "cargo",
-			"args": ["run", "-p", "spelpojk-desktop", "--bin", "tui"],
+			"args": ["run", "-p", "spelpojk-desktop", "--bin", "play"],
 			"problemMatcher": [
 				"$rustc"
 			],

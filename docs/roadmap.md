@@ -65,7 +65,6 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, test
   color render path, double speed (KEY1/STOP), HDMA (GDMA + HBlank pacing),
   small regs (IR `$FF56`, PCM `$FF76/$FF77`, post-boot palettes)
 - Playable minifb frontend (4× window, keyboard map, 60fps pacing)
-- Disassembler tool (`desktop`: `disasm <rom> <addr> <count>`)
 
 ### Active
 - CGB phase 6 (in progress): `cgb_sound` 12/12 and `dmg_sound` 12/12 via a
@@ -88,7 +87,7 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, test
   as data (framebuffer/audio out, buttons in, battery bytes) or via
   injected traits (`RealTimeClock` through `Engine::set_clock`,
   defaulting to `FrozenClock`).
-- `desktop/`: native frontends (`tui` debugger, `screenshot`, `disasm`) plus a
+- `desktop/`: native frontends (`play` window, `screenshot`, `save_state`) plus a
   `platform` library with the OS-backed wrappers the core defines but
   never implements (`SystemClock`, file-backed battery persistence).
   Owns all OS/UI dependencies (`pixels`/`winit`, `cpal`).
@@ -97,8 +96,7 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, test
   rumble state). Fallible construction (`Engine::try_new`).
 
 ## Commands
-- `cargo run -p spelpojk-desktop --bin tui <rom>` — debugger (video + terminal)
-- `cargo run -p spelpojk-desktop --bin disasm <rom> <addr> <count>`
+- `cargo run -p spelpojk-desktop --bin play <rom>` — playable window with audio
 - `cargo build -p spelpojk-wasm --target wasm32-unknown-unknown`
 - `cargo test -p spelpojk --lib ppu` — PPU unit tests
 - `cargo test -p spelpojk --test blargg_cpu_instrs` — Blargg CPU suite (other
