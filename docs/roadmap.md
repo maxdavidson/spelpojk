@@ -1,7 +1,7 @@
 # Game Boy Engine Roadmap
 
 ## Overview
-Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opcode_reference, test_rom_read. Flat Bus architecture wired.
+Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, test_rom_read. Flat Bus architecture wired. Phase 0 baseline: 194 passing, 46 failing (`docs/micro-op-phase0-baseline.md`).
 
 ## Milestones
 
@@ -17,9 +17,11 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
 - STAT modes, VRAM/OAM blocking — in progress
 - OAM DMA ($FF46) ✅ (instant model, bus-readable sources; 4 tests)
 
-### Stage 3: Cartridge breadth 🟡
-- MBC3 RTC wall-clock — not started
-- MBC5 battery/rumble — not started
+### Stage 3: Cartridge breadth ✅
+- MBC3 RTC wall-clock: host clock via `RealTimeClock`, battery footer in
+  the VBA/BGB layout (`cartridge/mapper/mbc3.rs`)
+- MBC5 battery and rumble state: RAM banks masked by the cart's RAM size
+  (`cartridge/mapper/mbc5.rs`)
 
 ### Stage 4: Audio synthesis + frontend ✅
 - DMG APU register/timing model (complete, Blargg 12/12 pass)
@@ -39,10 +41,9 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
 - In progress via `docs/cgb-plan.md`: phases 0-5 done (mode plumbing,
   WRAM/VRAM banking, palette RAM + color render, double speed, HDMA, small
   regs IR/PCM/palettes).
-- Remaining: phase 6 acceptance (`cgb-acid2` is now an automated pixel
-  gate, `tests/cgb_acid2.rs`; it fails in two rectangular bands, see the
-  test. Blargg `cgb_sound` is 12/12). `dmg-acid2` is gated the same way
-  (`tests/dmg_acid2.rs`, 3.5% of pixels off, all in one band).
+- Remaining: phase 6 acceptance. `cgb-acid2` and `dmg-acid2` are automated
+  pixel gates (`core/tests/cgb_acid2.rs`, `core/tests/dmg_acid2.rs`) and both
+  pass. Blargg `cgb_sound` is 12/12.
 
 ## Work State
 
@@ -57,7 +58,6 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
 - Flat Bus (Bus<'a> mediates all subsystems)
 - Clippy: Bucket A fixes; Zero new warnings beyond pre-existing
 - Copyright cleanup: commercial ROMs out; synthetic header tests; logo enforcement dropped; attribution file
-- Round-trip test: encode(decode(op)) reproduces bytes for all 501 opcodes
 - 7 interrupt servo tests; HALT bug verified; EI-delay verified
 - Sprites + OAM scan with priority mixing (5 new tests)
 - OAM DMA ($FF46): instant copy, bus-readable sources, write-only readback
@@ -72,7 +72,7 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
   mode-aware APU (CGB wave-RAM current-byte access, DMG-only retrigger
   corruption, CGB length-counter power semantics, corrected wave timer
   domain). `cgb-acid2` and `dmg-acid2` are automated pixel-diff gates
-  against vendored references; both fail, localised to sprite bands.
+  against vendored references; both pass.
 - PPU refinements (mode-3 variable length, VRAM/OAM blocking)
 - Frontend refinements (save states, frame pacing options)
 
@@ -101,7 +101,8 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
 - `cargo run -p spelpojk-desktop --bin disasm <rom> <addr> <count>`
 - `cargo build -p spelpojk-wasm --target wasm32-unknown-unknown`
 - `cargo test -p spelpojk --lib ppu` — PPU unit tests
-- `cargo test -p spelpojk --test blargg_*` — Blargg test suites
+- `cargo test -p spelpojk --test blargg_cpu_instrs` — Blargg CPU suite (other
+  Blargg suites are `blargg_*` files under `core/tests/`)
 
 ## Next Move
 - M-cycle access phases (the mem_timing project): per-opcode
@@ -109,14 +110,14 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, opco
   interleave, PPU VRAM/OAM contention. Phase 0 done (no phantom
   bus reads; fetch reads exactly its operands).
   Tests now drive this from three directions: Blargg `mem_timing`
-  (times out), `mem_timing2` (per-instruction failure list), and 51
-  Mooneye acceptance ROMs, of which 16 pass. `oam_dma_timing` fails
+  (times out), `mem_timing2` (per-instruction failure list), and 52
+  Mooneye acceptance ROMs wired in `core/tests/mooneye.rs`, of which 18 pass
+  (phase 0 baseline). `oam_dma_timing` fails
   while `oam_dma/basic` passes — the transfer is right, its duration
   is not — and only the 16384 Hz timer rate passes, pointing at TIMA
   as its own accumulator rather than a falling bit of DIV.
-- PPU refinements (mode-3 variable length). `dmg-acid2` and
-  `cgb-acid2` are now automated pixel gates and fail localised to
-  sprite bands, which is a sharper target than "refinements".
+- PPU refinements (mode-3 variable length). `dmg-acid2` and `cgb-acid2`
+  pass as automated pixel gates; mode-3 timing is the remaining gap.
 - Save states
 
 ## Clippy triage (91 -> 18 warnings, all remaining accepted)
