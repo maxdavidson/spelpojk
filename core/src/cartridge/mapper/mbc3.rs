@@ -222,6 +222,17 @@ impl Mapper for Mbc3 {
     })
   }
 
+  fn check_state(&self, state: &super::MapperSaveState) -> Result<(), &'static str> {
+    // The RTC select indexes the latched registers as `reg - 0x08`, so
+    // anything outside 0x08-0x0C would underflow or index out of bounds.
+    if let super::MapperSaveState::Mbc3(s) = state
+      && s.rtc_select.is_some_and(|reg| !(0x08..=0x0C).contains(&reg))
+    {
+      return Err("mbc3.rtc_select");
+    }
+    Ok(())
+  }
+
   fn load_state(&mut self, state: &super::MapperSaveState) {
     if let super::MapperSaveState::Mbc3(s) = state {
       self.rom_bank = s.rom_bank;
@@ -254,6 +265,18 @@ mod tests {
     let mut m = Mbc3::default();
     m.set_clock(Box::new(FrozenClock));
     m
+  }
+
+  #[test]
+  fn check_state_rejects_an_rtc_select_outside_0x08_to_0x0c() {
+    let m = mbc();
+    let mut s = m.save_state();
+    assert_eq!(m.check_state(&s), Ok(()));
+    let super::super::MapperSaveState::Mbc3(inner) = &mut s else {
+      panic!("MBC3 snapshot expected");
+    };
+    inner.rtc_select = Some(0x07);
+    assert_eq!(m.check_state(&s), Err("mbc3.rtc_select"));
   }
 
   #[test]

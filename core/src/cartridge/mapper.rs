@@ -108,6 +108,13 @@ pub trait Mapper {
 
   /// Restore the mapper's register state from a save state.
   fn load_state(&mut self, state: &MapperSaveState);
+
+  /// Check a save state's registers before any are applied. Returns the
+  /// offending field's name. Mappers whose registers index something must
+  /// override this; the default accepts every value.
+  fn check_state(&self, _state: &MapperSaveState) -> Result<(), &'static str> {
+    Ok(())
+  }
 }
 
 #[enum_dispatch]

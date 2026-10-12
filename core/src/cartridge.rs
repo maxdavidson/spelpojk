@@ -167,6 +167,12 @@ impl Cartridge<'_> {
     }
   }
 
+  /// Check a snapshot's mapper registers before any are applied. RAM is not
+  /// checked: [`Cartridge::restore`] resizes it to this cartridge's size.
+  pub(crate) fn check_snapshot(&self, state: &CartridgeSaveState) -> Result<(), &'static str> {
+    self.mapper.check_state(&MapperSaveState::from(state))
+  }
+
   /// Restore a snapshot taken by [`Cartridge::snapshot`].
   pub(crate) fn restore_snapshot(&mut self, state: CartridgeSaveState) {
     let mapper = MapperSaveState::from(&state);

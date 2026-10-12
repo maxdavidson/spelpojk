@@ -799,13 +799,41 @@ impl Memory {
     }
   }
 
-  /// Restore RAM and the I/O registers from a snapshot.
-  ///
-  /// # Panics
-  ///
-  /// Panics if the snapshot's RAM blocks are not the exact size this
-  /// memory's banks add up to, which means the snapshot came from a
-  /// different memory configuration.
+  /// Check a snapshot against this memory before any of it is applied:
+  /// every block must be the size this memory allocates, and the bank
+  /// selects must be in range. Returns the offending field's name.
+  pub(crate) fn check_snapshot(&self, state: &MemorySaveState) -> Result<(), &'static str> {
+    if state.vram.len() != 2 * 0x2000 {
+      return Err("memory.vram");
+    }
+    if state.wram.len() != 8 * 0x1000 {
+      return Err("memory.wram");
+    }
+    if state.pal_bg.len() != self.pal_bg.len() {
+      return Err("memory.pal_bg");
+    }
+    if state.pal_obj.len() != self.pal_obj.len() {
+      return Err("memory.pal_obj");
+    }
+    if state.oam.len() != self.oam.len() {
+      return Err("memory.oam");
+    }
+    if state.io.len() != self.io.len() {
+      return Err("memory.io");
+    }
+    if state.hram.len() != self.hram.len() {
+      return Err("memory.hram");
+    }
+    // SVBK selects WRAM banks 1-7 (`value & 0x07`), so 0 is the only other
+    // legal value below 8.
+    if state.svbk > 7 {
+      return Err("memory.svbk");
+    }
+    Ok(())
+  }
+
+  /// Restore RAM and the I/O registers. [`Memory::check_snapshot`] must
+  /// have passed for `state`.
   pub(crate) fn restore(&mut self, state: &MemorySaveState) {
     assert_eq!(state.vram.len(), 2 * 0x2000, "VRAM snapshot is 2 x 8 KiB");
     assert_eq!(state.wram.len(), 8 * 0x1000, "WRAM snapshot is 8 x 4 KiB");
@@ -869,6 +897,20 @@ mod tests {
 
   fn cgb() -> Memory {
     Memory::new_in_mode(SystemMode::Cgb)
+  }
+
+  #[test]
+  fn check_snapshot_accepts_own_state_and_rejects_bad_fields() {
+    let mem = cgb();
+    assert_eq!(mem.check_snapshot(&mem.snapshot()), Ok(()));
+
+    let mut bad = mem.snapshot();
+    bad.svbk = 8;
+    assert_eq!(mem.check_snapshot(&bad), Err("memory.svbk"));
+
+    let mut bad = mem.snapshot();
+    bad.pal_bg = vec![0; 3].into_boxed_slice();
+    assert_eq!(mem.check_snapshot(&bad), Err("memory.pal_bg"));
   }
 
   #[test]

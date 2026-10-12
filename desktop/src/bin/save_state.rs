@@ -231,7 +231,7 @@ fn main() {
         std::fs::read(load_save_path).expect("failed to read save state");
       let save = spelpojk::SaveState::load_from_bytes(&bytes)
         .expect("failed to load save state");
-      emu.load_state(save);
+      emu.load_state(save).expect("failed to restore save state");
       eprintln!(
         "loaded save state from {} ({} bytes)",
         load_save_path,
@@ -325,7 +325,7 @@ fn main() {
       let rom = std::fs::read("/private/tmp/pokecrystal/pokecrystal.gbc")
         .expect("failed to read ROM");
       let mut emu = spelpojk::Engine::new(rom);
-      emu.load_state(save);
+      emu.load_state(save).expect("failed to restore save state");
       let regs = emu.cpu_regs();
       let (trace_pc, trace_sp, trace_ime, trace_halt) =
         (regs.pc(), regs.sp(), regs.ime(), regs.halt());
@@ -380,7 +380,7 @@ fn main() {
       let bytes = std::fs::read(save_path).expect("failed to read save state");
       let save = spelpojk::SaveState::load_from_bytes(&bytes)
         .expect("failed to load save state");
-      emu.load_state(save);
+      emu.load_state(save).expect("failed to restore save state");
 
       for frame in 0..frames {
         for b in [

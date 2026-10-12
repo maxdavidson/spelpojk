@@ -16,7 +16,7 @@ fn test_rom() -> Vec<u8> {
   rom
 }
 
-fn engine() -> Engine {
+pub(super) fn engine() -> Engine {
   Engine::new(test_rom())
 }
 
@@ -51,7 +51,7 @@ fn save_and_restore_round_trips() {
   let after = SaveState::load_from_bytes(&buf).expect("decode");
 
   let mut restored = engine();
-  restored.load_state(after);
+  restored.load_state(after).expect("restore");
   let mut again = Vec::new();
   restored.save_state().save_into(&mut again).expect("encode");
   assert_eq!(buf, again);
@@ -133,8 +133,14 @@ fn the_hardware_mode_is_checked_on_restore() {
   let mut dmg = Engine::new(dmg_rom);
   assert_eq!(dmg.mode(), SystemMode::Dmg);
 
-  let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-    dmg.load_state(state);
-  }));
-  assert!(result.is_err(), "a CGB snapshot must not restore onto DMG");
+  assert!(
+    matches!(
+      dmg.load_state(state),
+      Err(SaveStateError::ModeMismatch {
+        found: SystemMode::Cgb,
+        expected: SystemMode::Dmg,
+      })
+    ),
+    "a CGB snapshot must not restore onto DMG"
+  );
 }

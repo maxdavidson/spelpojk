@@ -879,7 +879,9 @@ impl GameBot {
       })?;
       let save = SaveState::load_from_bytes(bytes)
         .map_err(|e| err(format!("decode save state: {e}")))?;
-      s.engine.load_state(save);
+      s.engine
+        .load_state(save)
+        .map_err(|e| err(format!("restore save state: {e}")))?;
       Ok(p.key.clone())
     })
   }

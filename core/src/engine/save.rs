@@ -63,6 +63,27 @@ pub enum SaveStateError {
   /// The body did not decode.
   #[error("save state failed to decode: {0}")]
   Decode(#[from] postcard::Error),
+  /// Bytes follow the decoded body. A well-formed state ends exactly where
+  /// its length field says, so anything after it is corruption.
+  #[error("save state has {extra} trailing bytes after the body")]
+  TrailingBytes {
+    /// Bytes past the end of the decoded state.
+    extra: usize,
+  },
+  /// The state was taken from an engine in a different hardware mode.
+  #[error("save state is for {found:?} hardware, this engine is {expected:?}")]
+  ModeMismatch {
+    /// Mode the state was taken from.
+    found: SystemMode,
+    /// Mode of the engine being restored.
+    expected: SystemMode,
+  },
+  /// A field decoded but holds a value this engine cannot restore safely.
+  #[error("save state field `{field}` holds a value this engine cannot restore")]
+  Invalid {
+    /// Name of the offending field, for diagnostics.
+    field: &'static str,
+  },
   /// The body failed to encode.
   #[error("save state failed to encode: {0}")]
   Encode(postcard::Error),
@@ -157,7 +178,11 @@ impl SaveState {
     if declared != len {
       return Err(SaveStateError::LengthMismatch { declared, len });
     }
-    Ok(postcard::from_bytes::<Self>(&buf[ENVELOPE_LEN..])?)
+    let (state, rest) = postcard::take_from_bytes::<Self>(&buf[ENVELOPE_LEN..])?;
+    if !rest.is_empty() {
+      return Err(SaveStateError::TrailingBytes { extra: rest.len() });
+    }
+    Ok(state)
   }
 }
 
@@ -191,17 +216,25 @@ impl Engine {
   /// buffers in it (the APU's pending audio and the serial output queue)
   /// move into the engine rather than being copied.
   ///
-  /// # Panics
+  /// # Errors
   ///
-  /// Panics if the snapshot was taken from an engine in a different
-  /// hardware mode: that means it is not a snapshot of this machine, and
-  /// restoring it would leave the two disagreeing about what they are.
-  pub fn load_state(&mut self, state: SaveState) {
-    assert_eq!(
-      state.mode, self.mode,
-      "save state mode {:?} does not match engine mode {:?}",
-      state.mode, self.mode
-    );
+  /// Returns [`SaveStateError::ModeMismatch`] for a snapshot from another
+  /// hardware mode, and [`SaveStateError::Invalid`] for a field whose value
+  /// or size this engine cannot restore. Every check runs before anything
+  /// is applied, so an error leaves the engine exactly as it was.
+  pub fn load_state(&mut self, state: SaveState) -> Result<(), SaveStateError> {
+    if state.mode != self.mode {
+      return Err(SaveStateError::ModeMismatch {
+        found: state.mode,
+        expected: self.mode,
+      });
+    }
+    let invalid = |field| SaveStateError::Invalid { field };
+    self.ppu.check_snapshot(&state.ppu).map_err(invalid)?;
+    self.apu.check_snapshot(&state.apu).map_err(invalid)?;
+    self.mem.check_snapshot(&state.memory).map_err(invalid)?;
+    self.cartridge.check_snapshot(&state.cartridge).map_err(invalid)?;
+
     self.cpu.restore(&state.cpu);
     self.ppu.restore(&state.ppu);
     self.timer.restore(&state.timer);
@@ -211,5 +244,33 @@ impl Engine {
     self.mem.restore(&state.memory);
     self.cartridge.restore_snapshot(state.cartridge);
     self.mode = state.mode;
+    Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::engine::tests::engine;
+
+  fn snapshot() -> SaveState {
+    let mut emu = engine();
+    emu.tick_cycles(1_000);
+    emu.save_state()
+  }
+
+  #[test]
+  fn trailing_bytes_after_the_body_are_rejected() {
+    let mut buf = Vec::new();
+    snapshot().save_into(&mut buf).expect("encode");
+    buf.push(0);
+    // Keep the envelope honest so the length check passes and the decoder
+    // is the one that sees the extra byte.
+    let body_len = u32::try_from(buf.len() - ENVELOPE_LEN).expect("fits");
+    buf[8..12].copy_from_slice(&body_len.to_le_bytes());
+    assert!(matches!(
+      SaveState::load_from_bytes(&buf),
+      Err(SaveStateError::TrailingBytes { extra: 1 })
+    ));
   }
 }

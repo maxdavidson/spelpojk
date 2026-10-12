@@ -406,10 +406,32 @@ impl PPU {
   /// PPU has not reached yet still show something whole until the next
   /// VBlank swaps it out.
   ///
-  /// # Panics
-  ///
-  /// Panics if the snapshot's framebuffer length differs from the live
-  /// one, which cannot happen for a state produced by this engine.
+  /// Check a snapshot against this PPU before any of it is applied: the
+  /// line counters must be in range, and the buffers must be the sizes this
+  /// PPU allocates. Returns the offending field's name.
+  pub(crate) fn check_snapshot(&self, state: &PpuSaveState) -> Result<(), &'static str> {
+    if state.line >= LINES_PER_FRAME {
+      return Err("ppu.line");
+    }
+    if state.win_line >= LINES_PER_FRAME {
+      return Err("ppu.win_line");
+    }
+    if state.scanline_cycles >= CYCLES_PER_SCANLINE {
+      return Err("ppu.scanline_cycles");
+    }
+    if state.framebuffer.len() != self.framebuffer.back.len() {
+      return Err("ppu.framebuffer");
+    }
+    if state.line_ids.len() != self.line_ids.len() {
+      return Err("ppu.line_ids");
+    }
+    if state.line_prio.len() != self.line_prio.len() {
+      return Err("ppu.line_prio");
+    }
+    Ok(())
+  }
+
+  /// Restore the PPU. [`PPU::check_snapshot`] must have passed for `state`.
   pub(crate) fn restore(&mut self, state: &PpuSaveState) {
     self.line = state.line;
     self.win_line = state.win_line;

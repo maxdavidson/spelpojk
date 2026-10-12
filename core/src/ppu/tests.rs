@@ -499,3 +499,17 @@ fn dmg_ignores_cgb_attribute_map() {
   assert_eq!(ppu.framebuffer.back[8 * 160 + 8], 0x0000);
   assert_eq!(ppu.framebuffer.back[8 * 160 + 9], 0x7FFF);
 }
+
+#[test]
+fn check_snapshot_accepts_own_state_and_rejects_out_of_range_lines() {
+  let ppu = PPU::new();
+  assert_eq!(ppu.check_snapshot(&ppu.snapshot()), Ok(()));
+
+  let mut bad = ppu.snapshot();
+  bad.line = 200;
+  assert_eq!(ppu.check_snapshot(&bad), Err("ppu.line"));
+
+  let mut bad = ppu.snapshot();
+  bad.scanline_cycles = 456;
+  assert_eq!(ppu.check_snapshot(&bad), Err("ppu.scanline_cycles"));
+}
