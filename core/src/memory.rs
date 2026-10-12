@@ -170,7 +170,7 @@ pub(crate) struct Memory {
 impl Memory {
   /// DMG memory. Test shorthand (all unit tests use DMG memory);
   /// production builds through [`Memory::new_in_mode`].
-  #[allow(dead_code)]
+  #[cfg(test)]
   pub fn new() -> Self {
     Self::new_in_mode(SystemMode::Dmg)
   }
