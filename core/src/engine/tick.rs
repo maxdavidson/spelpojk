@@ -51,9 +51,8 @@ impl Engine {
   /// an infinite loop (a repeated PC+SP state) is detected and reported.
   ///
   /// Returns the trace as text, one line per instruction, so the caller
-  /// decides where it goes: the core writes nothing itself. Intended for the
-  /// `save_state trace` CLI so a stuck or halted CPU can be watched step by
-  /// step. Reads the opcode/operands through a short-lived
+  /// decides where it goes: the core writes nothing itself. Intended for
+  /// debugging a stuck or halted CPU, watched step by step. Reads the opcode/operands through a short-lived
   /// read-only bus borrow, then executes one instruction via the mutable
   /// bus. Stops early on a HALT stall (no pending interrupt) or a detected
   /// loop rather than printing thousands of repeated lines.

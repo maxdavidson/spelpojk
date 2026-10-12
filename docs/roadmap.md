@@ -87,7 +87,7 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, test
   as data (framebuffer/audio out, buttons in, battery bytes) or via
   injected traits (`RealTimeClock` through `Engine::set_clock`,
   defaulting to `FrozenClock`).
-- `desktop/`: native frontends (`play` window, `screenshot`, `save_state`) plus a
+- `desktop/`: the native `play` frontend (single binary) plus a
   `platform` library with the OS-backed wrappers the core defines but
   never implements (`SystemClock`, file-backed battery persistence).
   Owns all OS/UI dependencies (`pixels`/`winit`, `cpal`).

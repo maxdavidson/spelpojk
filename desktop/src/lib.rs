@@ -9,5 +9,4 @@
 
 pub mod audio;
 pub mod platform;
-pub mod png;
 pub mod video;
