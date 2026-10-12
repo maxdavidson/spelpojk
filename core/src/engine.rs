@@ -44,7 +44,7 @@ pub struct Engine {
   apu: APU,
   timer: Timer,
   serial: Serial,
-  cartridge: Cartridge<'static>,
+  cartridge: Cartridge,
   mem: Memory,
   mode: SystemMode,
 }

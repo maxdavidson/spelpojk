@@ -8,7 +8,7 @@ use crate::memory::Memory;
 use crate::serial::Serial;
 use crate::timer::Timer;
 
-fn test_cartridge() -> Cartridge<'static> {
+fn test_cartridge() -> Cartridge {
   let mut rom = vec![0u8; 64 * 1024];
   rom[0x0147] = 0x00;
   rom[0x0148] = 0x01;
@@ -20,7 +20,7 @@ fn test_cartridge() -> Cartridge<'static> {
 
 /// Owned devices for a bus-level test.
 struct Harness {
-  cartridge: Cartridge<'static>,
+  cartridge: Cartridge,
   apu: APU,
   timer: Timer,
   serial: Serial,

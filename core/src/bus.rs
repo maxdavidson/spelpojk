@@ -28,7 +28,7 @@ pub(crate) struct Bus<'a> {
   apu: &'a mut APU,
   timer: &'a mut Timer,
   serial: &'a mut Serial,
-  cartridge: &'a mut Cartridge<'static>,
+  cartridge: &'a mut Cartridge,
   mem: &'a mut Memory,
 }
 
@@ -39,7 +39,7 @@ impl<'a> Bus<'a> {
     apu: &'a mut APU,
     timer: &'a mut Timer,
     serial: &'a mut Serial,
-    cartridge: &'a mut Cartridge<'static>,
+    cartridge: &'a mut Cartridge,
     mem: &'a mut Memory,
   ) -> Self {
     Self {

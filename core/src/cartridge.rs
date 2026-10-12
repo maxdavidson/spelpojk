@@ -30,15 +30,15 @@ pub enum CartridgeError {
   Mapper(#[from] MapperError),
 }
 
-pub struct Cartridge<'a> {
-  rom: Cow<'a, [u8]>,
+pub struct Cartridge {
+  rom: Cow<'static, [u8]>,
   ram: Box<[u8]>,
   mapper: AnyMapper,
 }
 
-impl<'a> Cartridge<'a> {
+impl Cartridge {
   pub fn try_new(
-    rom: impl Into<Cow<'a, [u8]>>,
+    rom: impl Into<Cow<'static, [u8]>>,
   ) -> Result<Self, CartridgeError> {
     let rom = rom.into();
     let header = CartridgeHeader::try_new(&rom)?;
@@ -49,7 +49,7 @@ impl<'a> Cartridge<'a> {
   }
 }
 
-impl Cartridge<'_> {
+impl Cartridge {
   pub fn header(&self) -> CartridgeHeader<'_> {
     CartridgeHeader::try_new(&self.rom)
       .expect("Failed to parse cartridge header")
@@ -163,7 +163,7 @@ impl Cartridge<'_> {
   }
 }
 
-impl Cartridge<'_> {
+impl Cartridge {
   /// Battery RAM contents. Borrowed, so a snapshot copies it rather than
   /// taking ownership of the live array.
   pub(crate) fn ram(&self) -> &[u8] {

@@ -229,7 +229,7 @@ fn drain_hdma_block(
   apu: &mut APU,
   timer: &mut Timer,
   serial: &mut Serial,
-  cartridge: &mut Cartridge<'static>,
+  cartridge: &mut Cartridge,
   mem: &mut Memory,
 ) {
   if !mem.hdma_hblank_pending() {
