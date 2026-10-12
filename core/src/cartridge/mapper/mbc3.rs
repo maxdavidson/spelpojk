@@ -68,7 +68,13 @@ impl Mbc3 {
     }
     let now = self.clock.current_seconds();
     let base = *self.rtc_base_secs.get_or_insert(now);
-    let elapsed = u64::from(now.saturating_sub(base));
+    // A host clock that ran backwards rebases to now. Otherwise the base
+    // stays ahead of the clock and the timer freezes until it catches up.
+    if now < base {
+      self.rtc_base_secs = Some(now);
+      return;
+    }
+    let elapsed = u64::from(now - base);
     if elapsed == 0 {
       return;
     }
@@ -172,6 +178,9 @@ impl Mapper for Mbc3 {
       return;
     }
     if let Some(reg) = self.rtc_select {
+      // Bring the registers up to date first: time that passed before this
+      // write belongs to the old values, and the rebase below would drop it.
+      self.tick_rtc();
       // Writes land in the live registers (day-high: only day-high
       // and halt bits are writable). Rebase the wall clock so the
       // next tick advances from the written time.
@@ -277,6 +286,60 @@ mod tests {
     };
     inner.rtc_select = Some(0x07);
     assert_eq!(m.check_state(&s), Err("mbc3.rtc_select"));
+  }
+
+  /// A clock the test moves by hand, to drive the RTC through host time.
+  #[derive(Clone)]
+  struct ManualClock(std::sync::Arc<std::sync::atomic::AtomicU32>);
+
+  impl RealTimeClock for ManualClock {
+    fn current_seconds(&self) -> u32 {
+      self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+  }
+
+  fn set_time(now: &std::sync::Arc<std::sync::atomic::AtomicU32>, secs: u32) {
+    now.store(secs, std::sync::atomic::Ordering::SeqCst);
+  }
+
+  /// Latch the live RTC into the readable registers.
+  fn latch(m: &mut Mbc3) {
+    m.write_rom(0x6000, 0x00);
+    m.write_rom(0x6000, 0x01);
+  }
+
+  #[test]
+  fn rtc_write_keeps_the_time_already_elapsed() {
+    let now = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(100));
+    let mut m = Mbc3::default();
+    m.set_clock(Box::new(ManualClock(now.clone())));
+    let mut ram = vec![0u8; 0x2000];
+    m.write_rom(0x0000, 0x0A); // enable RAM and the RTC
+    m.write_rom(0x4000, 0x09); // minutes register
+    m.write_ram(&mut ram, 0, 0); // starts the clock at t=100
+
+    set_time(&now, 130); // 30 s pass
+    m.write_ram(&mut ram, 0, 7); // minutes = 7; the 30 s must land in seconds
+    latch(&mut m);
+    m.write_rom(0x4000, 0x08); // seconds register
+    assert_eq!(m.read_ram(&ram, 0), 30, "elapsed seconds were dropped");
+  }
+
+  #[test]
+  fn rtc_keeps_running_after_the_host_clock_goes_backwards() {
+    let now = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(1000));
+    let mut m = Mbc3::default();
+    m.set_clock(Box::new(ManualClock(now.clone())));
+    let mut ram = vec![0u8; 0x2000];
+    m.write_rom(0x0000, 0x0A);
+    m.write_rom(0x4000, 0x08);
+    m.write_ram(&mut ram, 0, 0); // base at t=1000
+
+    set_time(&now, 500); // wall clock steps back
+    latch(&mut m);
+    set_time(&now, 510);
+    latch(&mut m);
+    assert_eq!(m.read_ram(&ram, 0), 10, "RTC froze after a backwards step");
   }
 
   #[test]
