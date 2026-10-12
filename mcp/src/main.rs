@@ -219,17 +219,21 @@ struct GameBot {
 
 /// Which session a call acts on. Flattened into every tool's params, so each
 /// tool gains an optional `session` field without repeating its docs.
-#[derive(Deserialize, JsonSchema, Default)]
+#[derive(Deserialize, JsonSchema)]
 struct SessionRef {
-  /// Session to act on. Omit to use the "default" session. Sessions are
-  /// created by `start_game` and removed by `close_session`.
-  #[serde(default)]
-  session: Option<String>,
+  /// Session to act on. Sessions are created by `start_game` and removed by
+  /// `close_session`.
+  #[serde(default = "default_session")]
+  session: String,
+}
+
+fn default_session() -> String {
+  DEFAULT_SESSION.to_string()
 }
 
 impl SessionRef {
   fn name(&self) -> &str {
-    self.session.as_deref().unwrap_or(DEFAULT_SESSION)
+    &self.session
   }
 }
 
@@ -243,13 +247,21 @@ struct StartGameParams {
 
 #[derive(Serialize, JsonSchema)]
 struct StartGameResult {
+  /// Session the game was loaded into.
   session: String,
+  /// Title from the ROM header.
   title: String,
+  /// ROM size in bytes.
   size: u64,
+  /// CGB flag from the header: `Dmg`, `Compatible` or `Required`.
   cgb: String,
+  /// Cartridge mapper from the header.
   mapper: String,
+  /// ROM banks, from the header.
   rom_banks: usize,
+  /// External RAM banks, from the header.
   ram_banks: usize,
+  /// Hardware mode the engine runs in: `Dmg` or `Cgb`.
   mode: String,
 }
 
@@ -323,7 +335,9 @@ struct ScreenshotParams {
 
 #[derive(Serialize, JsonSchema)]
 struct ScreenshotResult {
+  /// Absolute path of the PNG file.
   path: String,
+  /// Completed frames when the capture was taken.
   frames_completed: u64,
 }
 
@@ -375,7 +389,9 @@ struct WriteMemoryParams {
 
 #[derive(Serialize, JsonSchema)]
 struct WriteMemoryResult {
+  /// Start address written.
   address: u16,
+  /// Bytes written.
   written: usize,
 }
 
@@ -388,12 +404,19 @@ struct SerialResult {
 
 #[derive(Serialize, JsonSchema)]
 struct InfoResult {
+  /// Hardware mode: `Dmg` or `Cgb`.
   mode: String,
+  /// Completed frames since power-on.
   frames_completed: u64,
+  /// Count of magic breakpoints (`ld b,b`) executed.
   magic_breakpoints: u64,
+  /// Whether the rumble motor is on.
   rumble: bool,
+  /// Selected ROM bank.
   rom_bank: u32,
+  /// Selected RAM bank, or null when none is selected.
   ram_bank: Option<u8>,
+  /// Whether cartridge RAM is enabled.
   ram_enabled: bool,
 }
 
@@ -407,12 +430,15 @@ struct SaveStateParams {
 
 #[derive(Serialize, JsonSchema)]
 struct SaveStateResult {
+  /// Key the state was saved under.
   key: String,
+  /// Size of the saved state in bytes.
   bytes: u64,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct ListStatesResult {
+  /// Keys of the session's saved states.
   keys: Vec<String>,
 }
 
@@ -426,41 +452,61 @@ struct BatteryPathParams {
 
 #[derive(Serialize, JsonSchema)]
 struct BatteryResult {
+  /// Path of the `.sav` file.
   path: String,
+  /// Bytes written or read.
   bytes: u64,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct DumpResult {
+  /// Program counter.
   pc: u16,
+  /// Stack pointer.
   sp: u16,
+  /// Accumulator.
   a: u8,
+  /// Flags register.
   f: u8,
+  /// Register B.
   b: u8,
+  /// Register C.
   c: u8,
+  /// Register D.
   d: u8,
+  /// Register E.
   e: u8,
+  /// Register H.
   h: u8,
+  /// Register L.
   l: u8,
+  /// Interrupt master enable.
   ime: bool,
+  /// Whether the CPU is halted.
   halt: bool,
+  /// Completed frames since power-on.
   frames_completed: u64,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct SessionInfo {
+  /// Session name.
   session: String,
+  /// Completed frames in this session.
   frames_completed: u64,
+  /// Bytes held by this session's save states.
   state_bytes: u64,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct ListSessionsResult {
+  /// Open sessions.
   sessions: Vec<SessionInfo>,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct CloseSessionResult {
+  /// Session that was closed.
   session: String,
 }
 
