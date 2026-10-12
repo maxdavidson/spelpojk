@@ -1,3 +1,4 @@
+use crate::engine::SaveStateError;
 use enum_dispatch::enum_dispatch;
 use thiserror::Error;
 
@@ -128,7 +129,7 @@ pub trait Mapper {
   /// Check a save state's registers before any are applied. Returns the
   /// offending field's name. Mappers whose registers index something must
   /// override this; the default accepts every value.
-  fn check_state(&self, _state: &MapperSaveState) -> Result<(), &'static str> {
+  fn check_state(&self, _state: &MapperSaveState) -> Result<(), SaveStateError> {
     Ok(())
   }
 }

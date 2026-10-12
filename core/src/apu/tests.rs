@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::SaveStateError;
 use crate::bus::Bus;
 use crate::cartridge::Cartridge;
 use crate::joypad::Joypad;
@@ -326,17 +327,17 @@ fn silence_when_unpowered_or_idle() {
 #[test]
 fn check_snapshot_accepts_own_state_and_rejects_out_of_range_steps() {
   let apu = APU::new(SystemMode::Dmg);
-  assert_eq!(apu.check_snapshot(&apu.snapshot()), Ok(()));
+  assert!(apu.check_snapshot(&apu.snapshot()).is_ok());
 
   let mut bad = apu.snapshot();
   bad.sq_step = vec![9, 0].into_boxed_slice();
-  assert_eq!(apu.check_snapshot(&bad), Err("apu.sq_step"));
+  assert!(matches!(apu.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "apu.sq_step" })));
 
   let mut bad = apu.snapshot();
   bad.wave_pos = 32;
-  assert_eq!(apu.check_snapshot(&bad), Err("apu.wave_pos"));
+  assert!(matches!(apu.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "apu.wave_pos" })));
 
   let mut bad = apu.snapshot();
   bad.frame_step = 8;
-  assert_eq!(apu.check_snapshot(&bad), Err("apu.frame_step"));
+  assert!(matches!(apu.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "apu.frame_step" })));
 }

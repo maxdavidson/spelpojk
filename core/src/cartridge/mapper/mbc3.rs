@@ -1,3 +1,4 @@
+use crate::engine::SaveStateError;
 use super::Mapper;
 use crate::cartridge::{FrozenClock, RealTimeClock};
 
@@ -277,13 +278,13 @@ impl Mapper for Mbc3 {
     self.rtc_base_secs = Some(u32::try_from(u64::from_le_bytes(stamp)).unwrap_or(u32::MAX));
   }
 
-  fn check_state(&self, state: &super::MapperSaveState) -> Result<(), &'static str> {
+  fn check_state(&self, state: &super::MapperSaveState) -> Result<(), SaveStateError> {
     // The RTC select indexes the latched registers as `reg - 0x08`, so
     // anything outside 0x08-0x0C would underflow or index out of bounds.
     if let super::MapperSaveState::Mbc3(s) = state
       && s.rtc_select.is_some_and(|reg| !(0x08..=0x0C).contains(&reg))
     {
-      return Err("mbc3.rtc_select");
+      return Err(SaveStateError::Invalid { field: "mbc3.rtc_select" });
     }
     Ok(())
   }
@@ -326,12 +327,12 @@ mod tests {
   fn check_state_rejects_an_rtc_select_outside_0x08_to_0x0c() {
     let m = mbc();
     let mut s = m.save_state();
-    assert_eq!(m.check_state(&s), Ok(()));
+    assert!(m.check_state(&s).is_ok());
     let super::super::MapperSaveState::Mbc3(inner) = &mut s else {
       panic!("MBC3 snapshot expected");
     };
     inner.rtc_select = Some(0x07);
-    assert_eq!(m.check_state(&s), Err("mbc3.rtc_select"));
+    assert!(matches!(m.check_state(&s), Err(SaveStateError::Invalid { field: "mbc3.rtc_select" })));
   }
 
   /// A clock the test moves by hand, to drive the RTC through host time.

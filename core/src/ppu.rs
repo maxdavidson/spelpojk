@@ -15,6 +15,7 @@
 //! "VRAM DMA (CGB)", plus Mooneye `acceptance/ppu/*` and Gekkio's notes
 //! for sprite priority. The `cycles` passed to [`PPU::tick`] are
 //! T-cycles (4.194304 MHz master clocks).
+use crate::engine::SaveStateError;
 
 use bitflags::bitflags;
 
@@ -409,24 +410,24 @@ impl PPU {
   /// Check a snapshot against this PPU before any of it is applied: the
   /// line counters must be in range, and the buffers must be the sizes this
   /// PPU allocates. Returns the offending field's name.
-  pub(crate) fn check_snapshot(&self, state: &PpuSaveState) -> Result<(), &'static str> {
+  pub(crate) fn check_snapshot(&self, state: &PpuSaveState) -> Result<(), SaveStateError> {
     if state.line >= LINES_PER_FRAME {
-      return Err("ppu.line");
+      return Err(SaveStateError::Invalid { field: "ppu.line" });
     }
     if state.win_line >= LINES_PER_FRAME {
-      return Err("ppu.win_line");
+      return Err(SaveStateError::Invalid { field: "ppu.win_line" });
     }
     if state.scanline_cycles >= CYCLES_PER_SCANLINE {
-      return Err("ppu.scanline_cycles");
+      return Err(SaveStateError::Invalid { field: "ppu.scanline_cycles" });
     }
     if state.framebuffer.len() != self.framebuffer.back.len() {
-      return Err("ppu.framebuffer");
+      return Err(SaveStateError::Invalid { field: "ppu.framebuffer" });
     }
     if state.line_ids.len() != self.line_ids.len() {
-      return Err("ppu.line_ids");
+      return Err(SaveStateError::Invalid { field: "ppu.line_ids" });
     }
     if state.line_prio.len() != self.line_prio.len() {
-      return Err("ppu.line_prio");
+      return Err(SaveStateError::Invalid { field: "ppu.line_prio" });
     }
     Ok(())
   }

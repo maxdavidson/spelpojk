@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::SaveStateError;
 
 /// VRAM preloaded with tile 0 = all color 0 and tile 1 = checkerboard,
 /// map filled with tile 1 except the top-left tile 0.
@@ -503,15 +504,15 @@ fn dmg_ignores_cgb_attribute_map() {
 #[test]
 fn check_snapshot_accepts_own_state_and_rejects_out_of_range_lines() {
   let ppu = PPU::new();
-  assert_eq!(ppu.check_snapshot(&ppu.snapshot()), Ok(()));
+  assert!(ppu.check_snapshot(&ppu.snapshot()).is_ok());
 
   let mut bad = ppu.snapshot();
   bad.line = 200;
-  assert_eq!(ppu.check_snapshot(&bad), Err("ppu.line"));
+  assert!(matches!(ppu.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "ppu.line" })));
 
   let mut bad = ppu.snapshot();
   bad.scanline_cycles = 456;
-  assert_eq!(ppu.check_snapshot(&bad), Err("ppu.scanline_cycles"));
+  assert!(matches!(ppu.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "ppu.scanline_cycles" })));
 }
 
 #[test]

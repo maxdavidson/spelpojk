@@ -23,6 +23,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+thiserror = "2.0.9"
 spelpojk = { path = "../core" }
 # server + macros for the #[tool] system, schemars for JSON Schema tool defs,
 # transport-io for the stdio transport.

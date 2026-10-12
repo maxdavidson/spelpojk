@@ -10,6 +10,7 @@
 //!
 //! Timing reference: Pan Docs "Audio", "Audio Registers", "Audio Details".
 //! The `cycles` passed to [`Apu::tick`] are T-cycles (4.194304 MHz clocks).
+use crate::engine::SaveStateError;
 
 use crate::SystemMode;
 use crate::time::TCycles;
@@ -523,7 +524,7 @@ impl APU {
   /// per-channel arrays must match this APU's sizes, and the step counters
   /// must be in range: the channel code adds to them as `u8`s and indexes
   /// with them. Returns the offending field's name.
-  pub(crate) fn check_snapshot(&self, state: &ApuSaveState) -> Result<(), &'static str> {
+  pub(crate) fn check_snapshot(&self, state: &ApuSaveState) -> Result<(), SaveStateError> {
     let sizes = [
       ("apu.regs", state.regs.len() == self.regs.len()),
       ("apu.len", state.len.len() == self.len.len()),
@@ -535,16 +536,16 @@ impl APU {
       ("apu.sq_timer", state.sq_timer.len() == self.sq_timer.len()),
     ];
     if let Some((field, _)) = sizes.iter().find(|(_, same)| !same) {
-      return Err(*field);
+      return Err(SaveStateError::Invalid { field: *field });
     }
     if state.frame_step >= 8 {
-      return Err("apu.frame_step");
+      return Err(SaveStateError::Invalid { field: "apu.frame_step" });
     }
     if state.wave_pos >= 32 {
-      return Err("apu.wave_pos");
+      return Err(SaveStateError::Invalid { field: "apu.wave_pos" });
     }
     if state.sq_step.iter().any(|&step| step >= 8) {
-      return Err("apu.sq_step");
+      return Err(SaveStateError::Invalid { field: "apu.sq_step" });
     }
     Ok(())
   }

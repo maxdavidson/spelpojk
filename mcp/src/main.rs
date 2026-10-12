@@ -80,9 +80,14 @@ fn bgr555_to_rgb(pixel: u16) -> [u8; 3] {
   [expand(r), expand(g), expand(b)]
 }
 
+/// A button name no tool recognises.
+#[derive(Debug, thiserror::Error)]
+#[error("unknown button '{0}' (valid: Up, Down, Left, Right, A, B, Select, Start)")]
+struct UnknownButton(String);
+
 /// Map a button name to the core `Button` variant. Kept in one place so every
 /// tool agrees on spelling (case-insensitive, "dpad" synonyms accepted).
-fn button_from_name(name: &str) -> Result<Button, String> {
+fn button_from_name(name: &str) -> Result<Button, UnknownButton> {
   match name.to_ascii_lowercase().as_str() {
     "right" | "r" => Ok(Button::Right),
     "left" | "l" => Ok(Button::Left),
@@ -92,10 +97,19 @@ fn button_from_name(name: &str) -> Result<Button, String> {
     "b" => Ok(Button::B),
     "select" => Ok(Button::Select),
     "start" => Ok(Button::Start),
-    other => Err(format!(
-      "unknown button '{other}' (valid: Up, Down, Left, Right, A, B, Select, Start)"
-    )),
+    other => Err(UnknownButton(other.to_owned())),
   }
+}
+
+/// Failure to encode a frame as PNG.
+#[derive(Debug, thiserror::Error)]
+enum PngError {
+  #[error("framebuffer has {got} pixels, expected {expected}")]
+  Pixels { got: usize, expected: usize },
+  #[error("png header: {0}")]
+  Header(png::EncodingError),
+  #[error("png data: {0}")]
+  Data(png::EncodingError),
 }
 
 /// Advance `frames` frames of emulated time. With the LCD on, each frame runs
@@ -114,15 +128,14 @@ fn run_frames(engine: &mut Engine, frames: u32) {
   }
 }
 
-/// Convert a framebuffer to raw PNG bytes (160x144, 8-bit RGB). Returns an error
-/// string only if the pixel buffer is the wrong length (should never happen).
-fn framebuffer_to_png(fb_pixels: &[u16]) -> Result<Vec<u8>, String> {
+/// Convert a framebuffer to raw PNG bytes (160x144, 8-bit RGB). Returns an
+/// error only if the pixel buffer is the wrong length (should never happen).
+fn framebuffer_to_png(fb_pixels: &[u16]) -> Result<Vec<u8>, PngError> {
   if fb_pixels.len() != 160 * 144 {
-    return Err(format!(
-      "framebuffer has {} pixels, expected {}",
-      fb_pixels.len(),
-      160 * 144
-    ));
+    return Err(PngError::Pixels {
+      got: fb_pixels.len(),
+      expected: 160 * 144,
+    });
   }
   let mut rgb = Vec::with_capacity(160 * 144 * 3);
   for &pixel in fb_pixels {
@@ -135,10 +148,10 @@ fn framebuffer_to_png(fb_pixels: &[u16]) -> Result<Vec<u8>, String> {
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder
       .write_header()
-      .map_err(|e| format!("png header: {e}"))?;
+      .map_err(PngError::Header)?;
     writer
       .write_image_data(&rgb)
-      .map_err(|e| format!("png data: {e}"))?;
+      .map_err(PngError::Data)?;
   }
   Ok(out)
 }
@@ -726,7 +739,7 @@ impl GameBot {
   ) -> Result<Json<RecordResult>, rmcp::ErrorData> {
     let p = params.0;
     // Pre-resolve held buttons once.
-    let held: Result<Vec<Button>, String> =
+    let held: Result<Vec<Button>, UnknownButton> =
       p.hold_buttons.iter().map(|s| button_from_name(s)).collect();
     let held = held.map_err(err)?;
 
@@ -1066,8 +1079,17 @@ fn engine_info(s: &Session) -> InfoResult {
   }
 }
 
+/// Why the server stopped with an error rather than a clean transport close.
+#[derive(Debug, thiserror::Error)]
+enum ServerError {
+  #[error("MCP handshake failed: {0}")]
+  Handshake(#[from] rmcp::service::ServerInitializeError),
+  #[error("MCP service loop failed: {0}")]
+  Service(#[from] tokio::task::JoinError),
+}
+
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), ServerError> {
   // The `local` feature makes `serve_server` use `spawn_local`, which is only
   // valid while a `LocalSet` is active. `run_until` enters that context for the
   // whole duration of the serve loop, so spawned tasks land on it.
@@ -1081,7 +1103,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
       // `waiting` keeps this task alive until the transport closes.
       let service = serve_server(server, rmcp::transport::stdio()).await?;
       service.waiting().await?;
-      Ok::<(), Box<dyn std::error::Error>>(())
+      Ok::<(), ServerError>(())
     })
     .await
 }

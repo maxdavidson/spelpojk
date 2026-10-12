@@ -1,3 +1,4 @@
+use crate::engine::SaveStateError;
 use crate::SystemMode;
 /// Plain memory: VRAM, WRAM, OAM, HRAM, miscellaneous I/O, and the
 /// interrupt registers.
@@ -802,32 +803,32 @@ impl Memory {
   /// Check a snapshot against this memory before any of it is applied:
   /// every block must be the size this memory allocates, and the bank
   /// selects must be in range. Returns the offending field's name.
-  pub(crate) fn check_snapshot(&self, state: &MemorySaveState) -> Result<(), &'static str> {
+  pub(crate) fn check_snapshot(&self, state: &MemorySaveState) -> Result<(), SaveStateError> {
     if state.vram.len() != 2 * 0x2000 {
-      return Err("memory.vram");
+      return Err(SaveStateError::Invalid { field: "memory.vram" });
     }
     if state.wram.len() != 8 * 0x1000 {
-      return Err("memory.wram");
+      return Err(SaveStateError::Invalid { field: "memory.wram" });
     }
     if state.pal_bg.len() != self.pal_bg.len() {
-      return Err("memory.pal_bg");
+      return Err(SaveStateError::Invalid { field: "memory.pal_bg" });
     }
     if state.pal_obj.len() != self.pal_obj.len() {
-      return Err("memory.pal_obj");
+      return Err(SaveStateError::Invalid { field: "memory.pal_obj" });
     }
     if state.oam.len() != self.oam.len() {
-      return Err("memory.oam");
+      return Err(SaveStateError::Invalid { field: "memory.oam" });
     }
     if state.io.len() != self.io.len() {
-      return Err("memory.io");
+      return Err(SaveStateError::Invalid { field: "memory.io" });
     }
     if state.hram.len() != self.hram.len() {
-      return Err("memory.hram");
+      return Err(SaveStateError::Invalid { field: "memory.hram" });
     }
     // SVBK selects WRAM banks 1-7 (`value & 0x07`), so 0 is the only other
     // legal value below 8.
     if state.svbk > 7 {
-      return Err("memory.svbk");
+      return Err(SaveStateError::Invalid { field: "memory.svbk" });
     }
     Ok(())
   }
@@ -902,15 +903,15 @@ mod tests {
   #[test]
   fn check_snapshot_accepts_own_state_and_rejects_bad_fields() {
     let mem = cgb();
-    assert_eq!(mem.check_snapshot(&mem.snapshot()), Ok(()));
+    assert!(mem.check_snapshot(&mem.snapshot()).is_ok());
 
     let mut bad = mem.snapshot();
     bad.svbk = 8;
-    assert_eq!(mem.check_snapshot(&bad), Err("memory.svbk"));
+    assert!(matches!(mem.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "memory.svbk" })));
 
     let mut bad = mem.snapshot();
     bad.pal_bg = vec![0; 3].into_boxed_slice();
-    assert_eq!(mem.check_snapshot(&bad), Err("memory.pal_bg"));
+    assert!(matches!(mem.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "memory.pal_bg" })));
   }
 
   #[test]

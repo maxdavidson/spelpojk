@@ -62,18 +62,32 @@ pub struct Engine {
   inner: spelpojk::Engine,
 }
 
+/// Errors from the wasm API. JavaScript receives them as an `Error` whose
+/// message is the `Display` text.
+#[derive(Debug, thiserror::Error)]
+pub enum WasmError {
+  /// The ROM is not a bootable Game Boy image.
+  #[error(transparent)]
+  Rom(#[from] spelpojk::CartridgeError),
+}
+
+impl From<WasmError> for JsValue {
+  fn from(err: WasmError) -> Self {
+    JsError::new(&err.to_string()).into()
+  }
+}
+
 #[wasm_bindgen]
 impl Engine {
   /// Build from raw ROM bytes.
   ///
   /// # Errors
   ///
-  /// Returns the header validation failure as a string when the ROM is
-  /// not a bootable Game Boy image.
+  /// Returns [`WasmError::Rom`] when the ROM is not a bootable Game Boy
+  /// image.
   #[wasm_bindgen(constructor)]
-  pub fn new(rom: &[u8]) -> Result<Engine, String> {
-    let mut inner =
-      spelpojk::Engine::try_new(rom.to_vec()).map_err(|e| e.to_string())?;
+  pub fn new(rom: &[u8]) -> Result<Engine, WasmError> {
+    let mut inner = spelpojk::Engine::try_new(rom.to_vec())?;
     inner.set_clock(Box::new(JsClock));
     Ok(Self { inner })
   }

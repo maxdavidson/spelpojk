@@ -229,11 +229,10 @@ impl Engine {
         expected: self.mode,
       });
     }
-    let invalid = |field| SaveStateError::Invalid { field };
-    self.ppu.check_snapshot(&state.ppu).map_err(invalid)?;
-    self.apu.check_snapshot(&state.apu).map_err(invalid)?;
-    self.mem.check_snapshot(&state.memory).map_err(invalid)?;
-    self.cartridge.check_snapshot(&state.cartridge).map_err(invalid)?;
+    self.ppu.check_snapshot(&state.ppu)?;
+    self.apu.check_snapshot(&state.apu)?;
+    self.mem.check_snapshot(&state.memory)?;
+    self.cartridge.check_snapshot(&state.cartridge)?;
 
     self.cpu.restore(&state.cpu);
     self.ppu.restore(&state.ppu);

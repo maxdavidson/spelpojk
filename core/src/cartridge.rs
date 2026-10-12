@@ -1,3 +1,4 @@
+use crate::engine::SaveStateError;
 use std::{borrow::Cow, debug_assert_matches};
 
 use thiserror::Error;
@@ -188,7 +189,7 @@ impl Cartridge<'_> {
 
   /// Check a snapshot's mapper registers before any are applied. RAM is not
   /// checked: [`Cartridge::restore`] resizes it to this cartridge's size.
-  pub(crate) fn check_snapshot(&self, state: &CartridgeSaveState) -> Result<(), &'static str> {
+  pub(crate) fn check_snapshot(&self, state: &CartridgeSaveState) -> Result<(), SaveStateError> {
     self.mapper.check_state(&MapperSaveState::from(state))
   }
 
