@@ -23,7 +23,7 @@ it, so every source path in the DWARF resolves to a real on-disk file:
 
 | What | Resolves to | Present? |
 |-|-|-|
-| spelpojk's own code | `/Users/max.davidson/Developer/spelpojk/src/**`, `wasm/src/**` | yes |
+| spelpojk's own code | `/Users/max.davidson/Developer/spelpojk/core/src/**`, `wasm/src/**` | yes |
 | crate dependencies | `/Users/max.davidson/.cargo/registry/src/index.crates.io-*/…` | yes |
 | The Rust standard library | `/Users/max.davidson/.rustup/toolchains/*/lib/rustlib/src/rust/library/**` | yes, if the `rust-src` component is installed |
 
@@ -33,15 +33,14 @@ So Chrome only has to be *allowed* to read those folders.
 
 ```sh
 # in web/
-npm run build:wasm:debug     # ~3 MB wasm with DWARF, into src/wasm/
-npx vite                     # NOT `npm run dev`
+npm run dev                  # predev builds the ~3 MB debug wasm, then serves it
 ```
 
-`npm run dev` and `npm run build` both run a `pre*` hook that rebuilds the
-**release** wasm, deliberately: the 83 KB one is what ships, and the 3 MB
-debug one is ~37x bigger and must not end up in a release bundle. Running
-`npx vite` directly skips that hook and serves what `build:wasm:debug` left
-in place.
+`npm run dev` runs a `predev` hook that builds the **debug** wasm, which is
+what you want while debugging. `npm run build` runs `prebuild` and ships the
+**release** wasm: the 83 KB one is what ships, and the 3 MB debug one is
+~37x bigger and must not end up in a release bundle. Running `npx vite`
+directly skips both hooks and serves whatever `build:wasm*` left last.
 
 ## In Chrome
 
@@ -49,7 +48,7 @@ in place.
 2. Install **C/C++ DevTools Support (DWARF)** from the Chrome Web Store.
 3. DevTools → **Sources** → left sidebar → **Filesystem** → *Add folder to
    workspace*, and grant access to:
-   - the repository root (for `src/**` and `wasm/src/**`), plus
+   - the repository root (for `core/src/**` and `wasm/src/**`), plus
    - `~/.cargo/registry/src` and
      `~/.rustup/toolchains/<toolchain>/lib/rustlib/src` if you want to step
      into dependency or `std` code.
