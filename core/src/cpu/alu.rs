@@ -201,7 +201,7 @@ impl CPU {
     // Z is not affected by 16-bit ADD. This is *not* a DMG quirk and
     // there is no DMG/CGB split: Pan Docs "CPU instruction set" lists Z
     // as "-" for ADD HL,r16 on both models, and the flag row in
-    // `tools/opcodes.json` agrees. (The old note about "reference logs"
+    // the opcode table agrees. (The old note about "reference logs"
     // was misleading on both counts.)
     self.f.remove(Flags::N);
     let wide = u32::from(hl) + u32::from(v);

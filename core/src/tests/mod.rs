@@ -3,5 +3,4 @@
 
 mod cpu_interrupts;
 mod joypad;
-mod opcode_reference;
 mod video_atomicity;

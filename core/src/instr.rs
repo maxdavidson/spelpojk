@@ -7,9 +7,7 @@
 //!
 //! `decode` is exhaustive over all 256 base opcodes (and the 256 CB
 //! sub-opcodes) — there is no catch-all arm, so a missing mapping is a
-//! compile error, not a runtime surprise. The mapping was generated from
-//! `tools/opcodes.json` (lmmendes/game-boy-opcodes) and is pinned by
-//! `tests/opcode_reference.rs` for all 512 opcodes.
+//! compile error, not a runtime surprise.
 
 use std::fmt;
 
@@ -864,8 +862,7 @@ mod tests {
   #[test]
   fn gameboy_not_z80() {
     // These opcodes differ from the Z80 mapping; pin the Game Boy (LR35902)
-    // behavior. The full 512-opcode table is pinned in
-    // tests/opcode_reference.rs against tools/opcodes.json.
+    // behavior.
     assert_eq!(text(0x02, &[]), "LD (BC),A");
     assert_eq!(text(0x12, &[]), "LD (DE),A");
     assert_eq!(text(0x22, &[]), "LD (HL+),A");

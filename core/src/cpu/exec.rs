@@ -208,7 +208,7 @@ impl CPU {
       // always 0 and C is the bit rotated out). This asymmetry is not
       // DMG-specific; it is the Z80-compatible legacy behaviour these four
       // opcodes keep. Blargg cpu_instrs 01-special asserts the row
-      // per-rotate; the `tools/opcodes.json` flag table pins it too.
+      // per-rotate; the opcode flag table pins it too.
       Instruction::Rlca => {
         let v = self.a;
         self.a = self.rot_a(v, RotDir::Left, (v >> 7) & 1);
