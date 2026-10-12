@@ -15,14 +15,25 @@ impl Serial {
   /// so the output queue moves into the engine rather than being copied.
   pub(crate) fn restore(&mut self, state: SerialSaveState) {
     self.sb = state.sb;
-    self.sc = state.sc;
+    // A snapshot taken mid-transfer keeps SC bit 7 set, but the transfer's
+    // timer is not part of the snapshot. Drop the in-flight bit rather than
+    // leave a transfer that can never finish.
+    self.sc = state.sc & !0x80;
     self.output = state.output;
+    self.outgoing = 0;
+    self.remaining = 0;
   }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::time::TCycles;
+
+  /// Run the whole transfer in one step.
+  fn finish(s: &mut Serial, mem: &mut crate::memory::Memory) {
+    s.tick(TCycles(TRANSFER_T_CYCLES), mem);
+  }
 
   /// SC read-back: unused bits 6-2 read 1 (SameBoy stores
   /// `value | (~0x83)`); on `DMG` the nonexistent fast-clock bit 1
@@ -33,8 +44,10 @@ mod tests {
     let mut s = Serial::new();
     s.write(0xFF02, 0x00, &mut mem);
     assert_eq!(s.read(0xFF02), 0x7E);
-    // A transfer clears bit 7 instantly; stored bits survive.
+    // Bit 7 reads set while the transfer is in flight, then clears.
     s.write(0xFF02, 0x81, &mut mem);
+    assert_eq!(s.read(0xFF02), 0xFF);
+    finish(&mut s, &mut mem);
     assert_eq!(s.read(0xFF02), 0x7F);
     let mut cgb = crate::memory::Memory::new_in_mode(crate::SystemMode::Cgb);
     let mut s2 = Serial::new();
@@ -44,6 +57,23 @@ mod tests {
     assert_eq!(s2.read(0xFF02), 0x7F);
   }
 
+  /// An external-clock transfer (SC bit 0 clear) never completes without a
+  /// partner: bit 7 stays set, SB keeps its byte, and no IRQ is raised.
+  /// Writing SC without bit 7 cancels it.
+  #[test]
+  fn external_clock_transfer_stays_pending() {
+    let mut mem = crate::memory::Memory::new();
+    let mut s = Serial::new();
+    s.write(0xFF01, 0x55, &mut mem);
+    s.write(0xFF02, 0x80, &mut mem);
+    s.tick(TCycles(10 * TRANSFER_T_CYCLES), &mut mem);
+    assert_eq!(s.read(0xFF02) & 0x80, 0x80, "still pending");
+    assert_eq!(s.read(0xFF01), 0x55, "SB untouched");
+    assert_eq!(mem.interrupt_flags() & 0x08, 0, "no serial IRQ");
+    s.write(0xFF02, 0x00, &mut mem);
+    assert_eq!(s.read(0xFF02) & 0x80, 0, "cancelled");
+  }
+
   /// Drain-into appends to (and reuses) the caller's buffer.
   #[test]
   fn drain_into_reuses_caller_buffer() {
@@ -51,18 +81,21 @@ mod tests {
     let mut s = Serial::new();
     s.write(0xFF01, 0x42, &mut mem);
     s.write(0xFF02, 0x81, &mut mem); // start transfer: captures SB
+    finish(&mut s, &mut mem);
     let mut buf = Vec::with_capacity(16);
     s.take_output_into(&mut buf);
     assert_eq!(buf, [0x42]);
     s.write(0xFF01, 0x07, &mut mem);
     s.write(0xFF02, 0x81, &mut mem);
+    finish(&mut s, &mut mem);
     s.take_output_into(&mut buf);
     assert_eq!(buf, [0x42, 0x07]);
     assert_eq!(buf.capacity(), 16, "repeat drains must not reallocate");
   }
 
-  /// A completed transfer raises the serial interrupt: ROMs that wait on
-  /// it instead of polling SC bit 7 would otherwise hang.
+  /// The serial interrupt is raised when the transfer completes, not when
+  /// SC is written: a handler that runs early reads state the ROM has not
+  /// set yet, and Tetris's menu depends on that ordering.
   #[test]
   fn transfer_completion_raises_serial_interrupt() {
     let mut mem = crate::memory::Memory::new();
@@ -70,6 +103,14 @@ mod tests {
     assert_eq!(mem.interrupt_flags() & 0x08, 0, "no interrupt yet");
     s.write(0xFF01, 0x42, &mut mem);
     s.write(0xFF02, 0x81, &mut mem); // start transfer
+    assert_eq!(
+      mem.interrupt_flags() & 0x08,
+      0,
+      "no interrupt while the transfer is in flight"
+    );
+    s.tick(TCycles(TRANSFER_T_CYCLES - 1), &mut mem);
+    assert_eq!(mem.interrupt_flags() & 0x08, 0, "one cycle short");
+    s.tick(TCycles(1), &mut mem);
     assert_eq!(
       mem.interrupt_flags() & 0x08,
       0x08,
@@ -84,6 +125,22 @@ mod tests {
       "only bit 7 starts a transfer"
     );
   }
+
+  /// With no cable attached, a master's SB reads $FF once the transfer
+  /// completes (Pan Docs: "a master will start to receive $FF bytes"). The
+  /// outgoing byte is still captured for test-ROM output.
+  #[test]
+  fn sb_receives_ff_with_no_partner() {
+    let mut mem = crate::memory::Memory::new();
+    let mut s = Serial::new();
+    s.write(0xFF01, 0x55, &mut mem);
+    s.write(0xFF02, 0x81, &mut mem);
+    finish(&mut s, &mut mem);
+    assert_eq!(s.read(0xFF01), 0xFF);
+    let mut buf = Vec::new();
+    s.take_output_into(&mut buf);
+    assert_eq!(buf, [0x55]);
+  }
 }
 
 /// Game Boy serial link: SB ($FF01) and SC ($FF02), plus the captured
@@ -92,7 +149,16 @@ pub(crate) struct Serial {
   sb: u8,
   sc: u8,
   output: Vec<u8>,
+  /// Byte being sent by the transfer in flight.
+  outgoing: u8,
+  /// CPU T-cycles until the in-flight transfer completes; 0 when idle.
+  remaining: u32,
 }
+
+/// One transfer: 8 bits at the 8192 Hz internal clock, which is 1 ms or
+/// 4096 T-cycles at normal speed (Pan Docs, "Serial Data Transfer (Link
+/// Cable)").
+const TRANSFER_T_CYCLES: u32 = 4096;
 
 impl Serial {
   pub fn new() -> Self {
@@ -100,6 +166,29 @@ impl Serial {
       sb: 0,
       sc: 0,
       output: Vec::new(),
+      outgoing: 0,
+      remaining: 0,
+    }
+  }
+
+  /// Advance an in-flight transfer by `cycles` CPU T-cycles. On completion
+  /// the outgoing byte is queued for test-ROM output, SB reads $FF (no
+  /// partner, Pan Docs: "a master will start to receive $FF bytes"), SC bit
+  /// 7 clears, and the serial interrupt is requested.
+  pub(crate) fn tick(
+    &mut self,
+    cycles: crate::time::TCycles,
+    mem: &mut crate::memory::Memory,
+  ) {
+    if self.remaining == 0 {
+      return;
+    }
+    self.remaining = self.remaining.saturating_sub(cycles.0);
+    if self.remaining == 0 {
+      self.output.push(self.outgoing);
+      self.sb = 0xFF;
+      self.sc &= !0x80;
+      mem.request_interrupt(Interrupts::SERIAL);
     }
   }
 
@@ -119,7 +208,7 @@ impl Serial {
   pub fn write(
     &mut self,
     address: u16,
-    mut value: u8,
+    value: u8,
     mem: &mut crate::memory::Memory,
   ) {
     debug_assert_matches!(
@@ -134,25 +223,25 @@ impl Serial {
         self.sb = value;
       }
       0xFF02 => {
-        // Serial control (SC): writing bit 7 starts a transfer of the
-        // byte in SB ($FF01). The transfer completes instantly here,
-        // so capture the byte and clear bit 7 at once — the ROM's
-        // "poll until transfer done" loop then terminates. The
-        // completion interrupt is raised too: ROMs that wait on it
-        // (Blargg's shell does) would otherwise hang forever.
+        // Serial control (SC): writing bit 7 starts a transfer of the byte
+        // in SB ($FF01). The transfer runs for TRANSFER_T_CYCLES and is
+        // completed by `tick`, which raises the serial interrupt. Raising
+        // it here, before the transfer could finish, sends ROMs down the
+        // wrong path (Tetris's menu reads its link-state flag in the
+        // handler and skips the input test).
         //
-        // SIMPLIFICATION — Pan Docs "Serial Data Transfer (Link
-        // Cable)": a real transfer runs eight clock cycles, about 1 ms
-        // (4096 T-cycles at the 8192 Hz internal clock), with SC bit 7
-        // held high while SB shifts a bit out and a bit in per clock.
-        // This model drops all of that: there is no duration (the whole
-        // transfer is this one write), no shifting, and no received
-        // byte — nothing ever arrives in SB, so SB keeps reading back
-        // the byte that went out, never what a peer sent.
-        if value & 0x80 != 0 {
-          self.output.push(self.sb);
-          value &= !0x80;
-          mem.request_interrupt(Interrupts::SERIAL);
+        // Bit 0 selects the shift clock. With the external clock (bit 0
+        // clear) nothing clocks the transfer on a machine with no partner,
+        // so it stays pending: bit 7 stays set, SB keeps its byte, and no
+        // IRQ fires. Tetris writes $80 here before its menu reads the
+        // buttons, and completing that transfer sends it down the wrong path.
+        //
+        // SIMPLIFICATION — no shifting and no peer: with the internal clock
+        // the byte in SB is the whole payload, and the received byte is $FF
+        // (see `tick`).
+        if value & 0x81 == 0x81 && self.remaining == 0 {
+          self.outgoing = self.sb;
+          self.remaining = TRANSFER_T_CYCLES;
         }
         // SC bits 6-2 are unused and read 1: SameBoy stores
         // `value | (~0x83)` on an SC write, and Pan Docs $FF02 marks
@@ -163,6 +252,9 @@ impl Serial {
         // the internal clock, and no peer supplies an external one.
         let unused = 0x7C | u8::from(!mem.cgb()) << 1;
         self.sc = value | unused;
+        if self.remaining > 0 || value & 0x81 == 0x80 {
+          self.sc |= 0x80;
+        }
       }
       _ => {}
     }

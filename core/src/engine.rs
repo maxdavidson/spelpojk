@@ -163,6 +163,7 @@ impl Engine {
 
       apu.tick(t);
       timer.tick(t.cpu_scaled(speed), mem);
+      serial.tick(t.cpu_scaled(speed), mem);
       ppu.tick(t, mem);
 
       // HDMA HBlank pacing: drain one sixteen-byte block the PPU entered.
@@ -410,6 +411,7 @@ impl Engine {
 
       apu.tick(t);
       timer.tick(t.cpu_scaled(speed), mem);
+      serial.tick(t.cpu_scaled(speed), mem);
       ppu.tick(t, mem);
 
       if mem.hdma_hblank_pending() {
