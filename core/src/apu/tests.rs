@@ -1,3 +1,4 @@
+use crate::test_support::fix_header_checksum;
 use super::*;
 use crate::engine::SaveStateError;
 use crate::bus::Bus;
@@ -12,11 +13,7 @@ fn test_cartridge() -> Cartridge<'static> {
   rom[0x0147] = 0x00;
   rom[0x0148] = 0x01;
   rom[0x0149] = 0x00;
-  let mut checksum: u8 = 0;
-  for &b in &rom[0x0134..=0x014C] {
-    checksum = checksum.wrapping_sub(b).wrapping_sub(1);
-  }
-  rom[0x014D] = checksum;
+    fix_header_checksum(&mut rom);
   let static_rom: &'static [u8] = Box::leak(rom.into_boxed_slice());
   Cartridge::try_new(static_rom).expect("valid test ROM")
 }

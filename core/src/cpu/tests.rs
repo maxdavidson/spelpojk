@@ -1,3 +1,4 @@
+use crate::test_support::fix_header_checksum;
 use super::*;
 
 #[cfg(test)]
@@ -17,11 +18,7 @@ mod stop_speed {
     let mut rom = vec![0u8; 32 * 1024];
     rom[0x0143] = 0xC0; // CGB required
     rom[0x0148] = 0x00; // 32 KiB
-    let mut checksum: u8 = 0;
-    for &b in &rom[0x0134..=0x014C] {
-      checksum = checksum.wrapping_sub(b).wrapping_sub(1);
-    }
-    rom[0x014D] = checksum;
+        fix_header_checksum(&mut rom);
     let static_rom: &'static [u8] = Box::leak(rom.into_boxed_slice());
 
     let mem = Box::leak(Box::new(Memory::new_in_mode(SystemMode::Cgb)));

@@ -5,6 +5,7 @@
 //! instead of hand-written bytes; results are observed in WRAM through
 //! `Engine::read`. Each vector handler is
 //! `LD A,mark; LD (mem),A; RETI` (6 bytes; vectors are 8 apart).
+use crate::test_support::fix_header_checksum;
 
 use crate::Engine;
 use crate::instr::{Alu, Cond, Instruction, Reg8, Reg16};
@@ -20,11 +21,7 @@ fn base_rom() -> Vec<u8> {
   let mut rom = vec![0u8; 32 * 1024];
   rom[0x0147] = 0x00; // Mapper None
   rom[0x0148] = 0x00; // 2 banks (32 KiB)
-  let mut checksum: u8 = 0;
-  for &byte in &rom[0x0134..=0x014C] {
-    checksum = checksum.wrapping_sub(byte).wrapping_sub(1);
-  }
-  rom[0x014D] = checksum;
+    fix_header_checksum(&mut rom);
   rom
 }
 
