@@ -2,8 +2,9 @@
 //! image pixel for pixel.
 //!
 //! The ROM reports no PASS/FAIL — it draws a fixed scene — so the gate is a
-//! byte-exact comparison against `screenshots/cgb-acid2-reference.png`,
-//! already vendored. The PNG is indexed-4bpp; its 8 palette entries are all
+//! byte-exact comparison against the vendored expected frame,
+//! `core/tests/roms/cgb-acid2-expected.bin`. The PNG it was first checked
+//! against (in the gitignored `screenshots/`) is indexed-4bpp; its 8 palette entries are all
 //! exact 5-bit expansions (no rounding), which is what makes the lossless
 //! RGB -> BGR555 inversion possible. The reference is committed as raw
 //! BGR555 (`cgb-acid2-expected.bin`) so the test does not carry a PNG

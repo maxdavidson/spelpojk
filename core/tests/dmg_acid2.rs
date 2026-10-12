@@ -1,8 +1,10 @@
 //! `dmg-acid2` rendering test.
 //!
 //! The ROM draws a fixed scene and reports no PASS/FAIL, so the gate is a
-//! pixel comparison against `screenshots/dmg-acid2-reference.png`. That
-//! reference is 2-bit grayscale holding shade *indices*, so the framebuffer
+//! pixel comparison against the vendored expected frame,
+//! `core/tests/roms/dmg-acid2-expected.bin`, which holds shade *indices*, one
+//! per pixel. (The PNG it was first checked against lives in the gitignored
+//! `screenshots/` directory and is not in the repo.) The framebuffer
 //! is mapped back to its shade index first: comparing indices rather than
 //! BGR555 keeps the test independent of which way the reference counts its
 //! ramp, and a colour outside the four-shade ladder is its own finding.
