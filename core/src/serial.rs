@@ -35,7 +35,7 @@ mod tests {
     s.tick(TCycles(TRANSFER_T_CYCLES), mem);
   }
 
-  /// SC read-back: unused bits 6-2 read 1 (SameBoy stores
+  /// SC read-back: unused bits 6-2 read 1 (`SameBoy` stores
   /// `value | (~0x83)`); on `DMG` the nonexistent fast-clock bit 1
   /// reads 1 as well.
   #[test]

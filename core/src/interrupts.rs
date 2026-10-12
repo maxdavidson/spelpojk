@@ -23,7 +23,7 @@ impl Interrupts {
   /// wins, VBLANK first.
   ///
   /// Pan Docs "Interrupt priorities": "The priorities follow the order
-  /// of the bits in the IE and IF registers: Bit 0 (VBlank) has the
+  /// of the bits in the IE and IF registers: Bit 0 (`VBlank`) has the
   /// highest priority, and Bit 4 (Joypad) has the lowest." The order is
   /// the bit position, NOT the order the devices raised their requests,
   /// so the CPU can pick VBLANK over a joypad interrupt that fired

@@ -1,4 +1,4 @@
-use super::*;
+use super::{APU, MAX_PENDING_SAMPLES};
 
 impl APU {
   /// Current 4-bit DAC value (0-15) for a channel. Silent when off.

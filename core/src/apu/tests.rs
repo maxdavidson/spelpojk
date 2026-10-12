@@ -182,7 +182,7 @@ fn stereo_panning_keeps_sides_discrete() {
     bus.apu().tick(TCycles(4096));
   }
   let s = bus.apu().take_samples();
-  assert!(!s.is_empty() && s.len() % 2 == 0);
+  assert!(!s.is_empty() && s.len().is_multiple_of(2));
   let left: Vec<i16> = s.iter().step_by(2).copied().collect();
   let right: Vec<i16> = s.iter().skip(1).step_by(2).copied().collect();
   assert!(right.iter().all(|v| *v == 0), "right side must be silent");
@@ -211,7 +211,7 @@ fn audio_buffer_consume_roundtrip() {
   assert_eq!(&rest[..2], &head[2..]);
   // Over-consume saturates instead of panicking.
   bus.apu().consume_samples(usize::MAX);
-  assert!(bus.apu().audio_buffer().is_empty());
+  assert_eq!(bus.apu().audio_buffer(), []);
 }
 
 #[test]
@@ -223,7 +223,7 @@ fn audio_pending_is_bounded_when_stalled() {
   bus.apu().tick(TCycles(95)); // a few mixer steps enforce the cap
   let n = bus.apu().audio_buffer().len();
   assert!(
-    n <= MAX_PENDING_SAMPLES && n % 2 == 0,
+    n <= MAX_PENDING_SAMPLES && n.is_multiple_of(2),
     "capped and frame-aligned, got {n}"
   );
   // The trim goes to half the cap in one move, so a stalled consumer does

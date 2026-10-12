@@ -57,7 +57,7 @@ fn cgb_acid2_matches_reference() {
   assert_eq!(fb.len(), expected.len() / 2, "framebuffer size");
 
   let want: Vec<u16> = expected
-    .chunks_exact(2)
+    .as_chunks::<2>().0.iter()
     .map(|c| u16::from_le_bytes([c[0], c[1]]))
     .collect();
 

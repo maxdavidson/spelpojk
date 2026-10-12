@@ -48,7 +48,7 @@ fn next_frame(state: &mut AudioState) -> [f32; 2] {
     state.frac -= 1.0;
   }
   let cur = [
-    state.samples.get(0).copied().unwrap_or(state.prev[0]),
+    state.samples.front().copied().unwrap_or(state.prev[0]),
     state.samples.get(1).copied().unwrap_or(state.prev[1]),
   ];
   let prev = state.prev;
@@ -134,10 +134,10 @@ impl AudioOut {
                   // Stereo device: L,R. Mono or extra channels get the
                   // downmixed average.
                   let v = match (channels, i) {
-                    (1, _) => (l + r) * 0.5,
+                    (1, _) => f32::midpoint(l, r),
                     (_, 0) => l,
                     (_, 1) => r,
-                    _ => (l + r) * 0.5,
+                    _ => f32::midpoint(l, r),
                   };
                   *s = conv(v);
                 }

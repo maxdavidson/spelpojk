@@ -1,4 +1,4 @@
-use super::*;
+use super::{CPU, Bus, Interrupts};
 
 impl CPU {
   /// Any of the five interrupt lines pending? Only bits 0-4 are

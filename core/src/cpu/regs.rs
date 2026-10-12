@@ -1,4 +1,4 @@
-use super::*;
+use super::{CPU, Bus, Reg8, Reg16, Flags};
 
 impl CPU {
   /// 16-bit pair views. Byte order is explicit, not host-dependent:

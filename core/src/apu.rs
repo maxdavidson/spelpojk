@@ -60,7 +60,7 @@ pub(crate) struct APU {
   power: bool,
   /// Behaving as CGB hardware. Gates the model-specific quirks: CGB ignores
   /// length-register writes while powered off and resets the length counters
-  /// on power-up (Pan Docs NR52 fn.1: the NRx1 length timers survive power
+  /// on power-up (Pan Docs NR52 fn.1: the `NRx1` length timers survive power
   /// off on *monochrome* only), and on CGB wave-RAM accesses during playback
   /// hit the byte CH3 is reading instead of returning $FF (Pan Docs
   /// FF30-FF3F).
@@ -536,7 +536,7 @@ impl APU {
       ("apu.sq_timer", state.sq_timer.len() == self.sq_timer.len()),
     ];
     if let Some((field, _)) = sizes.iter().find(|(_, same)| !same) {
-      return Err(SaveStateError::Invalid { field: *field });
+      return Err(SaveStateError::Invalid { field });
     }
     if state.frame_step >= 8 {
       return Err(SaveStateError::Invalid { field: "apu.frame_step" });

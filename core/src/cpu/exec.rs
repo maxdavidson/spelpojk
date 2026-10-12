@@ -1,4 +1,4 @@
-use super::*;
+use super::{CPU, Bus, Instruction, MCycles, Flags, Reg8, RotDir, CbOp};
 
 impl CPU {
   pub(super) fn exec(&mut self, bus: &mut Bus, instr: Instruction) -> MCycles {

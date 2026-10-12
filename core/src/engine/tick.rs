@@ -104,8 +104,7 @@ impl Engine {
       if cpu.regs().halt() && pending == 0 {
         let _ = writeln!(
           out,
-          "{:>4}: HALT (stalled, no pending interrupt) IF={:02X} IE={:02X}",
-          pc_start, iflag, ie
+          "{pc_start:>4}: HALT (stalled, no pending interrupt) IF={iflag:02X} IE={ie:02X}"
         );
         break;
       }
@@ -140,7 +139,7 @@ impl Engine {
         iflag,
         ie,
         if interrupted {
-          format!("   <-- INT -> {:04X}", pc_end)
+          format!("   <-- INT -> {pc_end:04X}")
         } else {
           String::new()
         },
@@ -150,8 +149,7 @@ impl Engine {
       if seen.contains(&(pc_start, sp_end)) {
         let _ = writeln!(
           out,
-          "  [LOOP: PC={:04X} SP={:04X} seen before]",
-          pc_start, sp_end
+          "  [LOOP: PC={pc_start:04X} SP={sp_end:04X} seen before]"
         );
         break;
       }
@@ -218,7 +216,7 @@ impl Engine {
   }
 }
 
-/// Copy one HBlank DMA block when the PPU has entered HBlank. The copy runs
+/// Copy one `HBlank` DMA block when the PPU has entered `HBlank`. The copy runs
 /// through the bus so the source may be ROM or SRAM, which `Memory` alone
 /// cannot reach. Advancing by one block per drain lets a multi-block run copy
 /// contiguous regions rather than overwriting the same sixteen bytes. Overflow

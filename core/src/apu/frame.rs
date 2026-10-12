@@ -1,4 +1,4 @@
-use super::*;
+use super::APU;
 
 impl APU {
   /// Clock length counters, sweep, and envelopes for one frame step.

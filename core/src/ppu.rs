@@ -1,7 +1,7 @@
 //! Game Boy PPU (picture processing unit) — DMG and CGB rendering.
 //!
 //! A timing model plus a per-line renderer: one STAT mode machine, the
-//! LY/LYC counters, the STAT interrupt edge, HDMA's HBlank pacing, and
+//! LY/LYC counters, the STAT interrupt edge, HDMA's `HBlank` pacing, and
 //! the window line counter, with each line rendered as it ends. Mode 3
 //! has a fixed length here, so tests that measure the hardware's
 //! variable mode 3 fail; the framebuffer output is otherwise as
@@ -38,18 +38,18 @@ mod tests;
 /// Written progressively, one scanline at a time, so mid-frame register
 /// changes only affect later lines (as on hardware).
 ///
-/// Two buffers, not one. The PPU renders into `back`; at each VBlank the
+/// Two buffers, not one. The PPU renders into `back`; at each `VBlank` the
 /// two are swapped, which moves the just-completed frame into `front`.
 /// `back` is therefore always the buffer in progress and may be half of
 /// one frame and half of the next, while `front` is always a whole frame.
-/// Frontends must read {@link Framebuffer::front} — the live one is the
+/// Frontends must read {@link `Framebuffer::front`} — the live one is the
 /// buffer that produces tearing.
 #[derive(Default)]
 pub struct Framebuffer {
   /// The buffer the PPU is currently rendering into. Mid-frame this holds a
   /// vertical split: the top of the new frame over the tail of the old one.
   back: Box<[u16]>,
-  /// The last complete frame, swapped in when the PPU entered VBlank.
+  /// The last complete frame, swapped in when the PPU entered `VBlank`.
   front: Box<[u16]>,
 }
 
@@ -75,7 +75,7 @@ impl Framebuffer {
 
   /// Exchange the back buffer with the front one.
   ///
-  /// Called when the PPU enters VBlank, which is the first moment all 144
+  /// Called when the PPU enters `VBlank`, which is the first moment all 144
   /// visible lines are done. After the swap the buffer that was just
   /// written is `front`, and the one that had been published becomes the
   /// render target for the next frame — so the two alternate, and neither
@@ -116,14 +116,14 @@ pub struct PPU {
   ///
   /// Note the Y *condition* gating the window is a different thing from
   /// this counter, and Pan Docs specifies it as a latched flag: "On each
-  /// VBlank, the Y condition is cleared... At the beginning of each
+  /// `VBlank`, the Y condition is cleared... At the beginning of each
   /// scanline, if the value of WY is equal to LY, the Y condition becomes
   /// true (and remains so for subsequent scanlines)", and on CGB also
   /// "clearing the Window enable bit in LCDC resets the Y condition".
   /// Here it is instead re-derived from WY on every line
   /// (`mem.read(reg::WY) <= ly` in `tick`). The two agree while WY holds
   /// steady for the frame -- what Pan Docs recommends ("only write to WX,
-  /// WY, and LCDC during VBlank") and what the tests exercise -- and they
+  /// WY, and LCDC during `VBlank`") and what the tests exercise -- and they
   /// differ for a mid-frame WY write, where the latch would hold the
   /// window on for the rest of the frame. Modelling the latch means
   /// carrying one bool across lines instead of reading WY here; the
@@ -137,7 +137,7 @@ pub struct PPU {
   /// Display framebuffer.
   framebuffer: Framebuffer,
 
-  /// Count of VBlank entries — i.e. of completed frames — since power-on.
+  /// Count of `VBlank` entries — i.e. of completed frames — since power-on.
   /// A host that wants to present at frame boundaries watches this rather
   /// than counting its own ticks. Wrapping is fine: only the difference
   /// between two samples is ever used.
@@ -159,9 +159,9 @@ pub struct PPU {
   /// Whether the previous tick ended in a visible-line `HBlank` (mode 0 on
   /// line 0-143), for HDMA's rising-edge pacing: one block per `HBlank`
   /// period, not one per tick spent inside it. A slow tick that straggles
-  /// through a whole HBlank must still hand over only one 16-byte block
+  /// through a whole `HBlank` must still hand over only one 16-byte block
   /// (Pan Docs "VRAM DMA (CGB)", HDMA mode 2: one 16-byte transfer per
-  /// HBlank).
+  /// `HBlank`).
   hdma_prev_hblank: bool,
 }
 
@@ -209,7 +209,7 @@ impl PPU {
   }
 
   /// Completed frames since power-on. Advancing by one means a whole new
-  /// frame is in {@link PPU::completed_frame}.
+  /// frame is in {@link `PPU::completed_frame`}.
   pub fn vblanks(&self) -> u64 {
     self.vblanks
   }
@@ -405,7 +405,7 @@ impl PPU {
   /// deliberately *not* left mid-frame: it starts as the last complete
   /// frame, so if the restore resumes at an arbitrary line, the lines the
   /// PPU has not reached yet still show something whole until the next
-  /// VBlank swaps it out.
+  /// `VBlank` swaps it out.
   ///
   /// Check a snapshot against this PPU before any of it is applied: the
   /// line counters must be in range, and the buffers must be the sizes this

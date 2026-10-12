@@ -138,7 +138,7 @@ impl Engine {
   }
 
   /// Copy the last *complete* frame (160x144 BGR555) into `out` (must hold
-  /// at least 23_040 entries). Returns entries written, or 0 when `out` is
+  /// at least `23_040` entries). Returns entries written, or 0 when `out` is
   /// too short.
   ///
   /// This is the frame to present. See the module comment on double

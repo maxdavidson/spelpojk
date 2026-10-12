@@ -1,5 +1,5 @@
-//! HDMA ($FF51-$FF55) integration tests: GDMA (synchronous copy) and HBlank
-//! DMA (one block paced into each visible-line HBlank), plus register
+//! HDMA ($FF51-$FF55) integration tests: GDMA (synchronous copy) and `HBlank`
+//! DMA (one block paced into each visible-line `HBlank`), plus register
 //! masking, length encoding, readback, and the running-bit lifecycle.
 mod support;
 
@@ -7,7 +7,7 @@ use spelpojk::{Engine, EngineOptions, SystemMode};
 
 /// 32 KiB zeroed CGB ROM (mapper None, CGB flag set). The CPU idles on a
 /// stream of NOPs from 0x0100 — harmless, and it drives the PPU so paced
-/// HBlank transfers can be observed.
+/// `HBlank` transfers can be observed.
 fn cgb_rom() -> Vec<u8> {
   let mut rom = vec![0u8; 32 * 1024];
   rom[0x0143] = 0x80; // CGB + DMG compatible
@@ -153,7 +153,7 @@ fn dmg_ignores_hdma_registers() {
   assert_eq!(emu.read(0xFF55), 0xFF);
 }
 
-/// Starting a paced HBlank transfer reports it active (running bit clear)
+/// Starting a paced `HBlank` transfer reports it active (running bit clear)
 /// with the remaining block count in the readback.
 #[test]
 fn hblank_start_reports_active_and_remaining() {
@@ -168,7 +168,7 @@ fn hblank_start_reports_active_and_remaining() {
   assert_eq!(emu.read(0xFF55) & 0x80, 0, "running bit should be clear");
 }
 
-/// HBlank DMA transfers one block per visible-line HBlank period, then the
+/// `HBlank` DMA transfers one block per visible-line `HBlank` period, then the
 /// running bit clears once the transfer is exhausted.
 #[test]
 fn hblank_transfers_one_block_per_hblank_then_completes() {
@@ -197,7 +197,7 @@ fn hblank_transfers_one_block_per_hblank_then_completes() {
   assert_eq!(emu.read(0xFF55), 0xFF);
 }
 
-/// Clearing bit 7 of $FF55 on a running HBlank transfer terminates it: the
+/// Clearing bit 7 of $FF55 on a running `HBlank` transfer terminates it: the
 /// readback keeps the remaining count but reports "not active".
 #[test]
 fn hblank_manual_termination_reports_inactive_with_remaining() {

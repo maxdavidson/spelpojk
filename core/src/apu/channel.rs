@@ -1,4 +1,4 @@
-use super::*;
+use super::{APU, MAX_LEN};
 
 impl APU {
   /// Is this channel's DAC on? Pan Docs "Audio Details" "DACs":
@@ -12,7 +12,7 @@ impl APU {
   /// both off (Pan Docs NR12: "Setting bits 3-7 of this register all to
   /// 0 (initial volume = 0, envelope = decreasing) turns the DAC off").
   /// The envelope moving the *current* volume to 0 never turns either
-  /// off — it does not touch NRx2 (Pan Docs "Audio Details" "DACs").
+  /// off — it does not touch `NRx2` (Pan Docs "Audio Details" "DACs").
   pub(super) fn dac_on(&self, ch: usize) -> bool {
     match ch {
       0 => self.regs[Self::idx(0xFF12)] & 0xF8 != 0,

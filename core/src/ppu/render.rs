@@ -1,4 +1,4 @@
-use super::*;
+use super::{PPU, Lcdc, Memory, SystemMode, DMG_GRAY, reg, Framebuffer};
 
 /// Tile-map coordinates for one background/window pixel fetch.
 /// Bundles the five fetch parameters so the fetch helper stays

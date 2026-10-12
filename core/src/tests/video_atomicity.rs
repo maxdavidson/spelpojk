@@ -8,7 +8,7 @@
 //! it is not a frontend bug — it is the shape of the buffer.
 //!
 //! These tests pin that shape down so the fix (a back buffer that swaps in on
-//! VBlank, like an LCD latching its row drivers) has something to fail against.
+//! `VBlank`, like an LCD latching its row drivers) has something to fail against.
 use crate::test_support::fix_header_checksum;
 
 use crate::Engine;

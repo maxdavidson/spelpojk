@@ -17,7 +17,7 @@ pub(super) fn engine() -> Engine {
   Engine::new(test_rom())
 }
 
-/// With the LCD off no VBlank ever arrives, so `tick_to_vblank` must stop on
+/// With the LCD off no `VBlank` ever arrives, so `tick_to_vblank` must stop on
 /// its budget: it runs the CPU for the whole budget, returns, and leaves the
 /// frame counter where it was.
 #[test]

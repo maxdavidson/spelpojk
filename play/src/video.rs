@@ -79,7 +79,7 @@ pub fn present_name(mode: pixels::wgpu::PresentMode) -> &'static str {
 /// Copy BGR555 words into an RGBA frame (opaque).
 pub fn blit_bgr555(frame: &mut [u8], pixels: &[u16]) {
   debug_assert_eq!(frame.len(), pixels.len() * 4);
-  for (dst, &p) in frame.chunks_exact_mut(4).zip(pixels.iter()) {
+  for (dst, &p) in frame.as_chunks_mut::<4>().0.iter_mut().zip(pixels.iter()) {
     let expand = |c: u16| (((c << 3) | (c >> 2)) & 0xFF) as u8;
     dst[0] = expand(p & 0x1F);
     dst[1] = expand((p >> 5) & 0x1F);

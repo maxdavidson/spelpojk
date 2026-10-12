@@ -57,8 +57,8 @@ struct App {
   turbo: bool,
   wall_acc: Duration,
   wall_last: Instant,
-  /// Latest modifier state, tracked from ModifiersChanged events:
-  /// winit's KeyboardInput does not carry modifiers itself.
+  /// Latest modifier state, tracked from `ModifiersChanged` events:
+  /// winit's `KeyboardInput` does not carry modifiers itself.
   mods: Modifiers,
 }
 
