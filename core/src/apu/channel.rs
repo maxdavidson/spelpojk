@@ -290,8 +290,10 @@ impl APU {
     u32::from(2048 - self.square_freq(ch).min(2047)) * 4
   }
 
-  /// Advance square duty positions by one T-cycle.
-  pub(super) fn step_squares(&mut self) {
+  /// Advance square duty positions by one T-cycle. Returns whether a duty
+  /// position moved, the only square state the DAC reads.
+  pub(super) fn step_squares(&mut self) -> bool {
+    let mut stepped = false;
     for ch in 0..2 {
       if !self.chan_on[ch] {
         continue;
@@ -303,15 +305,14 @@ impl APU {
       if self.sq_timer[ch] == 0 {
         self.sq_step[ch] = (self.sq_step[ch] + 1) & 7;
         self.sq_timer[ch] = self.square_period(ch);
+        stepped = true;
       }
     }
+    stepped
   }
 
-  /// Advance the noise LFSR by one T-cycle (master-clock domain).
-  pub(super) fn step_noise(&mut self) {
-    if !self.chan_on[3] {
-      return;
-    }
+  /// Master clocks per noise LFSR shift, from NR43.
+  pub(super) fn noise_period(&self) -> u32 {
     let nr43 = self.regs[Self::idx(0xFF22)];
     // NR43's clock-divider field is the one place in the APU where a
     // zero field value is not a zero/disabled period: Pan Docs NR43
@@ -323,9 +324,20 @@ impl APU {
       0 => 8u32,
       d => u32::from(d) << 4,
     };
-    let period = base << (nr43 >> 4);
+    base << (nr43 >> 4)
+  }
+
+  /// Advance the noise LFSR by one T-cycle (master-clock domain). Returns
+  /// whether bit 0 flipped, the only LFSR state the DAC reads.
+  pub(super) fn step_noise(&mut self) -> bool {
+    if !self.chan_on[3] {
+      return false;
+    }
+    let nr43 = self.regs[Self::idx(0xFF22)];
+    let period = self.noise_period();
     // `period` is in master clocks and `tick` advances one master clock
     // per call, so the accumulator steps by 1 (cf. the square channels).
+    let low_before = self.lfsr & 1;
     self.noise_m_acc += 1;
     while self.noise_m_acc >= period {
       self.noise_m_acc -= period;
@@ -335,6 +347,52 @@ impl APU {
         // 7-bit mode: feedback also lands in bit 6.
         self.lfsr = (self.lfsr & !(1 << 6)) | (bit << 6);
       }
+    }
+    self.lfsr & 1 != low_before
+  }
+
+  /// T-cycles until the next square duty step or noise LFSR shift, counting
+  /// that cycle as 1. `u32::MAX` when no timer runs. Matches the step
+  /// functions: a zero countdown reloads before its first decrement.
+  pub(super) fn cycles_to_timer_event(&self) -> u32 {
+    let mut next = u32::MAX;
+    for ch in 0..2 {
+      if self.chan_on[ch] {
+        next = next.min(self.sq_countdown(ch));
+      }
+    }
+    if self.chan_on[3] {
+      let period = self.noise_period();
+      let to_shift = if self.noise_m_acc >= period {
+        1
+      } else {
+        period - self.noise_m_acc
+      };
+      next = next.min(to_shift);
+    }
+    next
+  }
+
+  /// T-cycles until square `ch` steps, counting the cycle as 1.
+  fn sq_countdown(&self, ch: usize) -> u32 {
+    if self.sq_timer[ch] == 0 {
+      self.square_period(ch)
+    } else {
+      self.sq_timer[ch]
+    }
+  }
+
+  /// Advance the square and noise timers by `cycles` T-cycles, leaving them
+  /// where `cycles` single steps would. Only valid for `cycles` below
+  /// [`APU::cycles_to_timer_event`], so no timer fires inside the span.
+  pub(super) fn advance_timers(&mut self, cycles: u32) {
+    for ch in 0..2 {
+      if self.chan_on[ch] {
+        self.sq_timer[ch] = self.sq_countdown(ch) - cycles;
+      }
+    }
+    if self.chan_on[3] {
+      self.noise_m_acc += cycles;
     }
   }
 

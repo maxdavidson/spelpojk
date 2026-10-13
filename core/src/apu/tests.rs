@@ -338,3 +338,68 @@ fn check_snapshot_accepts_own_state_and_rejects_out_of_range_steps() {
   bad.frame_step = 8;
   assert!(matches!(apu.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "apu.frame_step" })));
 }
+
+fn xorshift(state: &mut u64) -> u64 {
+  *state ^= *state << 13;
+  *state ^= *state >> 7;
+  *state ^= *state << 17;
+  *state
+}
+
+/// The span-batched synthesis must match the one-T-cycle reference exactly:
+/// same timers, LFSR, resampler phase and samples, for random channel setups
+/// and both short (instruction-sized) and long spans.
+#[test]
+fn batched_synthesis_matches_per_cycle_reference() {
+  let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+  let byte = |seed: &mut u64| xorshift(seed).to_le_bytes()[0];
+  for _ in 0..300 {
+    let writes: [(u16, u8); 19] = [
+      (0xFF26, 0x80),
+      (0xFF24, byte(&mut seed)),
+      (0xFF25, byte(&mut seed)),
+      (0xFF10, byte(&mut seed) & 0x7F),
+      (0xFF11, byte(&mut seed)),
+      (0xFF12, byte(&mut seed) | 0x08),
+      (0xFF13, byte(&mut seed)),
+      (0xFF14, 0x80 | (byte(&mut seed) & 0x07)),
+      (0xFF16, byte(&mut seed)),
+      (0xFF17, byte(&mut seed) | 0x08),
+      (0xFF18, byte(&mut seed)),
+      (0xFF19, 0x80 | (byte(&mut seed) & 0x07)),
+      (0xFF1A, 0x80),
+      (0xFF1C, byte(&mut seed) & 0x60),
+      (0xFF1D, byte(&mut seed)),
+      (0xFF1E, 0x80 | (byte(&mut seed) & 0x07)),
+      (0xFF21, byte(&mut seed) | 0x08),
+      (0xFF22, byte(&mut seed)),
+      (0xFF23, 0x80),
+    ];
+    let mut batched = APU::new(SystemMode::Dmg);
+    let mut reference = APU::new(SystemMode::Dmg);
+    for &(addr, value) in &writes {
+      batched.write(addr, value);
+      reference.write(addr, value);
+    }
+    for _ in 0..40 {
+      let long = byte(&mut seed) % 4 == 0;
+      let span = if long {
+        u32::from(byte(&mut seed)) * 20
+      } else {
+        u32::from(byte(&mut seed) % 24) + 1
+      };
+      batched.run_synth(span);
+      reference.run_synth_per_cycle(span);
+      assert_eq!(batched.sq_timer, reference.sq_timer);
+      assert_eq!(batched.sq_step, reference.sq_step);
+      assert_eq!(batched.noise_m_acc, reference.noise_m_acc);
+      assert_eq!(batched.lfsr, reference.lfsr);
+      assert_eq!(batched.res_acc, reference.res_acc);
+      assert_eq!(
+        (batched.mix_sum_l, batched.mix_sum_r, batched.mix_count),
+        (reference.mix_sum_l, reference.mix_sum_r, reference.mix_count),
+      );
+      assert_eq!(batched.samples, reference.samples);
+    }
+  }
+}

@@ -46,8 +46,9 @@ impl APU {
     }
   }
 
-  /// Mix one T-cycle into the resampler: NR51 routes each channel to
-  /// left/right, NR50 scales each side 0-7. Each side is emitted
+  /// The per-T-cycle mix contribution for the current DAC levels: `(left,
+  /// right)`, each already scaled by its NR50 volume. NR51 routes each
+  /// channel to left/right, NR50 scales each side 0-7. Each side is emitted
   /// discretely (stereo, no downmix), normalized so per-side full-scale
   /// (4ch x 15 x 7 = 420) maps to i16 full-scale.
   ///
@@ -56,7 +57,7 @@ impl APU {
   /// 7-4 route CH1, CH2, CH3, CH4 to LEFT (SO2). So the low nibble feeds
   /// `right` and the high nibble `left`, which is why the two nibble
   /// checks below look mirrored with respect to the channel index.
-  pub(super) fn mix_one(&mut self) {
+  pub(super) fn mix_gains(&self) -> (u32, u32) {
     let nr50 = self.regs[Self::idx(0xFF24)];
     let nr51 = self.regs[Self::idx(0xFF25)];
     let mut left = 0u32;
@@ -74,10 +75,21 @@ impl APU {
     // volume 1 (very quiet), never mute; 7 is volume 8 (max). The +1 below
     // maps bits 0-7 → multipliers 1-8 instead of 0-7, so NR50=0 is quiet
     // but not silent, matching hardware.
-    self.mix_sum_l += left * u32::from(((nr50 >> 4) & 7) + 1);
-    self.mix_sum_r += right * u32::from((nr50 & 7) + 1);
-    self.mix_count += 1;
-    self.res_acc += 44_100;
+    (
+      left * u32::from(((nr50 >> 4) & 7) + 1),
+      right * u32::from((nr50 & 7) + 1),
+    )
+  }
+
+  /// Mix `cycles` T-cycles that all share the `gains` from
+  /// [`APU::mix_gains`], then emit a stereo sample if the 44.1 kHz clock
+  /// crossed one. The caller keeps `cycles` within [`APU::cycles_to_emit`],
+  /// so at most one sample falls in the span, on its last cycle.
+  pub(super) fn mix_span(&mut self, (gain_l, gain_r): (u32, u32), cycles: u32) {
+    self.mix_sum_l += gain_l * cycles;
+    self.mix_sum_r += gain_r * cycles;
+    self.mix_count += cycles;
+    self.res_acc += 44_100 * cycles;
     while self.res_acc >= 4_194_304 {
       self.res_acc -= 4_194_304;
       let n = self.mix_count.max(1);
@@ -103,6 +115,14 @@ impl APU {
     }
   }
 
+  /// T-cycles until the resampler next emits, counting that cycle as 1.
+  pub(super) fn cycles_to_emit(&self) -> u32 {
+    // Every emit leaves `res_acc` below the threshold, so this is at least 1.
+    // Saturating keeps an out-of-range restored value from wrapping; it then
+    // reads 0 and the caller's per-cycle path emits it.
+    4_194_304u32.saturating_sub(self.res_acc).div_ceil(44_100)
+  }
+
   /// Run oscillators and mixer for `cycles` T-cycles. Gated on power:
   /// unpowered output is silence and accumulates nothing.
   /// Oscillators + mixer, one mixer step per T-cycle. The channels only
@@ -112,12 +132,60 @@ impl APU {
   /// emulator's speed a function of how fast the host drains its queue
   /// instead of real time.
   pub(super) fn run_synth(&mut self, cycles: u32) {
+    // Registers, envelopes, the wave buffer and channel gating only change
+    // between instructions, so the gains hold for the whole call. Inside it,
+    // the DAC levels move only at timer events, and the resampler emits at
+    // fixed intervals. Each span up to the next of those points shares one
+    // set of gains and is advanced in one step; the event cycles themselves
+    // are stepped one T-cycle at a time.
+    let mut gains = self.mix_gains();
+    let mut remaining = cycles;
+    while remaining > 0 {
+      let timers = if self.power {
+        self.cycles_to_timer_event()
+      } else {
+        u32::MAX
+      };
+      // Cycles before the next timer event (the event itself is the cycle
+      // `timers` counts), capped at the next emit and at what is left.
+      let span = timers
+        .saturating_sub(1)
+        .min(self.cycles_to_emit())
+        .min(remaining);
+      if span > 0 {
+        if self.power {
+          self.advance_timers(span);
+        }
+        self.mix_span(gains, span);
+        remaining -= span;
+      } else {
+        if self.power {
+          let stepped = self.step_squares();
+          let flipped = self.step_noise();
+          if stepped || flipped {
+            gains = self.mix_gains();
+          }
+        }
+        self.mix_span(gains, 1);
+        remaining -= 1;
+      }
+    }
+  }
+
+  /// One T-cycle at a time: the reference that [`APU::run_synth`] must match
+  /// exactly. Kept for the tests; the engine never calls it.
+  #[cfg(test)]
+  pub(super) fn run_synth_per_cycle(&mut self, cycles: u32) {
+    let mut gains = self.mix_gains();
     for _ in 0..cycles {
       if self.power {
-        self.step_squares();
-        self.step_noise();
+        let stepped = self.step_squares();
+        let flipped = self.step_noise();
+        if stepped || flipped {
+          gains = self.mix_gains();
+        }
       }
-      self.mix_one();
+      self.mix_span(gains, 1);
     }
   }
 
