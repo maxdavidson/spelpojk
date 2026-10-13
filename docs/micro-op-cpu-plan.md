@@ -279,7 +279,7 @@ enum MicroOp {
      (the prerequisite above). Device tick calls roughly double, so the budget is the check.
      Threshold: no more than N% above the phase 0 baseline median, with N set when
      the baseline is recorded. Starting value N=25, to confirm.
-4. **Interrupts and HALT as micro-ops.** Replace the legacy HALT and dispatch with
+4. **Interrupts and HALT as micro-ops. Done.** Dispatch is the five-M-cycle `DISPATCH` table: read PC, two idle M-cycles, push the high byte, re-sample IE, push the low byte with IF ANDed in, then set PC, clear the IF bit, and clear IME and HALT. A halt wake is one idle M-cycle, then dispatch (IME set) or a fetch (IME clear); Mooneye `halt_ime1_timing2` and `halt_ime0_nointr_timing` fix that cost. EI then HALT with a request pending pushes HALT itself (SameBoy `halt()`; an Opus check agreed), so the handler returns to HALT. The halt bug is a fetch that leaves PC in place. STOP's DIV reset and speed switch are skipped when a selected button line is low (SameBoy `stop()`). Results: `di_timing` and `halt_ime1_timing2` now pass; every listed interrupt and HALT gate passes. Still open: the speed-switch stall length (unresolved against SameBoy's countdown), the `ie_push` ROM (not vendored), and the JOYP exit has no test yet. Replace the legacy HALT and dispatch with
    the micro-ops above, fix EI then HALT, and move STOP's DIV reset in with
    `StopEffect`. STOP moves to the two-path table shape (see HALT and STOP).
    The JOYP exit and the CGB speed-switch stall (both [verify], see HALT and STOP)

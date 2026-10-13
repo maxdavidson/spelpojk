@@ -115,6 +115,25 @@ impl Bus<'_> {
     self.mem.interrupt_enable() & self.mem.interrupt_flags() & 0x1F != 0
   }
 
+  /// IE and IF, read without a bus access (the micro-op executor's samples).
+  pub(crate) fn ie_untraced(&self) -> u8 {
+    self.mem.interrupt_enable()
+  }
+
+  pub(crate) fn if_untraced(&self) -> u8 {
+    self.mem.interrupt_flags()
+  }
+
+  /// Dispatch clears the IF bit of the interrupt it serves.
+  pub(crate) fn acknowledge_interrupt(&mut self, bits: u8) {
+    self.mem.acknowledge_interrupt(bits);
+  }
+
+  /// Whether a held button exits STOP at once (see `Joypad::exits_stop`).
+  pub(crate) fn joypad_exits_stop(&self) -> bool {
+    self.joypad.exits_stop()
+  }
+
   /// Append to the access log, if a test asked for one.
   #[cfg(test)]
   fn record(&self, write: bool, addr: u16, value: u8) {

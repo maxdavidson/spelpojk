@@ -38,6 +38,8 @@ pub(crate) enum Addr {
   HlInc,
   /// HL, then HL is decremented.
   HlDec,
+  /// PC, read without advancing it (the interrupt dispatch reads it).
+  Pc,
   /// T1T0: the 16-bit address the instruction read as operands.
   Temp16,
   /// T1T0 + 1.
@@ -117,6 +119,9 @@ pub(crate) enum MicroOp {
   SampleIrq,
   /// The speed switch and DIV reset that STOP performs. Zero cost.
   StopEffect,
+  /// Set PC to the vector of the highest-priority requested interrupt, clear its
+  /// IF bit, and clear IME and HALT; with nothing requested, PC becomes 0.
+  Dispatch,
   /// The instruction's ALU and flag step. Zero cost; no bus access.
   Commit,
 }
@@ -124,6 +129,22 @@ pub(crate) enum MicroOp {
 use MicroOp::*;
 
 /// Base opcodes. Each table starts at M1, with the opcode fetch.
+/// Interrupt dispatch (micro-op plan, Interrupts): five M-cycles. The high push
+/// is followed by a re-sample of IE, and the low push by an AND with IF.
+pub(crate) static DISPATCH: &[MicroOp] = &[
+  Read8(Addr::Pc, Tmp::T0),
+  Internal,
+  Internal,
+  PushHi(Src8::PcHi),
+  SampleIrq,
+  PushLo(Src8::PcLo),
+  Dispatch,
+];
+
+/// A halt wake: one idle M-cycle, after which the CPU dispatches (IME set) or
+/// fetches (IME clear). Mooneye halt_ime1_timing2 and halt_ime0_nointr_timing.
+pub(crate) static WAKE: &[MicroOp] = &[Internal];
+
 pub(crate) static BASE: [&[MicroOp]; 256] = [
   // 0x00 NOP
   &[FetchOpcode, Commit],
@@ -1621,6 +1642,7 @@ mod tests {
 
   fn addr(a: Addr) -> &'static str {
     match a {
+      Addr::Pc => "PC",
       Addr::Bc => "BC",
       Addr::De => "DE",
       Addr::Hl => "HL",

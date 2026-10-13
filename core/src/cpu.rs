@@ -1,3 +1,8 @@
+// The legacy instruction path (`tick`, `exec` and the helpers they call) is the
+// reference for the micro-op oracle until phase 5 removes it. Outside tests
+// nothing calls it, so it is allowed to be dead code until then.
+#![cfg_attr(not(test), allow(dead_code))]
+
 use bitflags::bitflags;
 
 use crate::SystemMode;

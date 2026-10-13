@@ -166,14 +166,14 @@ fn halt_wake_services_with_ime() {
 }
 
 /// EI; HALT with an interrupt already pending: IME rises at the HALT, so
-/// HALT dispatches at once and must not leave the `halt` latch set. The
-/// old bug froze the CPU at the vector until the next interrupt.
+/// HALT dispatches at once. The dispatch pushes HALT itself (SameBoy
+/// `halt()`), so the handler returns to HALT, which runs again with the
+/// request cleared and halts for the next interrupt. The `halt` latch must
+/// not stay set at the vector.
 ///
-/// The source is JOYPAD (vector $60), which no device raises, so nothing
-/// but the stuck halt could wake the CPU. VBLANK would not do: the PPU
-/// raises it within a frame, which masks the bug.
+/// The source is JOYPAD (vector $60), which no device raises.
 #[test]
-fn halt_with_pending_ime1_dispatches_without_freezing() {
+fn halt_with_pending_ime1_dispatches_and_returns_to_halt() {
   let mut rom = base_rom();
   let (addr, code) = handler(0x60, 0xAA, 0xC000);
   poke(&mut rom, addr, &code);
@@ -195,7 +195,13 @@ fn halt_with_pending_ime1_dispatches_without_freezing() {
   let mut emu = Engine::new(rom);
   run(&mut emu, 3);
   assert_eq!(emu.read(0xC000), 0xAA, "pending JOYPAD was not dispatched");
-  assert_eq!(emu.read(0xC001), 0xBB, "CPU stayed halted after dispatch");
+  assert_eq!(emu.read(0xFF0F) & 0x10, 0, "IF not acknowledged");
+  // HALT is at $010A. The return re-runs it, so the CPU halts again just
+  // past it, at $010B, instead of running the code after it.
+  let regs = emu.cpu_regs();
+  assert!(regs.halt(), "HALT did not run again after the handler");
+  assert_eq!(regs.pc(), 0x010B, "dispatch must return to HALT");
+  assert_eq!(emu.read(0xC001), 0x00, "nothing past HALT ran without a request");
 }
 
 /// HALT with IME=0 wakes on (IE & IF) but must not service. The handler
@@ -325,4 +331,23 @@ fn ei_delay() {
     0xBB,
     "EI; DI serviced too early (or never returned)"
   );
+}
+
+/// STOP resets DIV (Pan Docs "$FF04 — DIV", and SameBoy `enter_stop_mode`).
+/// The program runs long enough for DIV to be well above zero, then executes
+/// STOP with no button held.
+#[test]
+fn stop_resets_div() {
+  let mut rom = base_rom();
+  let mut program = vec![Instruction::Nop; 2000];
+  program.push(Instruction::Stop);
+  program.push(Instruction::Jr(-2));
+  // The entry point jumps over the header to the program.
+  poke(&mut rom, 0x0100, &asm(&[Instruction::Jp(0x0150)]));
+  poke(&mut rom, 0x0150, &asm(&program));
+  let mut emu = Engine::new(rom);
+  emu.tick_cycles(8_000); // 2000 NOPs: DIV has counted about 31 times
+  assert!(emu.read(0xFF04) > 4, "DIV should have advanced before STOP");
+  emu.tick_cycles(100); // STOP, then the loop after it
+  assert!(emu.read(0xFF04) < 2, "DIV was not reset by STOP");
 }

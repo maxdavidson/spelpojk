@@ -6,10 +6,12 @@
 //! legacy `tick` is still the reference: `cpu::step_tests` checks that the two
 //! make the same accesses in the same order.
 //!
-//! Halt, the halt bug and interrupt dispatch stay on the legacy path until
-//! phase 4, so `step` hands them to `tick`.
+//! Halt, the halt bug and interrupt dispatch are micro-ops too (phase 4). The
+//! engine calls `step_mcycle` once per M-cycle.
 
-use super::micro::{Addr, BASE, CB, Gate, MicroOp, PcSrc, Src8, Tmp};
+use super::micro::{
+  Addr, BASE, CB, DISPATCH, Gate, MicroOp, PcSrc, Src8, Tmp, WAKE,
+};
 use super::{Bus, CPU, CbOp, Flags, Instruction, MCycles, Reg8, RotDir};
 
 /// Index of a temporary in the two-byte temp array.
@@ -60,6 +62,37 @@ pub(crate) struct InFlight {
   read: u8,
   committed: bool,
   alu: Option<u8>,
+  /// Interrupt requests a dispatch is serving (IE, then IE & IF).
+  queue: u8,
+  /// True while the frame runs `DISPATCH` rather than an opcode's table.
+  dispatching: bool,
+}
+
+/// What the next M-cycle starts with.
+enum Start {
+  /// Halted with nothing to wake for: one idle M-cycle.
+  Idle,
+  /// Woken from halt: the wake M-cycle, then dispatch (IME set) or a fetch.
+  Wake,
+  /// An opcode fetch.
+  Fetch,
+}
+
+/// A frame that runs a fixed table: dispatch, or a halt wake.
+fn table_frame(ops: &'static [MicroOp], dispatching: bool) -> InFlight {
+  InFlight {
+    op: 0,
+    cb: None,
+    ops,
+    idx: 0,
+    m: 0,
+    t: [0; 2],
+    read: 0,
+    committed: true,
+    alu: None,
+    queue: 0,
+    dispatching,
+  }
 }
 
 impl CPU {
@@ -87,50 +120,21 @@ impl CPU {
   pub(crate) fn step_mcycle(&mut self, bus: &mut Bus) -> (u32, bool) {
     let (mut f, mut spent) = match self.in_flight.take() {
       Some(f) => (f, 0),
-      None => {
-        // The EI latch applies at the top of an instruction, as in `tick`.
-        if self.ime_pending {
-          self.ime = true;
-          self.ime_pending = false;
-        }
-        // HALT and the halt bug stay on the legacy path. Interrupt dispatch
-        // is not checked here: it happens after the instruction that ends
-        // with IME set, as in `tick`. That is what gives EI its delay.
-        if self.halt || self.halt_bug {
-          return (self.tick(bus).0, true);
-        }
-        // M1: the opcode fetch, which the table's first entry stands for.
-        bus.set_m_cycle(1);
-        let op = bus.read(self.pc);
-        self.pc = self.pc.wrapping_add(1);
-        // Magic breakpoint: `ld b,b` is a no-op real code never emits (as in `tick`).
-        if op == 0x40 {
-          self.magic += 1;
-        }
-        (
-          InFlight {
-            op,
-            cb: None,
-            ops: &BASE[usize::from(op)],
-            idx: 1,
-            m: 1,
-            t: [0; 2],
-            read: 0,
-            committed: false,
-            alu: None,
-          },
-          1,
-        )
-      }
+      None => match self.start(bus) {
+        Start::Idle => return (1, true),
+        Start::Wake => (table_frame(WAKE, false), 0),
+        Start::Fetch => (self.fetch(bus), 1),
+      },
     };
 
     loop {
       if f.idx >= f.ops.len() {
-        // Dispatch after the instruction, with its five M-cycles charged to
-        // it (Pan Docs "Interrupt handling"). The engine ticks those as well.
-        if self.ime && bus.irq_pending_untraced() {
-          self.service_interrupt(bus);
-          return (spent + 5, true);
+        // An instruction that ends with IME set and a request pending is
+        // followed by dispatch, which starts only now. That is what gives EI
+        // its one-instruction delay.
+        if !f.dispatching && self.ime && bus.irq_pending_untraced() {
+          f = table_frame(DISPATCH, true);
+          continue;
         }
         return (spent, true);
       }
@@ -178,6 +182,11 @@ impl CPU {
         MicroOp::PushHi(s) | MicroOp::PushLo(s) => {
           self.sp = self.sp.wrapping_sub(1);
           let value = self.source(s, f.t, f.alu);
+          // Dispatch's low push keeps only the requests still flagged in IF.
+          // That is read before the write, which may itself be to IF.
+          if f.dispatching && matches!(micro, MicroOp::PushLo(_)) {
+            f.queue &= bus.if_untraced();
+          }
           bus.write(self.sp, value);
         }
         MicroOp::PopLo(tmp) | MicroOp::PopHi(tmp) => {
@@ -199,12 +208,29 @@ impl CPU {
             PcSrc::Vector(v) => u16::from(v),
           };
         }
-        MicroOp::SampleIrq => {}
+        MicroOp::SampleIrq => f.queue = bus.ie_untraced(),
+        MicroOp::Dispatch => {
+          self.ime = false;
+          self.ime_pending = false;
+          self.halt = false;
+          let pending = f.queue & 0x1F;
+          if pending == 0 {
+            self.pc = 0;
+          } else {
+            let bit = pending.trailing_zeros();
+            bus.acknowledge_interrupt(1 << bit);
+            self.pc = 0x40 + 8 * bit as u16;
+          }
+        }
         MicroOp::StopEffect => {
           // A pending interrupt makes the padding byte the next opcode. The
           // CondSkip above left PC on that byte, so nothing else to undo.
-          bus.reset_div();
-          bus.perform_speed_switch();
+          // A held button exits STOP at once: no DIV reset, no speed switch
+          // (SameBoy `stop()`).
+          if !bus.joypad_exits_stop() {
+            bus.reset_div();
+            bus.perform_speed_switch();
+          }
         }
         MicroOp::Commit => {
           if !f.committed {
@@ -217,9 +243,56 @@ impl CPU {
     }
   }
 
+  /// What the next M-cycle starts with: the EI latch applies, a halted CPU
+  /// idles until a request is pending, and a wake dispatches or resumes.
+  fn start(&mut self, bus: &Bus) -> Start {
+    if self.ime_pending {
+      self.ime = true;
+      self.ime_pending = false;
+    }
+    if self.halt {
+      if !bus.irq_pending_untraced() {
+        return Start::Idle;
+      }
+      self.halt = false;
+      return Start::Wake;
+    }
+    Start::Fetch
+  }
+
+  /// M1: the opcode fetch. The halt bug leaves PC on the byte, so the byte is
+  /// read again as the instruction's first operand (Pan Docs "HALT").
+  fn fetch(&mut self, bus: &mut Bus) -> InFlight {
+    bus.set_m_cycle(1);
+    let op = bus.read(self.pc);
+    if self.halt_bug {
+      self.halt_bug = false;
+    } else {
+      self.pc = self.pc.wrapping_add(1);
+    }
+    // Magic breakpoint: `ld b,b` is a no-op real code never emits (as in `tick`).
+    if op == 0x40 {
+      self.magic += 1;
+    }
+    InFlight {
+      op,
+      cb: None,
+      ops: &BASE[usize::from(op)],
+      idx: 1,
+      m: 1,
+      t: [0; 2],
+      read: 0,
+      committed: false,
+      alu: None,
+      queue: 0,
+      dispatching: false,
+    }
+  }
+
   /// The address a micro-op reads or writes.
   fn resolve(&self, a: Addr, t: [u8; 2]) -> u16 {
     match a {
+      Addr::Pc => self.pc,
       Addr::Bc => self.bc(),
       Addr::De => self.de(),
       Addr::Hl | Addr::HlInc | Addr::HlDec => self.hl(),
@@ -282,8 +355,14 @@ impl CPU {
     match instr {
       Instruction::Nop | Instruction::Undefined(_) => {}
       Instruction::Halt => {
-        if !self.ime && bus.irq_pending_untraced() {
-          self.halt_bug = true;
+        if bus.irq_pending_untraced() {
+          if self.ime {
+            // Dispatch follows at once, and it pushes HALT itself, so the
+            // handler returns to HALT (SameBoy `halt()`; the EI-then-HALT case).
+            self.pc = self.pc.wrapping_sub(1);
+          } else {
+            self.halt_bug = true;
+          }
         } else {
           self.halt = true;
         }

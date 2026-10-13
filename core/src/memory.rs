@@ -724,6 +724,11 @@ impl Memory {
   pub(crate) fn interrupt_flags(&self) -> u8 {
     self.io[0x0F]
   }
+
+  /// Clear IF bits when an interrupt is dispatched.
+  pub(crate) fn acknowledge_interrupt(&mut self, bits: u8) {
+    self.io[0x0F] &= !bits;
+  }
 }
 
 #[cfg(test)]
