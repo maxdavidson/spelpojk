@@ -8,18 +8,19 @@
  *
  * Three things worth knowing before changing this file:
  *
- *  1. An AudioContext can only start from a user gesture (iOS). That is why
- *     `AudioController.resume()` is awaited inside the ROM button's handler
- *     rather than from an effect.
- *  2. `visibilitychange` pauses the emulator: a backgrounded tab is
- *     throttled, so the loop would otherwise run flat out and the restored
- *     frame arrives minutes late.
- *  3. The battery save is flushed on `pagehide` as well as on a timer, so a
- *     player who closes the tab right after a save point does not lose it.
+ *  1. An AudioContext can only start from a user gesture (iOS), and an `await`
+ *     ends that gesture's chain. `startRom` therefore resumes audio before its
+ *     first await of its own.
+ *  2. Hiding the page pauses the emulator: a backgrounded tab is throttled, so
+ *     the loop would otherwise run flat out and the restored frame would arrive
+ *     minutes late.
+ *  3. The battery save is flushed when the page is hidden, on `pagehide`, and
+ *     on a timer, so a player who closes the tab right after a save point does
+ *     not lose it.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AudioController } from "./emulator/audio";import type { ButtonMask } from "./emulator/buttons";
-import type { Button } from "./emulator/buttons";
+import { AudioController } from "./emulator/audio";
+import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
 import { FrameRenderer } from "./emulator/frameRenderer";
 import { InputManager } from "./emulator/input";
@@ -28,7 +29,6 @@ import {
   loadState,
   romId,
   saveState,
-  storageEstimate,
 } from "./emulator/storage";
 import { RomPicker } from "./components/RomPicker";
 import { Screen } from "./components/Screen";
@@ -40,75 +40,127 @@ const AUTOSAVE_MS = 30 * 1000;
 /** Vibration at most this often, so a busy game cannot spam the motor. */
 const RUMBLE_COOLDOWN_MS = 400;
 
+/**
+ * The battery save for a ROM, or undefined if it has none.
+ *
+ * Saves are keyed by the ROM's content hash. Saves from before that were filed
+ * under the file name, so the first open moves one across. Errors propagate on
+ * purpose: a save that cannot be read must stop the game from starting, or the
+ * first flush would write a fresh save over the real one.
+ */
+async function loadSave(key: string, name: string): Promise<Uint8Array | undefined> {
+  const stored = await loadState(key);
+  if (stored) return new Uint8Array(stored.battery);
+  const legacy = await loadState(name);
+  if (!legacy) return undefined;
+  await saveState(key, new Uint8Array(legacy.battery));
+  // The copy under the hash is in place. A legacy row that cannot be deleted is
+  // only clutter, so its failure does not block the game.
+  await deleteState(name).catch(() => undefined);
+  return new Uint8Array(legacy.battery);
+}
+
 export function App() {
   const rendererRef = useRef<FrameRenderer | null>(null);
   const emulatorRef = useRef<Emulator | null>(null);
-  const audioRef = useRef<AudioController | null>(null);
-  const inputRef = useRef<InputManager | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const romKeyRef = useRef<string | null>(null);
-  // The battery write count at the last save, or null before the first load.
+  // The battery write count at the last save. Null after a failed save, so the
+  // next flush writes again.
   const flushedWritesRef = useRef<number | null>(null);
   const lastRumbleRef = useRef(0);
+  // Counts ROM starts. A start that is no longer the newest when one of its
+  // awaits resolves stops there, so it cannot attach over a newer game.
+  const romTicketRef = useRef(0);
 
   const [status, setStatus] = useState<EmulatorStatus>("idle");
   const [error, setError] = useState<string | null>(null);
-  const [booting, setBooting] = useState(false);
   const [title, setTitle] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
   const [paused, setPaused] = useState(false);
   const [fps, setFps] = useState(0);
   const [pads, setPads] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
   const fullscreen = useFullscreen();
-  const usage = useStorageEstimate();
 
-  // The services are created lazily so the first render has something to
-  // reference; both are plain objects with no side effects until used.
-  if (!audioRef.current) audioRef.current = new AudioController();
-  if (!inputRef.current) inputRef.current = new InputManager();
+  // Created once, on the first render. Both are plain objects with no side
+  // effects until used.
+  const [audio] = useState(() => new AudioController());
+  const [input] = useState(() => new InputManager());
 
   /** Draw one frame on the GPU. The renderer exists while the canvas is mounted. */
   const drawFrame = useCallback((pixels: Uint16Array) => {
     rendererRef.current?.draw(pixels);
   }, []);
 
+  // ---- persistence ---------------------------------------------------------
+
+  /**
+   * Write the battery save if the game has changed its RAM since the last
+   * write. Only games with a battery produce anything. A failed write is
+   * reported and retried by the next flush: a save that did not persist must
+   * not be hidden from the player.
+   */
+  const flushBattery = useCallback(async () => {
+    const emulator = emulatorRef.current;
+    const key = romKeyRef.current;
+    if (!emulator || !key) return;
+    const writes = emulator.batteryWrites();
+    if (writes === flushedWritesRef.current) return;
+    const battery = emulator.saveBattery();
+    if (battery.length === 0) return;
+    flushedWritesRef.current = writes;
+    try {
+      await saveState(key, battery);
+    } catch (cause) {
+      flushedWritesRef.current = null;
+      setError(
+        `Could not save your progress: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
+  }, []);
+
+  /** Detach the running game from input and stop its frame loop. */
+  const retireEmulator = useCallback(() => {
+    unsubscribeRef.current?.();
+    unsubscribeRef.current = null;
+    emulatorRef.current?.dispose();
+    emulatorRef.current = null;
+    romKeyRef.current = null;
+  }, []);
+
   // ---- ROM loading ---------------------------------------------------------
 
   const startRom = useCallback(
     async (name: string, bytes: Uint8Array) => {
-      const audio = audioRef.current;
-      const input = inputRef.current;
-      if (!audio || !input) return;
+      const ticket = ++romTicketRef.current;
+      const isCurrent = () => ticket === romTicketRef.current;
 
       setError(null);
-      setBooting(true);
       setTitle(name);
       try {
         // Resume audio before the first await: an iOS context must be
         // started from inside the gesture, and `await` breaks that chain.
         await audio.resume();
+        if (!isCurrent()) return;
 
-        emulatorRef.current?.dispose();
-        unsubscribeRef.current?.();
+        // The game being replaced is saved before it stops, and the new game's
+        // save is read only after that write has been issued.
+        await flushBattery();
+        if (!isCurrent()) return;
+        retireEmulator();
 
+        const key = await romId(bytes);
+        const battery = await loadSave(key, name);
         const next = await Emulator.create(bytes);
+        if (!isCurrent()) {
+          next.dispose();
+          return;
+        }
 
         // Restore the battery before the first frame, so the game opens on
         // the save it would have had on hardware.
-        // Saves are keyed by the ROM's content hash. Saves from before that
-        // were filed under the file name; move the one for this file across
-        // the first time it is opened.
-        const key = await romId(bytes);
-        let stored = await loadState(key).catch(() => undefined);
-        if (!stored) {
-          const legacy = await loadState(name).catch(() => undefined);
-          if (legacy) {
-            stored = legacy;
-            await saveState(key, new Uint8Array(legacy.battery)).catch(() => undefined);
-            await deleteState(name).catch(() => undefined);
-          }
-        }
-        if (stored) next.loadBattery(new Uint8Array(stored.battery));
+        if (battery) next.loadBattery(battery);
         // The restored save is already stored, so it is the baseline.
         flushedWritesRef.current = next.batteryWrites();
 
@@ -126,9 +178,10 @@ export function App() {
         next.setMask(input.mask);
 
         next.start();
-        setStatus(next.status);
+        setStatus("running");
         setPaused(false);
       } catch (cause) {
+        if (!isCurrent()) return;
         setError(
           cause instanceof Error
             ? `Could not start ${name}: ${cause.message}`
@@ -136,18 +189,14 @@ export function App() {
         );
         setStatus("error");
         setTitle(null);
-      } finally {
-        setBooting(false);
       }
     },
-    [drawFrame],
+    [audio, input, drawFrame, flushBattery, retireEmulator],
   );
 
   // ---- effects -------------------------------------------------------------
 
   useEffect(() => {
-    const input = inputRef.current;
-    if (!input) return undefined;
     const detach = input.attach();
     // The pad count comes from the input manager's own poll, so the indicator
     // reflects what the browser is actually reporting rather than a guess.
@@ -157,15 +206,20 @@ export function App() {
       stopPads();
       detach();
     };
-  }, []);
+  }, [input]);
 
+  // Teardown on unmount. Bumping the ticket keeps a ROM that is still loading
+  // from attaching after this point.
   useEffect(
     () => () => {
-      unsubscribeRef.current?.();
-      emulatorRef.current?.dispose();
-      void audioRef.current?.dispose();
+      romTicketRef.current += 1;
+      void flushBattery();
+      retireEmulator();
+      void audio
+        .dispose()
+        .catch((cause: unknown) => console.warn("audio did not close", cause));
     },
-    [],
+    [audio, flushBattery, retireEmulator],
   );
 
   // Rumble forwarding, throttled so a busy game cannot spam the motor.
@@ -181,66 +235,35 @@ export function App() {
     return () => window.clearInterval(id);
   }, [status, paused]);
 
-  // Battery autosave. Only games with a battery produce anything, and a save
-  // is written only when the game has changed its RAM since the last one. The
-  // timer stops while paused, but the flush on hide and on unload always runs:
-  // a hidden tab pauses the game, and closing it must not lose the last 30 s.
-  const flushBattery = useCallback(() => {
-    const emulator = emulatorRef.current;
-    const key = romKeyRef.current;
-    if (!emulator || !key) return;
-    const writes = emulator.batteryWrites();
-    if (writes === flushedWritesRef.current) return;
-    const battery = emulator.saveBattery();
-    if (battery.length > 0) {
-      flushedWritesRef.current = writes;
-      void saveState(key, battery);
-    }
-  }, []);
-
+  // Battery autosave. The timer stops while paused; the flush on hide and on
+  // pagehide does not, since a hidden tab pauses the game and closing it must
+  // not lose the last 30 s.
   useEffect(() => {
     if (status !== "running" || paused) return;
     const id = window.setInterval(flushBattery, AUTOSAVE_MS);
     return () => window.clearInterval(id);
   }, [status, paused, flushBattery]);
 
+  // Hiding the page pauses the game and writes the battery. Pagehide writes it
+  // too, for a tab closed without a visibility change first. The MBC3
+  // real-time clock needs no help here: the wasm layer reads the browser's wall
+  // clock itself, so it keeps tracking real time across a suspension without
+  // any interval of ours.
   useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === "hidden") flushBattery();
+    const onHidden = () => {
+      if (!document.hidden) return;
+      void flushBattery();
+      emulatorRef.current?.pause();
+      setPaused(true);
+      setStatus((current) => (current === "running" ? "paused" : current));
     };
     window.addEventListener("pagehide", flushBattery);
-    document.addEventListener("visibilitychange", onHide);
+    document.addEventListener("visibilitychange", onHidden);
     return () => {
       window.removeEventListener("pagehide", flushBattery);
-      document.removeEventListener("visibilitychange", onHide);
+      document.removeEventListener("visibilitychange", onHidden);
     };
   }, [flushBattery]);
-
-  // Free the wasm engine when the app goes away. Starting another ROM
-  // already disposes the old one; unmounting did not.
-  useEffect(
-    () => () => {
-      emulatorRef.current?.dispose();
-      emulatorRef.current = null;
-    },
-    [],
-  );
-
-  // Pause when the tab is hidden. The MBC3 real-time clock needs no help
-  // here: the wasm layer reads the browser's wall clock itself, so it keeps
-  // tracking real time across a suspension without any interval of ours.
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.hidden) {
-        emulatorRef.current?.pause();
-        setPaused(true);
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, []);
 
   // Frame-rate readout. Measures the emulator's own frame counter against a
   // fresh window each interval: comparing against the *cumulative* elapsed
@@ -277,25 +300,29 @@ export function App() {
     }
   }, []);
 
-  const onPress = useCallback((button: Button, pressed: boolean) => {
-    inputRef.current?.setTouch(button, pressed);
-  }, []);
+  const onPress = useCallback(
+    (button: Button, pressed: boolean) => {
+      input.setTouch(button, pressed);
+    },
+    [input],
+  );
 
   const togglePause = useCallback(() => {
     const emulator = emulatorRef.current;
     if (!emulator) return;
     if (paused) {
-      void audioRef.current?.resume();
+      void audio.resume();
       emulator.start();
       setPaused(false);
       setStatus("running");
+      setMenuOpen(false);
     } else {
       emulator.pause();
-      void audioRef.current?.suspend();
+      void audio.suspend();
       setPaused(true);
       setStatus("paused");
     }
-  }, [paused]);
+  }, [audio, paused]);
 
   /** Advance exactly one emulated frame while paused. */
   const stepOnce = useCallback(() => {
@@ -303,103 +330,76 @@ export function App() {
   }, []);
 
   const toggleMute = useCallback(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
     audio.setMuted(!audio.muted);
     setMuted(audio.muted);
-  }, []);
+  }, [audio]);
 
   return (
     <div className="app">
-      <header className="topbar">
-        <h1>spelpojk</h1>
-        {title && (
-          <span className="pill rom-name" title={title}>
-            {title}
-          </span>
-        )}
-        <span className="spacer" />
-        <span className="pill" data-state={status}>
-          {status === "running" && !paused ? "playing" : status}
-        </span>
-        {status === "running" && fps > 0 && (
-          <span className="pill fps" title="Emulated frames per second">
-            {fps} fps
-          </span>
-        )}
-        <button className="btn-ghost" onClick={toggleMute}>
-          {muted ? "Unmute" : "Mute"}
-        </button>
-        {title && usage && usage.quota > 0 && (
-          <span
-            className="pill storage"
-            title="ROMs and battery saves stored in this browser"
-          >
-            {(usage.usage / (1024 * 1024)).toFixed(1)} /{" "}
-            {(usage.quota / (1024 * 1024)).toFixed(0)} MB
-          </span>
-        )}
-        {title && (
-          <button className="btn-ghost" onClick={togglePause}>
-            {paused ? "Resume" : "Pause"}
-          </button>
-        )}
-        {/* Gamepad indicator. Shows only when a controller is live, so the
-            player knows their pad is driving the game rather than guessing. */}
-        {title && pads > 0 && (
-          <span className="pill pad" title={`${pads} gamepad connected`}>
-            {pads > 1 ? `${pads} pads` : "pad"}
-          </span>
-        )}
-        {/* Fullscreen. Hidden when a game is loading — it is a "watch the
-            picture bigger" control, and the ROM picker is not a picture.
-            The abbreviated form exists because the full label pushes the bar
-            past the edge of a 360px phone: at 9 characters it is wider than
-            Mute, Pause and the title together at that width. */}
-        {title && fullscreen.supported && (
-          <button
-            className="btn-ghost btn-fullscreen"
-            onClick={fullscreen.toggle}
-            title="Fullscreen"
-          >
-            <span className="full-long">
-              {fullscreen.state === "on" ? "Exit full" : "Fullscreen"}
-            </span>
-            <span className="full-short" aria-hidden="true">
-              {fullscreen.state === "on" ? "⤡" : "⤢"}
-            </span>
-          </button>
-        )}
-      </header>
-
       <main className="stage">
-        <Screen onCanvas={onCanvas} booting={booting} />
-        {/* The controls live inside the stage, not beside it: they float over
-            the bottom of the game, which is where the hands holding the phone
-            already are, instead of taking a row of their own below the screen. */}
-        <TouchControls onPress={onPress} visible={title !== null} />
+        <Screen onCanvas={onCanvas} />
+        {title && (
+          <>
+            <TouchControls onPress={onPress} />
+            <button
+              className="menu-button"
+              aria-label="Menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              ☰
+            </button>
+          </>
+        )}
         {!title && (
           <RomPicker
             onRom={(name, bytes) => void startRom(name, bytes)}
             onError={setError}
           />
         )}
-        {paused && title && (
+        {title && (paused || menuOpen) && (
           <div className="overlay">
             <div>
-              <h2>Paused</h2>
-              {/* The topbar drops the ROM name on narrow screens, so this is
-                  where it is stated while a game is loaded. */}
+              <h2>{title}</h2>
               <p>
-                {title}
+                {paused ? "Paused" : "Playing"}
                 {fps > 0 ? ` · ${fps} fps` : null}
+                {pads > 0 ? " · gamepad connected" : null}
               </p>
-              <button className="btn-primary" onClick={togglePause}>
-                Resume
-              </button>
-              <button className="btn-ghost" onClick={stepOnce}>
-                Step frame
-              </button>
+              <div className="menu-actions">
+                {paused ? (
+                  <>
+                    <button className="btn-primary" onClick={togglePause}>
+                      Resume
+                    </button>
+                    <button className="btn-ghost" onClick={stepOnce}>
+                      Step frame
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      className="btn-primary"
+                      onClick={() => setMenuOpen(false)}
+                    >
+                      Close
+                    </button>
+                    <button className="btn-ghost" onClick={togglePause}>
+                      Pause
+                    </button>
+                  </>
+                )}
+                <button className="btn-ghost" onClick={toggleMute}>
+                  {muted ? "Unmute" : "Mute"}
+                </button>
+                {fullscreen.supported && (
+                  <button className="btn-ghost" onClick={fullscreen.toggle}>
+                    {fullscreen.state === "on"
+                      ? "Exit fullscreen"
+                      : "Fullscreen"}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -417,27 +417,4 @@ export function App() {
       </main>
     </div>
   );
-}
-
-/** Poll the storage estimate, for the footer's readout. */
-function useStorageEstimate(): { usage: number; quota: number } | null {
-  const [estimate, setEstimate] = useState<{
-    usage: number;
-    quota: number;
-  } | null>(null);
-  useEffect(() => {
-    let live = true;
-    const update = () => {
-      storageEstimate().then((next) => {
-        if (live) setEstimate(next);
-      });
-    };
-    update();
-    const id = window.setInterval(update, 5000);
-    return () => {
-      live = false;
-      window.clearInterval(id);
-    };
-  }, []);
-  return estimate;
 }

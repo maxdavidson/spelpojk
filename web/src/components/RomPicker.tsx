@@ -5,11 +5,12 @@
  * worst way to load a ROM twice. Persisted through `storage.ts`, so a player
  * who imports a ROM once can return to it from the home screen.
  *
- * Archives are unpacked on import (see `zip.ts`): the ROM is stored bare, so
- * the battery is keyed by the ROM's own name and playing it again later does
- * not depend on the Compression Streams API being available that session.
+ * Archives are unpacked on import (see `zip.ts`), and the library holds the
+ * bare ROM. Its battery save is keyed by a hash of those bytes, so the same
+ * save is found whether the game arrives as a `.gb` or inside a `.zip`, and
+ * playing a stored ROM never needs the Compression Streams API.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   deleteRom,
   listRoms,
@@ -35,53 +36,97 @@ export function RomPicker({ onRom, onError }: RomPickerProps) {
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  // Read once: whether this browser can inflate a zip is a fixed property of
-  // the browser, so it belongs in state rather than being asked per import.
-  const canInflate = useMemo(canInflateZips, []);
+  // Read once on mount: whether this browser can inflate a zip does not change
+  // while the page is open.
+  const [canInflate] = useState(canInflateZips);
+
+  const report = useCallback(
+    (cause: unknown) => {
+      onError(cause instanceof Error ? cause.message : String(cause));
+    },
+    [onError],
+  );
 
   const refresh = useCallback(() => {
-    listRoms().then(setRoms).catch((error: unknown) => {
-      onError(error instanceof Error ? error.message : String(error));
-    });
-  }, [onError]);
+    listRoms().then(setRoms).catch(report);
+  }, [report]);
 
   useEffect(refresh, [refresh]);
 
-  const accept = useCallback(
-    async (file: File) => {
+  // One import or library load at a time. A second drop can arrive while the
+  // first is still reading, and it must not start a second game.
+  const run = useCallback(
+    async (task: () => Promise<void>) => {
+      if (busy) return;
       setBusy(true);
       try {
-        const rom = await readRomFromFile(file);
-        await saveRom(rom.name, rom.bytes);
-        setRoms(await listRoms());
-        onRom(rom.name, rom.bytes);
-      } catch (error) {
-        onError(error instanceof Error ? error.message : String(error));
-      } finally {
-        setBusy(false);
+        await task();
+      } catch (cause) {
+        report(cause);
       }
+      setBusy(false);
     },
-    [onError, onRom],
+    [busy, report],
+  );
+
+  const accept = useCallback(
+    (file: File) =>
+      run(async () => {
+        const rom = await readRomFromFile(file);
+        // Keeping the ROM is best-effort: a full or private-mode store must not
+        // stop the game from running. The error overlay is not used here, since
+        // it would cover the game.
+        await saveRom(rom.name, rom.bytes).catch((cause: unknown) => {
+          console.warn("ROM not kept for next time:", cause);
+        });
+        // `onRom` starts the game, which replaces this picker, so the library
+        // does not need reloading here.
+        onRom(rom.name, rom.bytes);
+      }),
+    [run, onRom],
   );
 
   const loadStored = useCallback(
-    async (id: string) => {
-      setBusy(true);
-      try {
+    (id: string) =>
+      run(async () => {
         const stored = await loadRom(id);
         if (!stored) throw new Error("That ROM is no longer stored");
         onRom(stored.name, new Uint8Array(stored.bytes));
-      } catch (error) {
-        onError(error instanceof Error ? error.message : String(error));
-      } finally {
-        setBusy(false);
-      }
+      }),
+    [run, onRom],
+  );
+
+  const remove = useCallback(
+    (id: string) => {
+      deleteRom(id).then(refresh).catch(report);
     },
-    [onError, onRom],
+    [refresh, report],
   );
 
   return (
-    <div className="overlay">
+    <div
+      className="overlay"
+      onDragOver={(event) => {
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(event) => {
+        // Moving onto a child element is not leaving the picker.
+        const next = event.relatedTarget;
+        if (!(next instanceof Node && event.currentTarget.contains(next))) {
+          setDragging(false);
+        }
+      }}
+      onDrop={(event) => {
+        // The whole picker takes the drop, not only the dropzone: a drop on the
+        // text beside it would otherwise make the browser open the file in this
+        // page and lose the session.
+        event.preventDefault();
+        setDragging(false);
+        const file = event.dataTransfer.files[0];
+        if (file) void accept(file);
+      }}
+    >
       <div>
         <h2>Load a game</h2>
         <p>
@@ -99,21 +144,7 @@ export function RomPicker({ onRom, onError }: RomPickerProps) {
           </p>
         )}
 
-        <div
-          className="dropzone"
-          data-over={dragging}
-          onDragOver={(event) => {
-            event.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(event) => {
-            event.preventDefault();
-            setDragging(false);
-            const file = event.dataTransfer.files[0];
-            if (file) void accept(file);
-          }}
-        >
+        <div className="dropzone" data-over={dragging}>
           <input
             ref={inputRef}
             type="file"
@@ -137,7 +168,7 @@ export function RomPicker({ onRom, onError }: RomPickerProps) {
 
         {roms.length > 0 && (
           <>
-            <h2 style={{ marginTop: 24, fontSize: 16 }}>Your library</h2>
+            <h2 className="section-title">Your library</h2>
             <ul className="rom-list">
               {roms.map((rom) => (
                 <li key={rom.id}>
@@ -147,6 +178,7 @@ export function RomPicker({ onRom, onError }: RomPickerProps) {
                   <span className="meta">{formatSize(rom.size)}</span>
                   <button
                     className="btn-ghost"
+                    aria-label={`Play ${rom.name}`}
                     onClick={() => void loadStored(rom.id)}
                     disabled={busy}
                   >
@@ -155,9 +187,7 @@ export function RomPicker({ onRom, onError }: RomPickerProps) {
                   <button
                     className="btn-ghost"
                     aria-label={`Delete ${rom.name}`}
-                    onClick={() => {
-                      void deleteRom(rom.id).then(refresh);
-                    }}
+                    onClick={() => remove(rom.id)}
                   >
                     ✕
                   </button>
