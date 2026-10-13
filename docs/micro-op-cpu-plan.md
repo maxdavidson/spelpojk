@@ -376,3 +376,32 @@ enum MicroOp {
 - g (JOYP and speed switch): fixed. Two [verify] notes added to the STOP section, cross-referenced to phase 4.
 - h (Mooneye timing set): fixed. Stated as an expected failure (OAM DMA stays instant), marked as an expectation, not measured.
 - i (stale comment): fixed as a follow-up under Risks. The comment starts at `cpu/exec.rs:28`, not 27, so the range is 28-37. Code not edited.
+
+## Verification log (core audit)
+
+Checked against SameBoy's `sm83_cpu.c` and `timing.c` (MIT, not vendored) and
+gbctr. Local copies were used for the check; they are not in the repo.
+
+- **Dispatch order.** Confirmed. Read PC, then an internal cycle, then the high
+  push, then IE is re-sampled, then the low push with IF ANDed in. The vector is
+  chosen after that, and the IF bit is cleared then. Matches the Interrupts section.
+- **Boundary sampling.** Confirmed. `GB_cpu_run` computes `IE & IF` at the start of
+  the boundary, after syncing the devices. An IF bit raised in the last M-cycle of
+  the previous instruction is seen at that boundary. Matches the working model.
+- **EI then HALT.** Confirmed. In `halt()`, with IME set and an interrupt pending,
+  SameBoy does `pc--`. The dispatch then pushes HALT itself, so the handler returns
+  to HALT. The plan's HALT+1 is wrong, and the phase 4 fix should push HALT.
+- **HALT bug.** Confirmed. IME clear and `IE & IF != 0` at HALT sets `halt_bug`.
+- **STOP padding byte.** Confirmed model (b). The padding byte is read only when no
+  interrupt is pending.
+- **STOP and JOYP.** Confirmed. A selected JOYP line low exits STOP at once, with no
+  DIV reset and no padding read. Our code does reset DIV on this path, so phase 4
+  must skip the reset when `exit_by_joyp` is set.
+- **STOP resets DIV.** Confirmed for the non-JOYP path (`enter_stop_mode` writes DIV).
+- **Speed-switch stall.** Still open. SameBoy sets `speed_switch_halt_countdown` to
+  0x20008 in `timing.c`, but the unit is not clear from the source alone, and Pan
+  Docs' ~2050 M-cycles does not obviously match it. Settle it against a test ROM
+  before implementing.
+- **Blargg `interrupt_time` and `halt_bug`.** Both report on screen and pass. They
+  are now wired as golden-screen tests in `core/tests/blargg_screen.rs`, so they
+  are no longer blockers for phase 4.
