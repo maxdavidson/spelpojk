@@ -170,10 +170,10 @@ mod halt_bug {
       &mut cartridge,
       &mut mem,
     )
-    .logging_reads(&log);
+    .logging(&log);
     cpu.tick(&mut bus);
     drop(bus);
-    (cpu, log.into_inner())
+    (cpu, log.into_inner().into_iter().map(|a| a.addr).collect())
   }
 
   /// The bugged fetch reads the opcode once and then nothing else for a

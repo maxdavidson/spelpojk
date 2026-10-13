@@ -713,14 +713,21 @@ impl Memory {
   }
 }
 
-#[cfg(test)]
 impl Memory {
-  /// IF as the CPU sees it. Tests only; production reaches IF through
-  /// the memory map or [`Memory::request_interrupt`].
+  /// IE, read without a bus access. The micro-op executor's interrupt checks
+  /// use it; the legacy path reads IE through the bus.
+  pub(crate) fn interrupt_enable(&self) -> u8 {
+    self.ie
+  }
+
+  /// IF, read without a bus access (see [`Memory::interrupt_enable`]).
   pub(crate) fn interrupt_flags(&self) -> u8 {
     self.io[0x0F]
   }
+}
 
+#[cfg(test)]
+impl Memory {
   /// Clear IF. Tests only; the HALT path observes IF through the map.
   pub(crate) fn clear_interrupts(&mut self) {
     self.io[0x0F] = 0;

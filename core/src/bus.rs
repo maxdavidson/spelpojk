@@ -20,7 +20,19 @@ use crate::memory::{Memory, reg};
 use crate::serial::Serial;
 use crate::timer::Timer;
 #[cfg(test)]
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+
+/// One access the CPU made through the bus, for the micro-op oracle tests.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Access {
+  /// M-cycle the access belongs to, as the executor reports it. The legacy
+  /// path reports 0, because it has no M-cycle positions.
+  pub(crate) m: u32,
+  pub(crate) write: bool,
+  pub(crate) addr: u16,
+  pub(crate) value: u8,
+}
 
 /// Borrowed view of every addressable device, threaded through CPU
 /// execution. Built fresh for each phase from the engine's owned
@@ -32,9 +44,12 @@ pub(crate) struct Bus<'a> {
   serial: &'a mut Serial,
   cartridge: &'a mut Cartridge,
   mem: &'a mut Memory,
-  /// Every address read through the bus, when a test has asked for them.
+  /// Every access through the bus, when a test has asked for them.
   #[cfg(test)]
-  reads: Option<&'a RefCell<Vec<u16>>>,
+  log: Option<&'a RefCell<Vec<Access>>>,
+  /// M-cycle that the next access belongs to (see `set_m_cycle`).
+  #[cfg(test)]
+  m_cycle: Cell<u32>,
 }
 
 impl<'a> Bus<'a> {
@@ -55,15 +70,17 @@ impl<'a> Bus<'a> {
       cartridge,
       mem,
       #[cfg(test)]
-      reads: None,
+      log: None,
+      #[cfg(test)]
+      m_cycle: Cell::new(0),
     }
   }
 
-  /// Record every read through the bus into `log`, so a test can check
-  /// which bytes a CPU step touches.
+  /// Record every access through the bus into `log`, so a test can check
+  /// which bytes a CPU step touches, and in what order.
   #[cfg(test)]
-  pub(crate) fn logging_reads(mut self, log: &'a RefCell<Vec<u16>>) -> Self {
-    self.reads = Some(log);
+  pub(crate) fn logging(mut self, log: &'a RefCell<Vec<Access>>) -> Self {
+    self.log = Some(log);
     self
   }
 }
@@ -81,6 +98,36 @@ impl Bus<'_> {
     self.mem
   }
 
+  /// Name the M-cycle the next access belongs to. Only the tests record it.
+  #[cfg(test)]
+  pub(crate) fn set_m_cycle(&self, m: u32) {
+    self.m_cycle.set(m);
+  }
+
+  /// Release builds keep no M-cycle record, so this does nothing there.
+  #[cfg(not(test))]
+  pub(crate) fn set_m_cycle(&self, _m: u32) {}
+
+  /// Whether IE & IF has a bit set, read without a bus access. The micro-op
+  /// executor uses it for the STOP and HALT checks; the legacy path reads the
+  /// same two registers through the bus.
+  pub(crate) fn irq_pending_untraced(&self) -> bool {
+    self.mem.interrupt_enable() & self.mem.interrupt_flags() & 0x1F != 0
+  }
+
+  /// Append to the access log, if a test asked for one.
+  #[cfg(test)]
+  fn record(&self, write: bool, addr: u16, value: u8) {
+    if let Some(log) = self.log {
+      log.borrow_mut().push(Access {
+        m: self.m_cycle.get(),
+        write,
+        addr,
+        value,
+      });
+    }
+  }
+
   /// KEY1 speed switch, applied at STOP (see `Memory::perform_speed_switch`).
   pub(crate) fn perform_speed_switch(&mut self) {
     self.mem.perform_speed_switch();
@@ -92,10 +139,13 @@ impl Bus<'_> {
   }
 
   pub fn read(&self, address: u16) -> u8 {
+    let value = self.read_device(address);
     #[cfg(test)]
-    if let Some(log) = self.reads {
-      log.borrow_mut().push(address);
-    }
+    self.record(false, address, value);
+    value
+  }
+
+  fn read_device(&self, address: u16) -> u8 {
     match address {
       // Cartridge ROM
       0x0000..=0x7FFF => self.cartridge.read_rom(address),
@@ -149,6 +199,8 @@ impl Bus<'_> {
   }
 
   pub fn write(&mut self, address: u16, value: u8) {
+    #[cfg(test)]
+    self.record(true, address, value);
     match address {
       // Cartridge ROM (mapper registers)
       0x0000..=0x7FFF => self.cartridge.write_rom(address, value),

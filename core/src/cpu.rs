@@ -22,6 +22,9 @@ mod exec;
 mod flow;
 mod interrupts;
 mod micro;
+mod step;
+#[cfg(test)]
+mod step_tests;
 mod regs;
 #[cfg(test)]
 mod tests;

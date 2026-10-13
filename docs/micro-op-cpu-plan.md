@@ -231,7 +231,7 @@ enum MicroOp {
    cross-checked against two independent sources (gbctr and SameBoy), not
    against `mem_timing2`, which only runs after phase 3. The table file cites each
    entry's source and its cost.
-2. **Parallel executor.** Add `CPU::step` alongside `tick`. Oracle has two parts:
+2. **Parallel executor. Done** (`core/src/cpu/step.rs`, oracle in `cpu/step_tests.rs`). `CPU::step` walks the tables, one M-cycle per table entry, and `commit` does the register and flag work with no bus access. The oracle checks 498 opcodes (CB and base, less HALT, STOP, the undefined opcodes and BASE 0xCB) at 24 random states each: same accesses, values and order as `tick` (with the IF/IE poll filtered), same M-cycle count, same registers, flags, PC, SP and WRAM, and each access in the M-cycle its expected trace gives. OAM DMA is kept out of the random operands rather than filtered. HALT, STOP and dispatch still run through `tick` until phase 3 and 4. Add `CPU::step` alongside `tick`. Oracle has two parts:
    - **Ordered bus-access sequence**: (kind, address, value) in order, compared
      against the legacy `tick` trace recorded by the same instrumented Bus. Legacy
      has no M-cycle index, so this part cannot check timing.
