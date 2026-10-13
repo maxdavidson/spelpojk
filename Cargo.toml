@@ -57,7 +57,7 @@ opt-level = "s"
 # wasm -- so they are for local debugging only and are never shipped. Both the
 # artefacts land in `web/src/wasm`, which is gitignored.
 [profile.wasm-debug]
-inherits = "release"
+inherits = "dev"
 debug = 2
 split-debuginfo = "off"
 strip = "none"
