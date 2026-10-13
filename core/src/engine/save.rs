@@ -7,6 +7,8 @@ use super::*;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SaveState {
+  /// Global header checksum of the ROM the state was taken from.
+  rom: u16,
   cpu: CpuSaveState,
   ppu: PpuSaveState,
   timer: TimerSaveState,
@@ -70,6 +72,19 @@ pub enum SaveStateError {
     /// Bytes past the end of the decoded state.
     extra: usize,
   },
+  /// The state was taken from a cartridge with a different ROM image.
+  #[error(
+    "save state is for ROM {found:#06X}, this engine runs ROM {expected:#06X}"
+  )]
+  RomMismatch {
+    /// ROM identity the state was taken from (global header checksum).
+    found: u16,
+    /// ROM identity of the engine being restored.
+    expected: u16,
+  },
+  /// The state's cartridge mapper is not the one this cartridge uses.
+  #[error("save state was taken with a different cartridge mapper")]
+  MapperMismatch,
   /// The state was taken from an engine in a different hardware mode.
   #[error("save state is for {found:?} hardware, this engine is {expected:?}")]
   ModeMismatch {
@@ -97,7 +112,7 @@ pub enum SaveStateError {
 /// particular lets a corrupt or truncated blob be rejected before the
 /// decoder starts, rather than half-way through a struct.
 const SAVE_STATE_MAGIC: u32 = 0x5356_4156; // "SAVE"
-const SAVE_STATE_VERSION: u32 = 1;
+const SAVE_STATE_VERSION: u32 = 4;
 /// magic (4) + version (4) + body length (4).
 const ENVELOPE_LEN: usize = 12;
 
@@ -198,6 +213,7 @@ impl Engine {
     // which mapper implements it. Only the active one is Some, which is
     // what the restore below matches on.
     SaveState {
+      rom: self.cartridge.rom_identity(),
       cpu: self.cpu.snapshot(),
       ppu: self.ppu.snapshot(),
       timer: self.timer.snapshot(),
@@ -219,14 +235,23 @@ impl Engine {
   /// # Errors
   ///
   /// Returns [`SaveStateError::ModeMismatch`] for a snapshot from another
-  /// hardware mode, and [`SaveStateError::Invalid`] for a field whose value
-  /// or size this engine cannot restore. Every check runs before anything
-  /// is applied, so an error leaves the engine exactly as it was.
+  /// hardware mode, [`SaveStateError::RomMismatch`] for one from another ROM,
+  /// [`SaveStateError::MapperMismatch`] for one from another cartridge mapper,
+  /// and [`SaveStateError::Invalid`] for a field whose value or size this
+  /// engine cannot restore. Every check runs before anything is applied, so
+  /// an error leaves the engine exactly as it was.
   pub fn load_state(&mut self, state: SaveState) -> Result<(), SaveStateError> {
     if state.mode != self.mode {
       return Err(SaveStateError::ModeMismatch {
         found: state.mode,
         expected: self.mode,
+      });
+    }
+    let expected = self.cartridge.rom_identity();
+    if state.rom != expected {
+      return Err(SaveStateError::RomMismatch {
+        found: state.rom,
+        expected,
       });
     }
     self.ppu.check_snapshot(&state.ppu)?;
@@ -271,5 +296,47 @@ mod tests {
       SaveState::load_from_bytes(&buf),
       Err(SaveStateError::TrailingBytes { extra: 1 })
     ));
+  }
+
+  /// A 32 KiB ROM of the given cartridge type, with a valid header.
+  fn rom_of_type(cartridge_type: u8) -> Vec<u8> {
+    let mut rom = vec![0u8; 32 * 1024];
+    rom[0x0147] = cartridge_type;
+    crate::test_support::fix_header_checksum(&mut rom);
+    rom
+  }
+
+  #[test]
+  fn a_snapshot_from_another_mapper_is_refused() {
+    let mut plain = Engine::new(rom_of_type(0x00));
+    let mbc5 = Engine::new(rom_of_type(0x19));
+    assert!(matches!(
+      plain.load_state(mbc5.save_state()),
+      Err(SaveStateError::MapperMismatch)
+    ));
+  }
+
+  #[test]
+  fn a_snapshot_from_another_rom_is_refused() {
+    // The global checksum is not covered by the header checksum, so this
+    // changes the ROM's identity and nothing else.
+    let mut other_rom = rom_of_type(0x00);
+    other_rom[0x014F] = 1;
+    let mut other = Engine::new(other_rom);
+    let plain = Engine::new(rom_of_type(0x00));
+    assert!(matches!(
+      other.load_state(plain.save_state()),
+      Err(SaveStateError::RomMismatch { .. })
+    ));
+  }
+
+  #[test]
+  fn an_mbc2_cartridge_round_trips_through_bytes() {
+    let emu = Engine::new(rom_of_type(0x05));
+    let mut buf = Vec::new();
+    emu.save_state().save_into(&mut buf).expect("encode");
+    let state = SaveState::load_from_bytes(&buf).expect("decode");
+    let mut again = Engine::new(rom_of_type(0x05));
+    again.load_state(state).expect("same mapper and ROM");
   }
 }

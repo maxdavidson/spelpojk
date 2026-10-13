@@ -10,8 +10,12 @@ const RTC_SIZE: usize = 5;
 const RTC_DH_DAY_HIGH: u8 = 0x01;
 const RTC_DH_HALT: u8 = 0x40;
 const RTC_DH_CARRY: u8 = 0x80;
-/// Writable day-high bits: day high + halt. Carry is read-only here.
-const RTC_DH_WRITABLE: u8 = RTC_DH_DAY_HIGH | RTC_DH_HALT;
+/// Writable day-high bits. The carry bit is writable too: it stays set until
+/// software writes it back as 0 (Pan Docs "RTC Registers").
+const RTC_DH_WRITABLE: u8 = RTC_DH_DAY_HIGH | RTC_DH_HALT | RTC_DH_CARRY;
+
+/// RAM bank size: 8 KiB.
+const RAM_BANK_LEN: usize = 0x2000;
 
 pub struct Mbc3 {
   rom_bank: u8,
@@ -29,8 +33,8 @@ pub struct Mbc3 {
   /// Wall-clock time the live registers were last brought up to date,
   /// in `clock` seconds. `None` until the first latch or RTC write.
   rtc_base_secs: Option<u32>,
-  /// Time source for RTC ticking. System clock natively, frozen on
-  /// wasm32 (no OS clock), injectable by hosts and tests.
+  /// Time source for RTC ticking. Frozen by default, so tests are
+  /// deterministic; frontends inject a real clock through `Engine::set_clock`.
   clock: Box<dyn RealTimeClock>,
 }
 
@@ -115,14 +119,18 @@ impl Mbc3 {
     self.rtc[4] = high | u8::try_from((day >> 8) & 1).unwrap_or(0);
   }
 
-  /// RAM byte index, or `None` when RAM/RTC access is disabled.
-  fn ram_index(&self, offset: u16) -> Option<usize> {
+  /// RAM byte index, or `None` when RAM/RTC access is disabled. The bank
+  /// is masked to the banks this cartridge has, so a cart with less RAM
+  /// mirrors its banks.
+  fn ram_index(&self, offset: u16, ram_len: usize) -> Option<usize> {
     if !self.ram_enabled || self.rtc_select.is_some() {
       return None;
     }
-    Some(
-      ((u32::from(self.ram_bank) << 13) | u32::from(offset & 0x1FFF)) as usize,
-    )
+    let banks = u32::try_from((ram_len / RAM_BANK_LEN).max(1))
+      .unwrap_or(1)
+      .next_power_of_two();
+    let bank = u32::from(self.ram_bank) & (banks - 1);
+    Some(((bank << 13) | u32::from(offset & 0x1FFF)) as usize)
   }
 }
 
@@ -134,7 +142,11 @@ impl Mapper for Mbc3 {
     } else {
       (self.bank() << 14) + (addr - 0x4000)
     };
-    rom.get(index as usize).copied().unwrap_or(0xFF)
+    // Unconnected ROM address lines mirror a bank past the end of the image.
+    match rom.len() {
+      0 => 0xFF,
+      len => rom[index as usize % len],
+    }
   }
 
   fn read_ram(&self, ram: &[u8], offset: u16) -> u8 {
@@ -144,7 +156,7 @@ impl Mapper for Mbc3 {
     if let Some(reg) = self.rtc_select {
       return self.rtc_latched[(reg - 0x08) as usize];
     }
-    match self.ram_index(offset) {
+    match self.ram_index(offset, ram.len()) {
       Some(i) => ram.get(i).copied().unwrap_or(0xFF),
       None => 0xFF,
     }
@@ -200,15 +212,17 @@ impl Mapper for Mbc3 {
       // and halt bits are writable). Rebase the wall clock so the
       // next tick advances from the written time.
       let i = (reg - 0x08) as usize;
-      self.rtc[i] = if reg == 0x0C {
-        (self.rtc[i] & RTC_DH_CARRY) | (value & RTC_DH_WRITABLE)
-      } else {
-        value
+      self.rtc[i] = match reg {
+        // Seconds and minutes are 6 bits, hours 5 bits; day low is all 8.
+        0x08 | 0x09 => value & 0x3F,
+        0x0A => value & 0x1F,
+        0x0B => value,
+        _ => value & RTC_DH_WRITABLE,
       };
       self.rtc_base_secs = Some(self.clock.current_seconds());
       return;
     }
-    if let Some(i) = self.ram_index(offset)
+    if let Some(i) = self.ram_index(offset, ram.len())
       && let Some(slot) = ram.get_mut(i)
     {
       *slot = value;
@@ -480,6 +494,60 @@ mod tests {
     assert_eq!(m.read_ram(&ram, 0x0000), 0x00); // latched minutes
     m.write_rom(0x4000, 0x02);
     assert_eq!(m.read_ram(&ram, 0x0000), 0x77);
+  }
+
+  /// The carry bit is set by overflow and cleared by writing 0 to it.
+  #[test]
+  fn day_carry_can_be_cleared() {
+    let mut ram = vec![0u8; 0x8000];
+    let mut m = mbc();
+    m.write_rom(0x0000, 0x0A);
+    m.write_rom(0x4000, 0x0C); // day-high register
+    m.write_ram(&mut ram, 0x0000, 0x80);
+    latch(&mut m);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x80);
+    m.write_ram(&mut ram, 0x0000, 0x00);
+    latch(&mut m);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x00);
+  }
+
+  /// Seconds and minutes keep 6 bits, hours 5.
+  #[test]
+  fn rtc_registers_keep_their_width() {
+    let mut ram = vec![0u8; 0x8000];
+    let mut m = mbc();
+    m.write_rom(0x0000, 0x0A);
+    for (register, written, kept) in
+      [(0x08u8, 0xFF, 0x3F), (0x09, 0xFF, 0x3F), (0x0A, 0xFF, 0x1F)]
+    {
+      m.write_rom(0x4000, register);
+      m.write_ram(&mut ram, 0x0000, written);
+      latch(&mut m);
+      assert_eq!(m.read_ram(&ram, 0x0000), kept, "register {register:#04X}");
+    }
+  }
+
+  /// Only the banks the cart has are reachable: an 8 KiB cart answers
+  /// every RAM bank from its one bank.
+  #[test]
+  fn ram_banks_mirror_on_a_small_cart() {
+    let mut ram = vec![0u8; 0x2000];
+    let mut m = mbc();
+    m.write_rom(0x0000, 0x0A);
+    m.write_rom(0x4000, 0x03);
+    m.write_ram(&mut ram, 0x0000, 0x5A);
+    assert_eq!(ram[0], 0x5A);
+    m.write_rom(0x4000, 0x00);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x5A);
+  }
+
+  /// A ROM bank past the end of the image mirrors onto it.
+  #[test]
+  fn rom_bank_past_the_image_mirrors() {
+    let rom = test_rom();
+    let mut m = mbc();
+    m.write_rom(0x2000, 0x05); // bank 5 of a 4-bank image: wraps to bank 1
+    assert_eq!(m.read_rom(&rom, 0x4000), rom[0x4000]);
   }
 }
 

@@ -45,8 +45,14 @@ impl Cartridge {
   ) -> Result<Self, CartridgeError> {
     let rom = rom.into();
     let header = CartridgeHeader::try_new(&rom)?;
-    let ram = vec![0u8; RAM_BANK_SIZE * header.ram_banks()?].into_boxed_slice();
-    let mapper = AnyMapper::try_new(header.mapper_type()?)?;
+    let mapper_type = header.mapper_type()?;
+    // MBC2 has its RAM on the chip, so its header declares none.
+    let ram_len = match mapper_type {
+      MapperType::MBC2 => MBC2_RAM_LEN,
+      _ => RAM_BANK_SIZE * header.ram_banks()?,
+    };
+    let ram = vec![0u8; ram_len].into_boxed_slice();
+    let mapper = AnyMapper::try_new(mapper_type)?;
 
     Ok(Self {
       rom,
@@ -188,33 +194,37 @@ impl Cartridge {
     &self.ram
   }
 
-  /// Snapshot of battery RAM and the mapper registers. The live mapper state
-  /// is tagged by which mapper implements it; only the active one is `Some`.
+  /// Snapshot of battery RAM and the mapper registers.
   pub(crate) fn snapshot(&self) -> CartridgeSaveState {
-    let (mbc1, mbc3, mbc5) = match self.mapper.save_state() {
-      MapperSaveState::None => (None, None, None),
-      MapperSaveState::Mbc1(s) => (Some(s), None, None),
-      MapperSaveState::Mbc3(s) => (None, Some(s), None),
-      MapperSaveState::Mbc5(s) => (None, None, Some(s)),
-    };
     CartridgeSaveState {
       ram: self.ram().into(),
-      mbc1,
-      mbc3,
-      mbc5,
+      mapper: self.mapper.save_state(),
     }
   }
 
-  /// Check a snapshot's mapper registers before any are applied. RAM is not
-  /// checked: [`Cartridge::restore`] resizes it to this cartridge's size.
-  pub(crate) fn check_snapshot(&self, state: &CartridgeSaveState) -> Result<(), SaveStateError> {
-    self.mapper.check_state(&MapperSaveState::from(state))
+  /// Check a snapshot before any of it is applied. A snapshot from another
+  /// mapper is refused, since its registers would be dropped silently. RAM
+  /// is not checked: [`Cartridge::restore`] resizes it to this cartridge's
+  /// size.
+  pub(crate) fn check_snapshot(
+    &self,
+    state: &CartridgeSaveState,
+  ) -> Result<(), SaveStateError> {
+    if !self.mapper.accepts(&state.mapper) {
+      return Err(SaveStateError::MapperMismatch);
+    }
+    self.mapper.check_state(&state.mapper)
   }
 
   /// Restore a snapshot taken by [`Cartridge::snapshot`].
   pub(crate) fn restore_snapshot(&mut self, state: &CartridgeSaveState) {
-    let mapper = MapperSaveState::from(state);
-    self.restore(&state.ram, &mapper);
+    self.restore(&state.ram, &state.mapper);
+  }
+
+  /// Identity of the ROM image: its global header checksum. A save state
+  /// records it, so one is not loaded into a different game.
+  pub(crate) fn rom_identity(&self) -> u16 {
+    u16::from_be_bytes([self.rom[0x014E], self.rom[0x014F]])
   }
 
   /// Restore battery RAM and the mapper registers.
@@ -241,21 +251,6 @@ impl Cartridge {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CartridgeSaveState {
   ram: Box<[u8]>,
-  mbc1: Option<Mbc1SaveState>,
-  mbc3: Option<Mbc3SaveState>,
-  mbc5: Option<Mbc5SaveState>,
-}
-
-/// The tagged mapper state carried by a cartridge snapshot: exactly one of
-/// the three mapper variants is `Some`, whichever mapper the cartridge was
-/// using when the snapshot was taken.
-impl From<&CartridgeSaveState> for MapperSaveState {
-  fn from(c: &CartridgeSaveState) -> Self {
-    match (&c.mbc1, &c.mbc3, &c.mbc5) {
-      (Some(s), None, None) => MapperSaveState::Mbc1(s.clone()),
-      (None, Some(s), None) => MapperSaveState::Mbc3(s.clone()),
-      (None, None, Some(s)) => MapperSaveState::Mbc5(s.clone()),
-      _ => MapperSaveState::None,
-    }
-  }
+  /// Tagged by the mapper the cartridge was using when the snapshot was taken.
+  mapper: MapperSaveState,
 }

@@ -55,7 +55,7 @@ fn hram_to_oam_tail() {
 }
 
 #[test]
-fn dma_register_reads_ff_and_restarts() {
+fn dma_register_reads_back_the_last_write_and_restarts() {
   let mut emu = Engine::new(base_rom());
   for i in 0..0xA0u16 {
     emu.write(0xC000 + i, 0x11);
@@ -63,10 +63,10 @@ fn dma_register_reads_ff_and_restarts() {
   }
   emu.write(0xFF46, 0xC0);
   assert_eq!(emu.read(0xFE00), 0x11);
-  // $FF46 is write-only.
-  assert_eq!(emu.read(0xFF46), 0xFF);
+  // The register reads back the page last written (Mooneye oam_dma/reg_read).
+  assert_eq!(emu.read(0xFF46), 0xC0);
   // A second write restarts the transfer from the new page.
   emu.write(0xFF46, 0xC1);
   assert_eq!(emu.read(0xFE00), 0x22);
-  assert_eq!(emu.read(0xFF46), 0xFF);
+  assert_eq!(emu.read(0xFF46), 0xC1);
 }

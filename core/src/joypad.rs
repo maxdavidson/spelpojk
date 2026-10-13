@@ -40,12 +40,11 @@ impl Joypad {
   pub fn new() -> Self {
     Self {
       pressed: 0,
-      // Powers up with NEITHER group selected (both select bits set),
-      // so an untouched joypad reads $FF — not $CF, the directions-only
-      // read, nor $0F, the buttons-only one. Pan Docs $FF00: "If
-      // neither buttons nor d-pad is selected ($30 was written), then
-      // the low nibble reads $F (all buttons released)."
-      select: 0x30,
+      // Powers up with BOTH groups selected ($00 written, as the boot ROM
+      // leaves it), so an untouched joypad reads $CF with nothing held. That
+      // is the DMG post-boot value (Pan Docs "Power Up Sequence"); the CGB
+      // value is not checked here.
+      select: 0x00,
       last_output: 0x0F,
     }
   }
@@ -158,6 +157,12 @@ mod tests {
   }
 
   #[test]
+  fn powers_up_reading_cf() {
+    let (joy, _) = joypad();
+    assert_eq!(joy.read(0xFF00), 0xCF);
+  }
+
+  #[test]
   fn idle_reads_all_ones() {
     let (mut joy, mut mem) = joypad();
     for select in [0x30u8, 0x20, 0x10, 0x00] {
@@ -219,7 +224,8 @@ mod tests {
   #[test]
   fn select_write_edge_requests_interrupt() {
     let (mut joy, mut mem) = joypad();
-    joy.set_pressed(Button::A, true, &mut mem); // nothing selected: silent
+    joy.write(0x30, &mut mem); // nothing selected
+    joy.set_pressed(Button::A, true, &mut mem); // silent
     assert_eq!(mem.interrupt_flags() & 0x10, 0);
     joy.write(0x10, &mut mem); // selecting the held button's group falls
     assert_eq!(mem.interrupt_flags() & 0x10, 0x10);

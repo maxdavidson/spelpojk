@@ -96,8 +96,8 @@ fn a_newer_version_is_refused() {
   let emu = engine();
   let mut buf = Vec::new();
   emu.save_state().save_into(&mut buf).expect("encode");
-  // Version 1 is the only one this writes; anything else must be refused.
-  buf[4] = 2;
+  // Only the current version is written; the one after it must be refused.
+  buf[4] += 1;
   assert!(matches!(
     SaveState::load_from_bytes(&buf),
     Err(SaveStateError::UnsupportedVersion { .. })

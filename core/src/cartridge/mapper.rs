@@ -9,18 +9,22 @@ use thiserror::Error;
 pub const RTC_FOOTER_LEN: usize = 48;
 
 mod mbc1;
+mod mbc2;
 mod mbc3;
 mod mbc5;
 mod none;
 
 use mbc1::Mbc1;
+use mbc2::Mbc2;
 use mbc3::Mbc3;
 use mbc5::Mbc5;
 use none::NoneMapper;
 
 pub use mbc1::Mbc1SaveState;
+pub use mbc2::Mbc2SaveState;
 pub use mbc3::Mbc3SaveState;
 pub use mbc5::Mbc5SaveState;
+pub use mbc2::RAM_LEN as MBC2_RAM_LEN;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapperType {
@@ -82,6 +86,8 @@ pub enum MapperSaveState {
   Mbc1(Mbc1SaveState),
   Mbc3(Mbc3SaveState),
   Mbc5(Mbc5SaveState),
+  // Appended, not inserted: serde encodes variants by position.
+  Mbc2(Mbc2SaveState),
 }
 
 #[enum_dispatch(AnyMapper)]
@@ -140,6 +146,7 @@ pub enum AnyMapper {
   Mbc1,
   Mbc3,
   Mbc5,
+  Mbc2,
 }
 
 #[derive(Error, Debug)]
@@ -149,6 +156,19 @@ pub enum MapperError {
 }
 
 impl AnyMapper {
+  /// Whether a snapshot's mapper state is this mapper's own kind. Restoring
+  /// another mapper's state would drop its registers without a sign.
+  pub fn accepts(&self, state: &MapperSaveState) -> bool {
+    matches!(
+      (self, state),
+      (AnyMapper::NoneMapper(_), MapperSaveState::None)
+        | (AnyMapper::Mbc1(_), MapperSaveState::Mbc1(_))
+        | (AnyMapper::Mbc2(_), MapperSaveState::Mbc2(_))
+        | (AnyMapper::Mbc3(_), MapperSaveState::Mbc3(_))
+        | (AnyMapper::Mbc5(_), MapperSaveState::Mbc5(_))
+    )
+  }
+
   /// Creates a mapper instance for the given mapper type.
   pub fn try_new(mapper_type: MapperType) -> Result<AnyMapper, MapperError> {
     match mapper_type {
@@ -156,6 +176,7 @@ impl AnyMapper {
       MapperType::MBC1 => Ok(Mbc1::default().into()),
       MapperType::MBC3 => Ok(Mbc3::default().into()),
       MapperType::MBC5 => Ok(Mbc5::default().into()),
+      MapperType::MBC2 => Ok(Mbc2::default().into()),
       mapper => Err(MapperError::NotImplemented { mapper }),
     }
   }

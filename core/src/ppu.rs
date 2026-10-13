@@ -204,7 +204,7 @@ impl PPU {
   /// The last complete frame: the buffer hosts present.
   ///
   /// Never read while it is being written, because it only swaps in at a
-  /// frame boundary (see [`Framebuffer::publish`]).
+  /// frame boundary (see [`Framebuffer::swap`]).
   pub fn completed_frame(&self) -> &[u16] {
     self.framebuffer.front()
   }
@@ -386,10 +386,11 @@ impl PPU {
       line: self.line,
       win_line: self.win_line,
       scanline_cycles: self.scanline_cycles,
-      // The published buffer, not the one being drawn into: a snapshot taken
-      // mid-frame would otherwise restore a torn half-frame, and the first
-      // VBlank after the restore would publish it as if it were whole.
+      // Both buffers: the published frame, and the frame being drawn into.
+      // A snapshot taken mid-frame needs the lines drawn so far, or the
+      // frame published after the restore would show stale lines at the top.
       framebuffer: self.framebuffer.front.clone(),
+      back: self.framebuffer.back.clone(),
       line_ids: self.line_ids.into(),
       line_prio: self.line_prio.into(),
       stat_irq_line: self.stat_irq_line,
@@ -398,15 +399,10 @@ impl PPU {
     }
   }
 
-  /// Restore timing and line-buffer state. The framebuffer is copied back
-  /// into the live buffer rather than swapped, so a restored state draws
-  /// over the same allocation the engine handed out.
-  ///
-  /// Both buffers are seeded from the snapshot. The one being drawn into is
-  /// deliberately *not* left mid-frame: it starts as the last complete
-  /// frame, so if the restore resumes at an arbitrary line, the lines the
-  /// PPU has not reached yet still show something whole until the next
-  /// `VBlank` swaps it out.
+  /// Restore timing and line-buffer state. Both framebuffers are copied back
+  /// into the live buffers rather than swapped, so a restored state draws
+  /// over the same allocations the engine handed out. The frame being drawn
+  /// into comes back mid-frame, as it was when the snapshot was taken.
   ///
   /// Check a snapshot against this PPU before any of it is applied: the
   /// line counters must be in range, and the buffers must be the sizes this
@@ -421,8 +417,11 @@ impl PPU {
     if state.scanline_cycles >= CYCLES_PER_SCANLINE {
       return Err(SaveStateError::Invalid { field: "ppu.scanline_cycles" });
     }
-    if state.framebuffer.len() != self.framebuffer.back.len() {
+    if state.framebuffer.len() != self.framebuffer.front.len() {
       return Err(SaveStateError::Invalid { field: "ppu.framebuffer" });
+    }
+    if state.back.len() != self.framebuffer.back.len() {
+      return Err(SaveStateError::Invalid { field: "ppu.back" });
     }
     if state.line_ids.len() != self.line_ids.len() {
       return Err(SaveStateError::Invalid { field: "ppu.line_ids" });
@@ -440,11 +439,11 @@ impl PPU {
     self.scanline_cycles = state.scanline_cycles;
     assert_eq!(
       self.framebuffer.back.len(),
-      state.framebuffer.len(),
+      state.back.len(),
       "PPU snapshot framebuffer length does not match the live one"
     );
-    self.framebuffer.back.copy_from_slice(&state.framebuffer);
     self.framebuffer.front.copy_from_slice(&state.framebuffer);
+    self.framebuffer.back.copy_from_slice(&state.back);
     self.line_ids.copy_from_slice(&state.line_ids);
     self.line_prio.copy_from_slice(&state.line_prio);
     self.stat_irq_line = state.stat_irq_line;
@@ -459,6 +458,7 @@ pub struct PpuSaveState {
   win_line: u8,
   scanline_cycles: u32,
   framebuffer: Box<[u16]>,
+  back: Box<[u16]>,
   line_ids: Box<[u8]>,
   line_prio: Box<[bool]>,
   stat_irq_line: bool,

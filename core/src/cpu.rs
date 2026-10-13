@@ -327,26 +327,23 @@ impl CPU {
     // it reports by neither serial nor cart-RAM (see its UNWIRED.md).
     let bugged = std::mem::replace(&mut self.halt_bug, false);
     let probe_len = Instruction::decode(op, [0, 0]).size();
-    let (o1, o2) = if bugged {
-      let o1 = bus.read(start_pc);
-      let o2 = if probe_len > 1 {
-        bus.read(start_pc.wrapping_add(1))
-      } else {
-        0
-      };
-      (o1, o2)
+    // Read only the operand bytes this instruction uses. The opcode is
+    // already read above, so the operands start at PC+1, or at PC itself on
+    // the bugged fetch (PC did not move).
+    let operand_pc = if bugged {
+      start_pc
     } else {
-      let o1 = if probe_len > 1 {
-        bus.read(start_pc.wrapping_add(1))
-      } else {
-        0
-      };
-      let o2 = if probe_len > 2 {
-        bus.read(start_pc.wrapping_add(2))
-      } else {
-        0
-      };
-      (o1, o2)
+      start_pc.wrapping_add(1)
+    };
+    let o1 = if probe_len > 1 {
+      bus.read(operand_pc)
+    } else {
+      0
+    };
+    let o2 = if probe_len > 2 {
+      bus.read(operand_pc.wrapping_add(1))
+    } else {
+      0
     };
     let instr = Instruction::decode(op, [o1, o2]);
 

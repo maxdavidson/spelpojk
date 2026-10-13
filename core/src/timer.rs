@@ -1,46 +1,69 @@
+use crate::SystemMode;
 use crate::interrupts::Interrupts;
+use crate::memory::Memory;
 use crate::time::TCycles;
 use std::debug_assert_matches;
 
 /// Game Boy timer: DIV, TIMA, TMA, TAC.
 ///
-/// DIV ($FF04) ticks at 16384 Hz (every 256 T-cycles at normal speed);
-/// any write resets it to zero. TIMA ($FF05) ticks at the TAC-selected
-/// rate while TAC bit 2 is set; on overflow ($FF -> 00) it reloads from
-/// TMA ($FF06) and raises the timer interrupt (IF bit 2).
+/// The timer is a 16-bit counter of CPU-clock T-cycles. DIV ($FF04) is its
+/// high byte, so DIV ticks at 16384 Hz (every 256 T-cycles at normal speed),
+/// and any write resets the whole counter. TIMA ($FF05) has no clock of its
+/// own: it increments on each falling edge of one bit of the counter, while
+/// TAC bit 2 is set (Pan Docs "Timer Obscure Behaviour"). On overflow
+/// ($FF -> 00) it holds $00 for one M-cycle, then loads TMA and raises the
+/// timer interrupt (IF bit 2).
 ///
-/// `cycles` is in CPU-clock T-cycles, not master-clock ones. Pan Docs
-/// "Timer and Divider Registers" clocks the timer from the CPU clock,
-/// so a CGB in double speed runs it twice as fast, and
-/// `Engine::tick_cycles` therefore hands us `t.cpu_scaled(speed)`:
-///   normal speed: 4.194304 MHz, one cycle is one master clock
-///   double speed: 8.388608 MHz, the caller pre-doubled the count
-/// The TAC rates below are the normal-speed frequencies; double speed
-/// doubles every one of them.
-///   TAC 00: 4096 Hz   (every 1024 T)
-///   TAC 01: 262144 Hz (every 16 T)
-///   TAC 10: 65536 Hz  (every 64 T)
-///   TAC 11: 16384 Hz  (every 256 T)
+/// `cycles` is in CPU-clock T-cycles, not master-clock ones, so a CGB in
+/// double speed runs the timer twice as fast. `Engine::tick_cycles` hands us
+/// `t.cpu_scaled(speed)`. TAC picks the counter bit (normal-speed rates):
+///   TAC 00: bit 9, 4096 Hz   (every 1024 T)
+///   TAC 01: bit 3, 262144 Hz (every 16 T)
+///   TAC 10: bit 5, 65536 Hz  (every 64 T)
+///   TAC 11: bit 7, 16384 Hz  (every 256 T)
 pub(crate) struct Timer {
-  div: u8,
+  /// The internal counter. DIV is its high byte.
+  counter: u16,
   tima: u8,
   tma: u8,
   tac: u8,
-  /// Fractional cycle count toward the next DIV increment.
-  div_cycles: u32,
-  /// Fractional cycle count toward the next TIMA increment.
-  tima_cycles: u32,
+  overflow: Overflow,
 }
 
+/// Where TIMA is in an overflow.
+#[derive(
+  Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize,
+)]
+enum Overflow {
+  Idle,
+  /// TIMA reads $00. The reload lands in `remaining` T-cycles.
+  Pending {
+    remaining: u8,
+  },
+  /// TIMA has just been loaded from TMA. Writes to TIMA are ignored for
+  /// `remaining` T-cycles (the reload M-cycle).
+  Reloaded {
+    remaining: u8,
+  },
+}
+
+/// The overflow reload is one M-cycle late (Pan Docs "Timer Overflow Behavior").
+const RELOAD_DELAY: u8 = 4;
+
 impl Timer {
-  pub fn new() -> Self {
+  pub fn new_in_mode(mode: SystemMode) -> Self {
+    // DMG's counter is left at $ABCC after the boot ROM, so DIV reads $AB.
+    // The CGB value is not checked, so it starts at zero.
+    let counter = match mode {
+      SystemMode::Dmg => 0xABCC,
+      SystemMode::Cgb => 0,
+    };
     Self {
-      div: 0,
+      counter,
       tima: 0,
       tma: 0,
       tac: 0,
-      div_cycles: 0,
-      tima_cycles: 0,
+      overflow: Overflow::Idle,
     }
   }
 
@@ -52,7 +75,7 @@ impl Timer {
     );
 
     match address {
-      0xFF04 => self.div,
+      0xFF04 => (self.counter >> 8) as u8,
       0xFF05 => self.tima,
       0xFF06 => self.tma,
       // TAC: only bits 2-0 exist; bits 7-3 read 1 (Mooneye
@@ -72,130 +95,279 @@ impl Timer {
     );
 
     match address {
-      // DIV: any write resets it (and its fractional counter). The bit
-      // worth spelling out is that the visible $FF04 byte is only the
-      // top half of the internal 16-bit counter, so a write clears the
-      // low bits as well — and with them the phase `div_cycles`
-      // carries, which is why the second store has to be here (Pan Docs
-      // "$FF04 — DIV").
-      //
-      // Not modelled: on hardware that reset can drag the selected
-      // counter bit from 1 to 0, which emits a spurious TIMA tick (Pan
-      // Docs "Timer obscure behaviour") and a spurious DIV-APU frame
-      // step. Nothing here watches an edge, so a DIV write only zeroes
-      // the visible byte.
+      // A DIV write resets the whole counter. If the selected bit was high,
+      // clearing it is a falling edge, which ticks TIMA (Pan Docs "Timer
+      // Obscure Behaviour").
       0xFF04 => {
-        self.div = 0;
-        self.div_cycles = 0;
+        let before = self.signal();
+        self.counter = 0;
+        if before {
+          self.increment_tima();
+        }
       }
-      0xFF05 => {
-        self.tima = value;
-      }
+      0xFF05 => match self.overflow {
+        // A write while TIMA reads $00 cancels the reload and the interrupt.
+        Overflow::Pending { .. } => {
+          self.overflow = Overflow::Idle;
+          self.tima = value;
+        }
+        // A write in the reload M-cycle is ignored.
+        Overflow::Reloaded { .. } => {}
+        Overflow::Idle => self.tima = value,
+      },
       0xFF06 => {
         self.tma = value;
+        // A TMA write in the reload M-cycle is also copied into TIMA.
+        if matches!(self.overflow, Overflow::Reloaded { .. }) {
+          self.tima = value;
+        }
       }
       0xFF07 => {
         // Only the low 3 bits are stored; the rest read back as 1
-        // (see `read` above).
+        // (see `read` above). Changing the enable or the selected bit can
+        // drop the detector's input, which is a falling edge too.
+        let before = self.signal();
         self.tac = value & 0x07;
+        if before && !self.signal() {
+          self.increment_tima();
+        }
       }
       _ => {}
     }
   }
 
-  pub fn tick(&mut self, cycles: TCycles, mem: &mut crate::memory::Memory) {
-    let cycles = cycles.0;
-    // DIV always advances.
-    self.div_cycles += cycles;
-    while self.div_cycles >= 256 {
-      self.div_cycles -= 256;
-      self.div = self.div.wrapping_add(1);
-    }
-
-    // TIMA advances only while enabled (TAC bit 2).
-    //
-    // The enable gate is a deliberate divergence: hardware drives TIMA
-    // from a falling-edge detector watching the selected bit of the
-    // internal 16-bit counter, so clearing TAC bit 2 can still leave a
-    // tick in flight, and rewriting TAC so the selected bit drops
-    // fires one on the spot (Pan Docs "Timer obscure behaviour").
-    // Neither is modelled. The Mooneye acceptance/timer/
-    // tim0X_div_trigger family is what exposes it.
-    //
-    // `div_cycles` survives this early return while `tima_cycles` is
-    // zeroed: a modelling choice, not a documented hardware fact.
-    if self.tac & 0x04 == 0 {
-      self.tima_cycles = 0;
-      return;
-    }
-
-    // TAC clock-select table (Pan Docs "Timer and Divider Registers").
-    // Non-monotonic on purpose: 01 is the fastest setting and 00 the
-    // slowest, so a "natural" descending table is off by up to 64x
-    // (1024 T against 16 T) on one entry, and still passes every test
-    // that never selects TAC 01.
-    let interval = match self.tac & 0x03 {
-      0 => 1024,
-      1 => 16,
-      2 => 64,
-      _ => 256,
-    };
-
-    // TIMA overflow. Simplification: hardware takes an M-cycle over
-    // it, so the reload and the interrupt land a cycle late and an
-    // $FF05 read inside that cycle returns $00 (Pan Docs "Timer
-    // overflow behavior"). None of that M-cycle's corollaries are
-    // modelled either: a TIMA write during it cancels the reload and
-    // the interrupt, a TIMA write in the next cycle is ignored, and a
-    // TMA write during it is copied into TIMA (Mooneye acceptance/timer/
-    // tima_reload, tima_write_reloading, tma_write_reloading).
-    self.tima_cycles += cycles;
-    while self.tima_cycles >= interval {
-      self.tima_cycles -= interval;
-      if self.tima == 0xFF {
-        self.tima = self.tma; // reload TMA
-        mem.request_interrupt(Interrupts::TIMER);
-      } else {
-        self.tima += 1;
+  pub fn tick(&mut self, cycles: TCycles, mem: &mut Memory) {
+    // One T-cycle at a time: the counter, the falling edges and the reload
+    // delay all need T-cycle resolution. The cost is a few cheap steps per
+    // T-cycle, which is well inside a frame's budget.
+    for _ in 0..cycles.0 {
+      self.step_overflow(mem);
+      let before = self.signal();
+      self.counter = self.counter.wrapping_add(1);
+      if before && !self.signal() {
+        self.increment_tima();
       }
     }
+  }
+
+  /// The counter bit TAC selects.
+  fn selected_bit(&self) -> u16 {
+    match self.tac & 0x03 {
+      0 => 1 << 9,
+      1 => 1 << 3,
+      2 => 1 << 5,
+      _ => 1 << 7,
+    }
+  }
+
+  /// The falling-edge detector's input: TAC enable AND the selected bit.
+  fn signal(&self) -> bool {
+    self.tac & 0x04 != 0 && self.counter & self.selected_bit() != 0
+  }
+
+  /// One TIMA increment, from a falling edge. Overflow starts the reload.
+  fn increment_tima(&mut self) {
+    if self.tima == 0xFF {
+      self.tima = 0;
+      self.overflow = Overflow::Pending {
+        remaining: RELOAD_DELAY,
+      };
+    } else {
+      self.tima += 1;
+    }
+  }
+
+  /// Advance an overflow by one T-cycle. The reload lands when the delay
+  /// runs out and raises the interrupt. The reload window then lasts the
+  /// same delay.
+  fn step_overflow(&mut self, mem: &mut Memory) {
+    self.overflow = match self.overflow {
+      Overflow::Idle => Overflow::Idle,
+      Overflow::Pending { remaining: 1 } => {
+        self.tima = self.tma;
+        mem.request_interrupt(Interrupts::TIMER);
+        Overflow::Reloaded {
+          remaining: RELOAD_DELAY,
+        }
+      }
+      Overflow::Pending { remaining } => Overflow::Pending {
+        remaining: remaining - 1,
+      },
+      Overflow::Reloaded { remaining: 1 } => Overflow::Idle,
+      Overflow::Reloaded { remaining } => Overflow::Reloaded {
+        remaining: remaining - 1,
+      },
+    };
   }
 }
 
 impl Timer {
-  /// Snapshot the timer's visible registers and its fractional counters.
-  ///
-  /// The fractional counters matter: restoring the registers without the
-  /// phase would make the reload timing diverge within a frame of the
-  /// state it was taken from.
+  /// Snapshot the timer's registers and its counter. The counter matters:
+  /// restoring the registers without its phase would make the next overflow
+  /// land at a different T-cycle from the state it was taken from.
   pub(crate) fn snapshot(&self) -> TimerSaveState {
     TimerSaveState {
-      div: self.div,
+      counter: self.counter,
       tima: self.tima,
       tma: self.tma,
       tac: self.tac,
-      div_cycles: self.div_cycles,
-      tima_cycles: self.tima_cycles,
+      overflow: self.overflow,
     }
   }
 
   /// Restore the timer from a snapshot.
   pub(crate) fn restore(&mut self, state: &TimerSaveState) {
-    self.div = state.div;
+    self.counter = state.counter;
     self.tima = state.tima;
     self.tma = state.tma;
     self.tac = state.tac;
-    self.div_cycles = state.div_cycles;
-    self.tima_cycles = state.tima_cycles;
+    self.overflow = state.overflow;
+  }
+
+  /// Reset DIV as STOP does (Pan Docs "$FF04 — DIV").
+  pub(crate) fn reset_div(&mut self) {
+    self.write(0xFF04, 0);
   }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct TimerSaveState {
-  div: u8,
+  counter: u16,
   tima: u8,
   tma: u8,
   tac: u8,
-  div_cycles: u32,
-  tima_cycles: u32,
+  overflow: Overflow,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  /// A timer with its counter at zero and TAC set to `tac`.
+  fn timer(tac: u8) -> Timer {
+    Timer {
+      counter: 0,
+      tima: 0,
+      tma: 0,
+      tac,
+      overflow: Overflow::Idle,
+    }
+  }
+
+  #[test]
+  fn div_is_the_high_byte_of_the_counter() {
+    let mut mem = Memory::new();
+    let mut t = timer(0);
+    t.tick(TCycles(255), &mut mem);
+    assert_eq!(t.read(0xFF04), 0);
+    t.tick(TCycles(1), &mut mem);
+    assert_eq!(t.read(0xFF04), 1);
+  }
+
+  #[test]
+  fn tac_00_counts_every_1024_t_cycles() {
+    let mut mem = Memory::new();
+    let mut t = timer(0b100);
+    t.tick(TCycles(1023), &mut mem);
+    assert_eq!(t.read(0xFF05), 0);
+    t.tick(TCycles(1), &mut mem);
+    assert_eq!(t.read(0xFF05), 1);
+  }
+
+  #[test]
+  fn tac_01_counts_every_16_t_cycles() {
+    let mut mem = Memory::new();
+    let mut t = timer(0b101);
+    t.tick(TCycles(16), &mut mem);
+    assert_eq!(t.read(0xFF05), 1);
+    t.tick(TCycles(15), &mut mem);
+    assert_eq!(t.read(0xFF05), 1);
+  }
+
+  #[test]
+  fn timer_stops_while_disabled() {
+    let mut mem = Memory::new();
+    let mut t = timer(0b001);
+    t.tick(TCycles(4096), &mut mem);
+    assert_eq!(t.read(0xFF05), 0);
+  }
+
+  /// Clearing DIV while bit 3 is high (TAC 01) is a falling edge.
+  #[test]
+  fn div_write_ticks_tima_when_the_selected_bit_is_high() {
+    let mut mem = Memory::new();
+    let mut t = timer(0b101);
+    t.tick(TCycles(8), &mut mem);
+    t.write(0xFF04, 0);
+    assert_eq!(t.read(0xFF05), 1);
+  }
+
+  #[test]
+  fn div_write_does_not_tick_tima_when_the_selected_bit_is_low() {
+    let mut mem = Memory::new();
+    let mut t = timer(0b101);
+    t.tick(TCycles(4), &mut mem);
+    t.write(0xFF04, 0);
+    assert_eq!(t.read(0xFF05), 0);
+  }
+
+  /// Disabling TAC while the selected bit is high drops the detector's input.
+  #[test]
+  fn disabling_tac_ticks_tima_when_the_selected_bit_is_high() {
+    let mut mem = Memory::new();
+    let mut t = timer(0b101);
+    t.tick(TCycles(8), &mut mem);
+    t.write(0xFF07, 0b001);
+    assert_eq!(t.read(0xFF05), 1);
+  }
+
+  /// The reload lands one M-cycle after the overflow, and only then is the
+  /// interrupt raised.
+  #[test]
+  fn overflow_reloads_tma_one_m_cycle_late() {
+    let mut mem = Memory::new();
+    let mut t = timer(0b101);
+    t.tma = 0xAB;
+    t.tima = 0xFF;
+    t.tick(TCycles(16), &mut mem);
+    assert_eq!((t.read(0xFF05), mem.interrupt_flags() & 0x04), (0, 0));
+    t.tick(TCycles(3), &mut mem);
+    assert_eq!((t.read(0xFF05), mem.interrupt_flags() & 0x04), (0, 0));
+    t.tick(TCycles(1), &mut mem);
+    assert_eq!((t.read(0xFF05), mem.interrupt_flags() & 0x04), (0xAB, 0x04));
+  }
+
+  #[test]
+  fn tima_write_during_the_overflow_cycle_cancels_the_reload() {
+    let mut mem = Memory::new();
+    let mut t = timer(0b101);
+    t.tma = 0xAB;
+    t.tima = 0xFF;
+    t.tick(TCycles(16), &mut mem);
+    t.write(0xFF05, 0x42);
+    t.tick(TCycles(10), &mut mem);
+    assert_eq!((t.read(0xFF05), mem.interrupt_flags() & 0x04), (0x42, 0));
+  }
+
+  #[test]
+  fn tima_write_in_the_reload_cycle_is_ignored() {
+    let mut mem = Memory::new();
+    let mut t = timer(0b101);
+    t.tma = 0xAB;
+    t.tima = 0xFF;
+    t.tick(TCycles(20), &mut mem);
+    t.write(0xFF05, 0x11);
+    assert_eq!(t.read(0xFF05), 0xAB);
+  }
+
+  #[test]
+  fn tma_write_in_the_reload_cycle_is_copied_into_tima() {
+    let mut mem = Memory::new();
+    let mut t = timer(0b101);
+    t.tma = 0xAB;
+    t.tima = 0xFF;
+    t.tick(TCycles(20), &mut mem);
+    t.write(0xFF06, 0x77);
+    assert_eq!((t.read(0xFF05), t.read(0xFF06)), (0x77, 0x77));
+  }
 }

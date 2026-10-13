@@ -539,3 +539,22 @@ fn dmg_window_is_blank_when_bg_enable_is_clear() {
   let mut ppu = PPU::new();
   assert!(!ppu.render_window_line(0, &mem));
 }
+
+/// A snapshot taken partway through a frame carries the lines drawn so
+/// far, so the frame published after the restore matches the one an
+/// uninterrupted run publishes.
+#[test]
+fn a_mid_frame_snapshot_resumes_the_same_frame() {
+  let mut mem = checker_mem();
+  let mut ppu = PPU::new();
+  run_lines(&mut ppu, &mut mem, 70);
+  let state = ppu.snapshot();
+  run_lines(&mut ppu, &mut mem, 74);
+  let uninterrupted = ppu.completed_frame().to_vec();
+
+  let mut restored = PPU::new();
+  restored.check_snapshot(&state).expect("own snapshot");
+  restored.restore(&state);
+  run_lines(&mut restored, &mut mem, 74);
+  assert!(restored.completed_frame() == uninterrupted.as_slice());
+}

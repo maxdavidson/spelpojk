@@ -2,26 +2,26 @@ use crate::interrupts::Interrupts;
 use std::debug_assert_matches;
 
 impl Serial {
-  /// Snapshot the serial registers and the pending output queue.
+  /// Snapshot the serial registers, any transfer in flight, and the pending
+  /// output queue.
   pub(crate) fn snapshot(&self) -> SerialSaveState {
     SerialSaveState {
       sb: self.sb,
       sc: self.sc,
       output: self.output.clone(),
+      outgoing: self.outgoing,
+      remaining: self.remaining,
     }
   }
 
-  /// Restore the serial registers and output queue. Takes the state by value
-  /// so the output queue moves into the engine rather than being copied.
+  /// Restore the serial state. Takes the state by value so the output queue
+  /// moves into the engine rather than being copied.
   pub(crate) fn restore(&mut self, state: SerialSaveState) {
     self.sb = state.sb;
-    // A snapshot taken mid-transfer keeps SC bit 7 set, but the transfer's
-    // timer is not part of the snapshot. Drop the in-flight bit rather than
-    // leave a transfer that can never finish.
-    self.sc = state.sc & !0x80;
+    self.sc = state.sc;
     self.output = state.output;
-    self.outgoing = 0;
-    self.remaining = 0;
+    self.outgoing = state.outgoing;
+    self.remaining = state.remaining;
   }
 }
 
@@ -35,13 +35,42 @@ mod tests {
     s.tick(TCycles(TRANSFER_T_CYCLES), mem);
   }
 
+  /// A transfer in flight survives a snapshot: the restored serial finishes
+  /// it on the same T-cycle as the original, and raises the same interrupt.
+  #[test]
+  fn an_in_flight_transfer_survives_a_snapshot() {
+    let mut mem = crate::memory::Memory::new();
+    let mut s = Serial::new_in_mode(crate::SystemMode::Dmg);
+    s.write(0xFF01, 0x5A, &mut mem);
+    s.write(0xFF02, 0x81, &mut mem);
+    s.tick(TCycles(1000), &mut mem);
+    let mut restored = Serial::new_in_mode(crate::SystemMode::Dmg);
+    restored.restore(s.snapshot());
+    restored.tick(TCycles(TRANSFER_T_CYCLES - 1001), &mut mem);
+    assert_eq!(mem.interrupt_flags() & 0x08, 0, "one T-cycle still to go");
+    restored.tick(TCycles(1), &mut mem);
+    assert_eq!(mem.interrupt_flags() & 0x08, 0x08);
+    let mut out = Vec::new();
+    restored.take_output_into(&mut out);
+    assert_eq!(out, [0x5A]);
+  }
+
+  #[test]
+  fn power_up_sc_has_unused_bits_set() {
+    assert_eq!(Serial::new_in_mode(crate::SystemMode::Dmg).read(0xFF02), 0x7E);
+    assert_eq!(
+      Serial::new_in_mode(crate::SystemMode::Cgb).read(0xFF02),
+      0x7F
+    );
+  }
+
   /// SC read-back: unused bits 6-2 read 1 (`SameBoy` stores
   /// `value | (~0x83)`); on `DMG` the nonexistent fast-clock bit 1
   /// reads 1 as well.
   #[test]
   fn sc_readback_masks_unused_bits() {
     let mut mem = crate::memory::Memory::new(); // DMG
-    let mut s = Serial::new();
+    let mut s = Serial::new_in_mode(crate::SystemMode::Dmg);
     s.write(0xFF02, 0x00, &mut mem);
     assert_eq!(s.read(0xFF02), 0x7E);
     // Bit 7 reads set while the transfer is in flight, then clears.
@@ -50,7 +79,7 @@ mod tests {
     finish(&mut s, &mut mem);
     assert_eq!(s.read(0xFF02), 0x7F);
     let mut cgb = crate::memory::Memory::new_in_mode(crate::SystemMode::Cgb);
-    let mut s2 = Serial::new();
+    let mut s2 = Serial::new_in_mode(crate::SystemMode::Dmg);
     s2.write(0xFF02, 0x00, &mut cgb);
     assert_eq!(s2.read(0xFF02), 0x7C);
     s2.write(0xFF02, 0x03, &mut cgb);
@@ -63,7 +92,7 @@ mod tests {
   #[test]
   fn external_clock_transfer_stays_pending() {
     let mut mem = crate::memory::Memory::new();
-    let mut s = Serial::new();
+    let mut s = Serial::new_in_mode(crate::SystemMode::Dmg);
     s.write(0xFF01, 0x55, &mut mem);
     s.write(0xFF02, 0x80, &mut mem);
     s.tick(TCycles(10 * TRANSFER_T_CYCLES), &mut mem);
@@ -78,7 +107,7 @@ mod tests {
   #[test]
   fn drain_into_reuses_caller_buffer() {
     let mut mem = crate::memory::Memory::new();
-    let mut s = Serial::new();
+    let mut s = Serial::new_in_mode(crate::SystemMode::Dmg);
     s.write(0xFF01, 0x42, &mut mem);
     s.write(0xFF02, 0x81, &mut mem); // start transfer: captures SB
     finish(&mut s, &mut mem);
@@ -99,7 +128,7 @@ mod tests {
   #[test]
   fn transfer_completion_raises_serial_interrupt() {
     let mut mem = crate::memory::Memory::new();
-    let mut s = Serial::new();
+    let mut s = Serial::new_in_mode(crate::SystemMode::Dmg);
     assert_eq!(mem.interrupt_flags() & 0x08, 0, "no interrupt yet");
     s.write(0xFF01, 0x42, &mut mem);
     s.write(0xFF02, 0x81, &mut mem); // start transfer
@@ -132,7 +161,7 @@ mod tests {
   #[test]
   fn sb_receives_ff_with_no_partner() {
     let mut mem = crate::memory::Memory::new();
-    let mut s = Serial::new();
+    let mut s = Serial::new_in_mode(crate::SystemMode::Dmg);
     s.write(0xFF01, 0x55, &mut mem);
     s.write(0xFF02, 0x81, &mut mem);
     finish(&mut s, &mut mem);
@@ -161,10 +190,16 @@ pub(crate) struct Serial {
 const TRANSFER_T_CYCLES: u32 = 4096;
 
 impl Serial {
-  pub fn new() -> Self {
+  /// Serial as the boot ROM leaves it: SC is $7E on DMG and $7F on CGB
+  /// (Pan Docs "Power Up Sequence"), so the unused bits read 1 from power-on.
+  pub fn new_in_mode(mode: crate::SystemMode) -> Self {
+    let sc = match mode {
+      crate::SystemMode::Dmg => 0x7E,
+      crate::SystemMode::Cgb => 0x7F,
+    };
     Self {
       sb: 0,
-      sc: 0,
+      sc,
       output: Vec::new(),
       outgoing: 0,
       remaining: 0,
@@ -271,4 +306,6 @@ pub struct SerialSaveState {
   sb: u8,
   sc: u8,
   output: Vec<u8>,
+  outgoing: u8,
+  remaining: u32,
 }

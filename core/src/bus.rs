@@ -19,6 +19,8 @@ use crate::joypad::Joypad;
 use crate::memory::{Memory, reg};
 use crate::serial::Serial;
 use crate::timer::Timer;
+#[cfg(test)]
+use std::cell::RefCell;
 
 /// Borrowed view of every addressable device, threaded through CPU
 /// execution. Built fresh for each phase from the engine's owned
@@ -30,6 +32,9 @@ pub(crate) struct Bus<'a> {
   serial: &'a mut Serial,
   cartridge: &'a mut Cartridge,
   mem: &'a mut Memory,
+  /// Every address read through the bus, when a test has asked for them.
+  #[cfg(test)]
+  reads: Option<&'a RefCell<Vec<u16>>>,
 }
 
 impl<'a> Bus<'a> {
@@ -49,7 +54,17 @@ impl<'a> Bus<'a> {
       serial,
       cartridge,
       mem,
+      #[cfg(test)]
+      reads: None,
     }
+  }
+
+  /// Record every read through the bus into `log`, so a test can check
+  /// which bytes a CPU step touches.
+  #[cfg(test)]
+  pub(crate) fn logging_reads(mut self, log: &'a RefCell<Vec<u16>>) -> Self {
+    self.reads = Some(log);
+    self
   }
 }
 
@@ -71,7 +86,16 @@ impl Bus<'_> {
     self.mem.perform_speed_switch();
   }
 
+  /// DIV reset, applied at STOP (see `Timer::reset_div`).
+  pub(crate) fn reset_div(&mut self) {
+    self.timer.reset_div();
+  }
+
   pub fn read(&self, address: u16) -> u8 {
+    #[cfg(test)]
+    if let Some(log) = self.reads {
+      log.borrow_mut().push(address);
+    }
     match address {
       // Cartridge ROM
       0x0000..=0x7FFF => self.cartridge.read_rom(address),
@@ -165,7 +189,7 @@ impl Bus<'_> {
 
   /// OAM DMA transfer: copy 160 bytes from `page << 8` into OAM, reading
   /// the source through the bus so ROM, VRAM, WRAM, and HRAM all work as
-  /// sources. The register is write-only; reads return $FF.
+  /// sources. Reads return the last value written.
   ///
   /// Pan Docs "OAM DMA Transfer": the transfer takes 160 M-cycles
   /// (640 dots at normal speed), the source is $XX00-$XX9F with
@@ -190,14 +214,10 @@ impl Bus<'_> {
       let byte = self.read(base.wrapping_add(i));
       self.mem.set_oam(usize::from(i), byte);
     }
-    // NOT dead code, however much it looks it. $FF46 is write-only on
-    // hardware, so this write does not record state a game can observe
-    // — it *produces* the observable readback: `io[0x46]` is the byte
-    // the bus falls through to for a read of $FF46, and storing $FF
-    // there is the only way this model answers a read with $FF.
-    // Deleting it changes visible behaviour (the read would return
-    // whatever the general I/O array happened to hold).
-    self.mem.write(reg::OAM_DMA, 0xFF);
+    // $FF46 reads back the last value written (Mooneye
+    // acceptance/oam_dma/reg_read). The transfer does not keep the value,
+    // so it is stored in the I/O array, which is what a read of $FF46 returns.
+    self.mem.write(reg::OAM_DMA, page);
   }
 
   /// HDMA length/mode/start ($FF55). Lower seven bits set the transfer

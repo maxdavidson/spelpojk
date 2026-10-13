@@ -1,4 +1,5 @@
 use super::Mapper;
+use crate::engine::SaveStateError;
 
 /// One external RAM bank: 8 KiB.
 const RAM_BANK_LEN: usize = 0x2000;
@@ -49,7 +50,12 @@ impl Mapper for Mbc5 {
     } else {
       (self.rom_bank() << 14) + (addr - 0x4000)
     };
-    rom.get(index as usize).copied().unwrap_or(0xFF)
+    // The ROM address lines past the image are not connected, so a bank
+    // past the end mirrors onto the image (Pan Docs "MBC5").
+    match rom.len() {
+      0 => 0xFF,
+      len => rom[index as usize % len],
+    }
   }
 
   fn read_ram(&self, ram: &[u8], offset: u16) -> u8 {
@@ -114,6 +120,15 @@ impl Mapper for Mbc5 {
     })
   }
 
+  fn check_state(&self, state: &super::MapperSaveState) -> Result<(), SaveStateError> {
+    if let super::MapperSaveState::Mbc5(s) = state
+      && s.ram_bank > 0x0F
+    {
+      return Err(SaveStateError::Invalid { field: "mbc5.ram_bank" });
+    }
+    Ok(())
+  }
+
   fn load_state(&mut self, state: &super::MapperSaveState) {
     if let super::MapperSaveState::Mbc5(s) = state {
       self.rom_low = s.rom_low;
@@ -150,8 +165,8 @@ mod tests {
     let mut m = Mbc5::default();
     m.write_rom(0x2000, 0x03); // low = 3
     assert_eq!(m.read_rom(&rom, 0x4000), rom[0xC000]);
-    m.write_rom(0x3000, 0x01); // high bit: bank 0x103, out of range
-    assert_eq!(m.read_rom(&rom, 0x4000), 0xFF);
+    m.write_rom(0x3000, 0x01); // high bit: bank 0x103, past a 4-bank image
+    assert_eq!(m.read_rom(&rom, 0x4000), rom[0xC000], "wraps onto bank 3");
     m.write_rom(0x3000, 0x00); // clear: back to bank 3
     assert_eq!(m.read_rom(&rom, 0x4000), rom[0xC000]);
   }
@@ -216,6 +231,18 @@ mod tests {
     );
     m.write_ram(&mut ram, 0x0000, 0x11);
     assert_eq!(ram[0], 0x11, "writes must still land in bank 0");
+  }
+
+  #[test]
+  fn check_state_rejects_a_ram_bank_past_fifteen() {
+    let mut state = Mbc5::default().save_state();
+    if let super::super::MapperSaveState::Mbc5(s) = &mut state {
+      s.ram_bank = 0x10;
+    }
+    assert!(matches!(
+      Mbc5::default().check_state(&state),
+      Err(SaveStateError::Invalid { field: "mbc5.ram_bank" })
+    ));
   }
 }
 

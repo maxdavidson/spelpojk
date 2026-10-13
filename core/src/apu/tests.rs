@@ -32,8 +32,8 @@ fn harness() -> Harness {
   Harness {
     cartridge: test_cartridge(),
     apu: APU::new(SystemMode::Dmg),
-    timer: Timer::new(),
-    serial: Serial::new(),
+    timer: Timer::new_in_mode(SystemMode::Dmg),
+    serial: Serial::new_in_mode(crate::SystemMode::Dmg),
     joypad: Joypad::new(),
     mem: Memory::new(),
   }
@@ -61,8 +61,8 @@ fn power(bus: &mut Bus) {
 
 /// Trigger CH2 (no sweep) at ~440 Hz, volume 15, constant envelope,
 /// length off. Returns the mixed samples for one second.
-/// Ticks in small chunks so the timing model and synthesis co-evolve,
-/// exactly as the per-instruction engine ticks do.
+/// Ticks in 4096-T chunks (about 1 ms each); synthesis steps per T-cycle
+/// inside each chunk.
 fn square_440(bus: &mut Bus) -> Vec<i16> {
   bus.write(0xFF16, 0x80); // 50% duty
   bus.write(0xFF17, 0xF0); // vol 15, constant
@@ -74,7 +74,7 @@ fn square_440(bus: &mut Bus) -> Vec<i16> {
   bus.apu().take_samples()
 }
 
-/// Tick ~0.1 s in instruction-sized chunks.
+/// Tick ~0.1 s in 4096-T chunks.
 fn tick_tenth(bus: &mut Bus) {
   for _ in 0..103 {
     bus.apu().tick(TCycles(4096));
@@ -95,8 +95,8 @@ fn reg_index_is_const() {
 fn apu_register_readback_masks() {
   let mut cartridge = test_cartridge();
   let mut apu = APU::new(SystemMode::Dmg);
-  let mut timer = Timer::new();
-  let mut serial = Serial::new();
+  let mut timer = Timer::new_in_mode(SystemMode::Dmg);
+  let mut serial = Serial::new_in_mode(crate::SystemMode::Dmg);
   let mut joypad = Joypad::new();
   let mut mem = Memory::new();
   let mut bus = Bus::new(

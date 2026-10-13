@@ -27,16 +27,13 @@ impl CPU {
         }
         MCycles(1)
       }
-      // STOP: modelled here is only the CGB speed-switch handshake. STOP
-      // leaves IME alone (SameBoy's `stop()` never writes it, and Pan Docs
-      // lists no STOP effect on IME). Not modelled: DMG's DIV
-      // reset (Pan Docs "$FF04 — DIV": DIV "is reset when executing the
-      // `stop` instruction"), and the instruction's two-byte length
-      // (Pan Docs "Reducing Power Consumption" "Using the STOP
-      // instruction": "STOP is normally a 2-byte instruction where the
-      // second byte is ignored", so `Instruction::Stop` being 1 byte here
-      // is a simplification). Nor is stopping the CPU modelled, which on
-      // DMG is what the instruction actually does.
+      // STOP: modelled here are the two-byte length (the padding byte is
+      // consumed unless an interrupt is pending, see below) and the CGB
+      // speed-switch handshake. STOP leaves IME alone (SameBoy's `stop()`
+      // never writes it, and Pan Docs lists no STOP effect on IME). Not
+      // modelled: the JOYP exit from STOP, and the speed-switch stall. Nor
+      // is stopping the CPU modelled, which on DMG is what the instruction
+      // actually does.
       Instruction::Stop => {
         // Hardware STOP reads a padding byte after the opcode, and the
         // CPU consumes it, unless an interrupt is already pending when
@@ -48,6 +45,8 @@ impl CPU {
         if pending {
           self.pc = self.pc.wrapping_sub(1);
         }
+        // STOP resets DIV (Pan Docs "$FF04 — DIV").
+        bus.reset_div();
         // CGB speed-switch handshake: an armed KEY1 flips the CPU
         // clock here and disarms itself. DMG ignores it (KEY1 reads
         // $FF, so it can never be armed).

@@ -1,4 +1,8 @@
 use super::Mapper;
+use crate::engine::SaveStateError;
+
+/// One external RAM bank: 8 KiB.
+const RAM_BANK_LEN: usize = 0x2000;
 
 #[derive(Default)]
 pub struct Mbc1 {
@@ -44,16 +48,20 @@ impl Mbc1 {
   /// RAM byte index, or `None` when the RAM is disabled. In RAM mode
   /// the secondary register banks RAM; in ROM mode RAM is bank 0 (the
   /// AND-gate behaviour Pan Docs describes under "Banking Mode
-  /// Select").
-  fn ram_index(&self, offset: u16) -> Option<usize> {
+  /// Select"). The bank is masked to the banks this cartridge has, so an
+  /// 8 KiB cart answers every RAM bank from its one bank.
+  fn ram_index(&self, offset: u16, ram_len: usize) -> Option<usize> {
     if !self.ram_enabled {
       return None;
     }
-    let bank = if self.ram_mode {
+    let banks = u32::try_from((ram_len / RAM_BANK_LEN).max(1))
+      .unwrap_or(1)
+      .next_power_of_two();
+    let bank = (if self.ram_mode {
       u32::from(self.bank2)
     } else {
       0
-    };
+    }) & (banks - 1);
     Some(((bank << 13) | u32::from(offset & 0x1FFF)) as usize)
   }
 
@@ -90,7 +98,7 @@ impl Mapper for Mbc1 {
   }
 
   fn read_ram(&self, ram: &[u8], offset: u16) -> u8 {
-    match self.ram_index(offset) {
+    match self.ram_index(offset, ram.len()) {
       Some(i) => ram.get(i).copied().unwrap_or(0xFF),
       None => 0xFF,
     }
@@ -122,7 +130,7 @@ impl Mapper for Mbc1 {
   }
 
   fn write_ram(&mut self, ram: &mut [u8], offset: u16, value: u8) {
-    if let Some(i) = self.ram_index(offset)
+    if let Some(i) = self.ram_index(offset, ram.len())
       && let Some(slot) = ram.get_mut(i)
     {
       *slot = value;
@@ -145,6 +153,18 @@ impl Mapper for Mbc1 {
       ram_mode: self.ram_mode,
       ram_enabled: self.ram_enabled,
     })
+  }
+
+  fn check_state(&self, state: &super::MapperSaveState) -> Result<(), SaveStateError> {
+    if let super::MapperSaveState::Mbc1(s) = state {
+      if s.low_bank > 0x1F {
+        return Err(SaveStateError::Invalid { field: "mbc1.low_bank" });
+      }
+      if s.bank2 > 0x03 {
+        return Err(SaveStateError::Invalid { field: "mbc1.bank2" });
+      }
+    }
+    Ok(())
   }
 
   fn load_state(&mut self, state: &super::MapperSaveState) {
@@ -329,6 +349,31 @@ mod tests {
     m.write_rom(0x6000, 0x00);
     m.write_ram(&mut ram, 0x0000, 0x11);
     assert_eq!(ram[0], 0x11);
+  }
+
+  /// An 8 KiB cart answers every RAM bank from its one bank.
+  #[test]
+  fn ram_banks_mirror_on_a_small_cart() {
+    let mut ram = vec![0u8; 0x2000];
+    let mut m = Mbc1::default();
+    m.write_rom(0x0000, 0x0A);
+    m.write_rom(0x6000, 0x01); // RAM mode
+    m.write_rom(0x4000, 0x02); // RAM bank 2
+    m.write_ram(&mut ram, 0x0000, 0x5A);
+    assert_eq!(ram[0], 0x5A);
+    assert_eq!(m.read_ram(&ram, 0x0000), 0x5A);
+  }
+
+  #[test]
+  fn check_state_rejects_out_of_range_registers() {
+    let mut state = Mbc1::default().save_state();
+    if let super::super::MapperSaveState::Mbc1(s) = &mut state {
+      s.low_bank = 0x20;
+    }
+    assert!(matches!(
+      Mbc1::default().check_state(&state),
+      Err(SaveStateError::Invalid { field: "mbc1.low_bank" })
+    ));
   }
 }
 
