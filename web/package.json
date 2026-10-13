@@ -6,8 +6,8 @@
   "description": "Browser frontend for the spelpojk Game Boy core",
   "scripts": {
     "check:wasm-bindgen": "node -e \"const want='0.2.129'; const got=require('child_process').execSync('wasm-bindgen --version').toString().trim().split(' ')[1]; if (got!==want) { console.error('wasm-bindgen CLI '+got+' does not match the crate ('+want+'). Install with: cargo install wasm-bindgen-cli --version '+want+' --locked'); process.exit(1); }\"",
-    "build:wasm": "npm run check:wasm-bindgen && cd .. && cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --profile wasm-release && wasm-bindgen --target web --out-dir web/src/wasm target/wasm32-unknown-unknown/wasm-release/spelpojk_wasm.wasm",
-    "build:wasm:debug": "cd .. && cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --profile wasm-debug && wasm-bindgen --keep-debug --target web --out-dir web/src/wasm target/wasm32-unknown-unknown/wasm-debug/spelpojk_wasm.wasm",
+    "build:wasm": "npm run check:wasm-bindgen && cd .. && cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --profile wasm-release && wasm-bindgen --target bundler --out-dir web/src/wasm target/wasm32-unknown-unknown/wasm-release/spelpojk_wasm.wasm",
+    "build:wasm:debug": "cd .. && cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --profile wasm-debug && wasm-bindgen --keep-debug --target bundler --out-dir web/src/wasm target/wasm32-unknown-unknown/wasm-debug/spelpojk_wasm.wasm",
     "predev": "npm run build:wasm:debug",
     "dev": "vite",
     "prebuild": "npm run build:wasm",
@@ -23,6 +23,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "oxc-transform-react": "^0.152.0",
     "typescript": "^6.0.3",
     "vite": "^8.3.4"
   },
