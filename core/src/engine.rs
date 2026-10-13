@@ -240,6 +240,14 @@ impl Engine {
     }
   }
 
+  /// Count of writes that may have changed battery RAM, so a host can skip
+  /// flushing when nothing moved: flush when this differs from its last
+  /// flush. Counts writes to the cartridge RAM window and RAM restores, and
+  /// can over-count. It wraps, so compare for inequality only.
+  pub fn battery_writes(&self) -> u32 {
+    self.cartridge.battery_writes()
+  }
+
   /// Rumble motor state (MBC5 rumble carts only). Frontends poll
   /// this per frame and drive host haptics.
   pub fn rumble(&self) -> bool {

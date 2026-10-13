@@ -56,3 +56,21 @@ fn no_battery_is_empty_and_ignores_loads() {
   assert_eq!(emu.save_battery_bytes().len(), 0);
   emu.load_battery_bytes(&[0xFF; 16]); // no-op, must not panic
 }
+
+#[test]
+fn battery_writes_move_on_ram_writes_and_loads_not_reads_or_rom_writes() {
+  let mut emu = Engine::new(battery_rom());
+  let start = emu.battery_writes();
+
+  // A ROM-window write (the RAM-enable register) and a read leave it alone.
+  emu.write(0x0000, 0x0A);
+  let _ = emu.read(0xA000);
+  assert_eq!(emu.battery_writes(), start);
+
+  emu.write(0xA000, 0x42);
+  let after_write = emu.battery_writes();
+  assert_ne!(after_write, start, "RAM write did not move the counter");
+
+  emu.load_battery_bytes(&[0x11]);
+  assert_ne!(emu.battery_writes(), after_write, "load did not move it");
+}

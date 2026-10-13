@@ -10,13 +10,19 @@ use std::process::{Child, Command, Stdio};
 
 use serde_json::{Value, json};
 
+/// Copy the smoke ROM into a temp dir: save-state slots are written beside the
+/// ROM, and they must not land in the repo's test ROMs.
 fn smoke_rom() -> String {
   let path = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../core/tests/roms/blargg/halt_bug.gb"
   );
-  let canonical = std::fs::canonicalize(path).expect("smoke ROM present");
-  canonical.to_str().unwrap().to_string()
+  let dir = std::env::temp_dir()
+    .join(format!("mcp-spelpojk-smoke-rom-{}", std::process::id()));
+  std::fs::create_dir_all(&dir).expect("temp dir");
+  let copy = dir.join("halt_bug.gb");
+  std::fs::copy(path, &copy).expect("smoke ROM present");
+  copy.to_str().unwrap().to_string()
 }
 
 struct Client {
@@ -89,40 +95,6 @@ impl Client {
     let text = result["content"][0]["text"].as_str().unwrap_or_default();
     serde_json::from_str(text).unwrap_or(Value::String(text.to_string()))
   }
-
-  /// Call a tool whose result content is plain text (not JSON).
-  fn call_text(&mut self, name: &str, arguments: &Value) -> String {
-    let result = self
-      .request("tools/call", &json!({"name": name, "arguments": arguments}));
-    assert!(
-      result.get("isError").and_then(Value::as_bool) != Some(true),
-      "tool {name} failed: {result}"
-    );
-    result["content"][0]["text"].as_str().unwrap().to_string()
-  }
-
-  /// Call a tool expected to fail with a JSON-RPC error; returns the message.
-  fn call_expect_error(&mut self, name: &str, arguments: &Value) -> String {
-    let id = self.next_id;
-    self.next_id += 1;
-    self.send(&json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": arguments}}));
-    loop {
-      let mut line = String::new();
-      let n = self
-        .out
-        .read_line(&mut line)
-        .expect("read from spelpojk-mcp stdout");
-      assert_ne!(n, 0, "spelpojk-mcp closed stdout");
-      let v: Value =
-        serde_json::from_str(line.trim()).expect("valid JSON-RPC line");
-      if v.get("id").and_then(Value::as_u64) == Some(id) {
-        let err = v
-          .get("error")
-          .unwrap_or_else(|| panic!("expected {name} to error, got: {v}"));
-        return err["message"].as_str().unwrap_or_default().to_string();
-      }
-    }
-  }
 }
 
 impl Drop for Client {
@@ -170,8 +142,6 @@ fn drives_every_tool_over_stdio() {
     "save_state",
     "load_state",
     "list_states",
-    "battery_save",
-    "battery_load",
     "dump",
   ] {
     assert!(
@@ -218,19 +188,18 @@ fn drives_every_tool_over_stdio() {
   assert_eq!(bounded["stopped_by"], "end");
   assert_eq!(bounded["frames"], 5);
 
-  // Save states round-trip.
-  let saved = c.call("save_state", &json!({"key": "s1"}));
+  // Save states round-trip through a numbered slot beside the ROM, named with
+  // the default scope.
+  let saved = c.call("save_state", &json!({"slot": 1}));
+  let path = saved["path"].as_str().unwrap();
   assert!(saved["bytes"].as_u64().unwrap() > 0);
-  assert_eq!(c.call("list_states", &json!({}))["keys"][0], "s1");
-  assert_eq!(c.call_text("load_state", &json!({"key": "s1"})), "s1");
-
-  // No battery on this cart: battery_save must report a clean error.
-  let battery_err =
-    c.call_expect_error("battery_save", &json!({"path": format!("{rom}.sav")}));
-  assert!(
-    battery_err.contains("battery"),
-    "battery_save error: {battery_err}"
-  );
+  assert!(path.ends_with("halt_bug-agent.ss1"), "{path}");
+  assert!(std::path::Path::new(path).is_file());
+  // Every input call autosaves slot 0; halt_bug has no battery, so no .sav.
+  assert_eq!(c.call("list_states", &json!({}))["slots"], json!([0, 1]));
+  assert_eq!(c.call("load_state", &json!({"slot": 1}))["slot"], 1);
+  let sav = std::path::Path::new(&rom).with_file_name("halt_bug-agent.sav");
+  assert!(!sav.exists());
 
   // Screenshot writes a PNG to the temp dir and returns its path; dump
   // reports registers.

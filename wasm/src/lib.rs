@@ -225,4 +225,10 @@ impl Engine {
   pub fn load_battery(&mut self, data: &[u8]) {
     self.inner.load_battery_bytes(data);
   }
+
+  /// Battery write counter. Flush when it differs from the last flush; it
+  /// wraps, so never compare it for order.
+  pub fn battery_writes(&self) -> u32 {
+    self.inner.battery_writes()
+  }
 }

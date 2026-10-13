@@ -34,6 +34,9 @@ pub struct Cartridge {
   rom: Cow<'static, [u8]>,
   ram: Box<[u8]>,
   mapper: AnyMapper,
+  /// Bumped on every write to the RAM window and every restore of RAM. See
+  /// [`Cartridge::battery_writes`].
+  battery_writes: u32,
 }
 
 impl Cartridge {
@@ -45,7 +48,12 @@ impl Cartridge {
     let ram = vec![0u8; RAM_BANK_SIZE * header.ram_banks()?].into_boxed_slice();
     let mapper = AnyMapper::try_new(header.mapper_type()?)?;
 
-    Ok(Self { rom, ram, mapper })
+    Ok(Self {
+      rom,
+      ram,
+      mapper,
+      battery_writes: 0,
+    })
   }
 }
 
@@ -108,7 +116,16 @@ impl Cartridge {
 
     // RAM: 0xA000-0xBFFF (mask to 8 KiB)
     let offset = address & 0x1FFF;
+    self.battery_writes = self.battery_writes.wrapping_add(1);
     self.mapper.write_ram(&mut self.ram, offset, value);
+  }
+
+  /// Count of writes that may have changed battery RAM or the clock. It
+  /// counts every write to the RAM window, even ones the mapper ignores, so
+  /// it can over-count but never misses a change. It wraps: compare for
+  /// inequality only.
+  pub fn battery_writes(&self) -> u32 {
+    self.battery_writes
   }
 
   /// Battery file contents: the RAM, then the mapper's clock footer if it
@@ -125,6 +142,7 @@ impl Cartridge {
   /// fit). A file exactly one footer longer than the RAM also restores the
   /// clock.
   pub fn load_ram(&mut self, data: &[u8]) {
+    self.battery_writes = self.battery_writes.wrapping_add(1);
     let ram_len = self.ram.len();
     let ram = if data.len() == ram_len + RTC_FOOTER_LEN {
       let (ram, footer) = data.split_at(ram_len);
@@ -206,6 +224,7 @@ impl Cartridge {
   /// configuration still restores as much as this cartridge can hold and
   /// zero-pads the rest.
   pub(crate) fn restore(&mut self, ram: &[u8], mapper: &MapperSaveState) {
+    self.battery_writes = self.battery_writes.wrapping_add(1);
     if ram.len() == self.ram.len() {
       self.ram.copy_from_slice(ram);
     } else {

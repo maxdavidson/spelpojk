@@ -3,7 +3,8 @@
 //! Usage: play <rom>
 //! Arrows = D-pad, X = A, Z = B, Enter = Start, Space = Select.
 //! P = pause, V = turbo (uncapped, no vsync), Q, Esc or Ctrl-C = quit.
-//! Audio plays while running and mutes while paused. Battery saves on exit.
+//! Audio plays while running and mutes while paused. Battery saves every 30 s
+//! while cartridge RAM changes, and on exit.
 
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,10 @@ const FRAME_CYCLES: u64 = 154 * 456;
 
 /// How long the loop sleeps between checks of the audio backlog.
 const IDLE_CHECK: Duration = Duration::from_millis(4);
+
+/// How often the battery file is rewritten while running, if cartridge RAM
+/// changed. Matches the web player's autosave interval.
+const BATTERY_FLUSH_EVERY: Duration = Duration::from_secs(30);
 
 /// Buttons in `Button` discriminant order, which is the order `held` uses.
 const BUTTONS: [Button; 8] = [
@@ -63,6 +68,9 @@ struct App {
   /// Latest modifier state, tracked from `ModifiersChanged` events:
   /// winit's `KeyboardInput` does not carry modifiers itself.
   mods: Modifiers,
+  /// Battery write count at the last battery flush, and when that was.
+  battery_flushed: u32,
+  battery_flushed_at: Instant,
 }
 
 impl App {
@@ -77,6 +85,21 @@ impl App {
     if let Some(audio) = &self.audio {
       audio.push(&samples);
     }
+  }
+
+  /// Rewrite the battery file once every `BATTERY_FLUSH_EVERY`, but only if
+  /// cartridge RAM changed since the last write. A crash loses at most that
+  /// interval; a clean exit still writes in `exiting`.
+  fn flush_battery_if_due(&mut self) {
+    let writes = self.emu.battery_writes();
+    if writes == self.battery_flushed
+      || self.battery_flushed_at.elapsed() < BATTERY_FLUSH_EVERY
+    {
+      return;
+    }
+    platform::save_battery(&self.emu, &self.rom_path);
+    self.battery_flushed = writes;
+    self.battery_flushed_at = Instant::now();
   }
 
   /// Switch the present mode. Turbo presents without vsync.
@@ -227,11 +250,10 @@ impl ApplicationHandler for App {
       }
     }
 
-    if produced
-      && let Some(window) = &self.window
-    {
+    if produced && let Some(window) = &self.window {
       window.request_redraw();
     }
+    self.flush_battery_if_due();
     // Turbo is uncapped on purpose, so it keeps polling. Everything else
     // sleeps until the next check: the audio backlog drains at the device
     // rate, so checking every few milliseconds is enough. Spinning here
@@ -253,8 +275,10 @@ fn main() {
     .nth(1)
     .unwrap_or_else(|| panic!("Usage: play <rom>"));
 
+  let emu = platform::boot(&rom_path);
+  let battery_flushed = emu.battery_writes();
   let mut app = App {
-    emu: platform::boot(&rom_path),
+    emu,
     rom_path,
     audio: AudioOut::try_new(),
     window: None,
@@ -265,6 +289,8 @@ fn main() {
     wall_acc: Duration::ZERO,
     wall_last: Instant::now(),
     mods: Modifiers::default(),
+    battery_flushed,
+    battery_flushed_at: Instant::now(),
   };
   if app.audio.is_none() {
     eprintln!("(no audio output device; running silent)");

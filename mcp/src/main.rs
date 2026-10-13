@@ -14,18 +14,20 @@
 //!   VRAM, OAM, palettes, cartridge RAM all readable here)
 //! - `write_memory`  — poke bytes through the bus
 //! - `serial`        — drain the serial output queue (test ROMs report here)
-//! - `save_state`    — snapshot internal state under a key
-//! - `load_state`    — restore a state by key
-//! - `list_states`   — list saved state keys
-//! - `battery_save`  — persist cartridge RAM to a `.sav` file
-//! - `battery_load`  — restore cartridge RAM from a `.sav` file
+//! - `save_state`    — snapshot internal state into a numbered slot (0-9)
+//! - `load_state`    — restore a slot
+//! - `list_states`   — list filled slots
 //! - `dump`          — dump CPU registers (debugging)
 //! - `list_sessions` — list open sessions
-//! - `close_session` — drop a session's engine, ROM and save states
+//! - `close_session` — drop a session's engine and ROM
 //!
 //! Several games run at once: every tool takes an optional `session` name
-//! (omitted = "default"), and each session has its own engine, ROM and save
-//! states. Sessions are opened by `start_game` and closed by `close_session`.
+//! (omitted = "default"), and each session has its own engine and ROM.
+//! Sessions are opened by `start_game` and closed by `close_session`.
+//! Save states and the battery file sit beside the ROM, named with the
+//! session's scope (default `agent`): `<rom>-agent.ss0` to `.ss9`, and
+//! `<rom>-agent.sav`. They outlive the server process, and stay apart from the
+//! desktop player's `<rom>.sav`.
 //!
 //! The engine is frame-driven: one frame is 154 lines x 456 T-cycles = 70224
 //! cycles, which at the 4.19 MHz DMG clock is ~16.7 ms (59.7 Hz). Only `input`
@@ -36,7 +38,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use rmcp::{
@@ -63,8 +65,8 @@ const DEFAULT_SESSION: &str = "default";
 /// Max concurrently open sessions. `start_game` refuses past this instead of
 /// evicting, so an agent never loses a game it is still driving.
 const MAX_SESSIONS: usize = 8;
-/// Max total save-state bytes one session may hold (a state is ~0.17-0.5 MB).
-const MAX_STATE_BYTES: usize = 64 << 20;
+/// Save-state slots, `0..SLOTS`. Each is a file beside the ROM: `<rom>-<scope>.ss<n>`.
+const SLOTS: u8 = 10;
 
 /// Build an MCP error response from a human-readable message.
 fn err(msg: impl std::fmt::Display) -> rmcp::ErrorData {
@@ -110,12 +112,8 @@ fn framebuffer_to_png(fb_pixels: &[u16]) -> Result<Vec<u8>, PngError> {
     let mut encoder = png::Encoder::new(&mut out, 160, 144);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder
-      .write_header()
-      .map_err(PngError::Header)?;
-    writer
-      .write_image_data(&rgb)
-      .map_err(PngError::Data)?;
+    let mut writer = encoder.write_header().map_err(PngError::Header)?;
+    writer.write_image_data(&rgb).map_err(PngError::Data)?;
   }
   Ok(out)
 }
@@ -344,34 +342,131 @@ fn run_plan(
   })
 }
 
-/// One running game: its engine, the ROM bytes (for `reset`), and its keyed
-/// save states. Save-state keys are per session, so two games can both use
-/// "level-3" without colliding.
+/// One running game: its engine, the ROM bytes (for `reset`), the path the
+/// ROM was loaded from, the scope its save files are named with, and the
+/// battery write count at the last battery flush.
 struct Session {
   engine: Engine,
   rom: Vec<u8>,
-  states: HashMap<String, Vec<u8>>,
-}
-
-/// Whether a save of `new_len` bytes under `key` keeps the session within its
-/// budget. Re-saving an existing key replaces it, so its old size is not counted.
-fn state_fits(
-  states: &HashMap<String, Vec<u8>>,
-  key: &str,
-  new_len: usize,
-) -> bool {
-  let others: usize = states
-    .iter()
-    .filter(|(k, _)| k.as_str() != key)
-    .map(|(_, v)| v.len())
-    .sum();
-  others + new_len <= MAX_STATE_BYTES
+  rom_path: PathBuf,
+  scope: String,
+  battery_flushed: u32,
 }
 
 impl Session {
-  fn state_bytes(&self) -> usize {
-    self.states.values().map(Vec::len).sum()
+  /// The save-state file for `slot`.
+  fn slot_file(&self, slot: u8) -> PathBuf {
+    save_file(&self.rom_path, &self.scope, &format!("ss{slot}"))
   }
+
+  /// The battery file.
+  fn battery_file(&self) -> PathBuf {
+    save_file(&self.rom_path, &self.scope, "sav")
+  }
+}
+
+/// Save-state slot the autosave writes after every `input` call and at exit.
+const AUTOSAVE_SLOT: u8 = 0;
+
+/// The file `<rom>-<scope>.<ext>` beside the ROM at `rom_path`. An empty scope
+/// drops the `-<scope>` part, which is the desktop player's `<rom>.sav`.
+fn save_file(rom_path: &Path, scope: &str, ext: &str) -> PathBuf {
+  let mut name = rom_path.file_stem().unwrap_or_default().to_os_string();
+  if !scope.is_empty() {
+    name.push(format!("-{scope}"));
+  }
+  name.push(format!(".{ext}"));
+  rom_path.with_file_name(name)
+}
+
+/// Reject a scope that is not a plain word, since it becomes part of a file
+/// name: letters, digits, `-` and `_`, up to 32 characters. Empty is allowed.
+fn check_scope(scope: &str) -> Result<(), rmcp::ErrorData> {
+  let plain = scope.len() <= 32
+    && scope
+      .chars()
+      .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+  if plain {
+    Ok(())
+  } else {
+    Err(err(format!(
+      "scope must be up to 32 letters, digits, '-' or '_', got {scope:?}"
+    )))
+  }
+}
+
+/// Encode the session's state into `slot` beside the ROM. Returns the file
+/// written and its size.
+fn write_slot(
+  s: &Session,
+  slot: u8,
+) -> Result<(PathBuf, u64), rmcp::ErrorData> {
+  let mut bytes = Vec::new();
+  s.engine
+    .save_state()
+    .save_into(&mut bytes)
+    .map_err(|e| err(format!("encode save state: {e}")))?;
+  let path = s.slot_file(slot);
+  write_atomic(&path, &bytes)
+    .map_err(|e| err(format!("write {}: {e}", path.display())))?;
+  Ok((path, bytes.len() as u64))
+}
+
+/// Write the battery file if cartridge RAM moved since the last write. The
+/// write count is checked first, so an unchanged session copies no RAM.
+fn write_battery_if_changed(s: &mut Session) -> Result<(), rmcp::ErrorData> {
+  let writes = s.engine.battery_writes();
+  if writes == s.battery_flushed {
+    return Ok(());
+  }
+  let bytes = s.engine.save_battery_bytes();
+  if !bytes.is_empty() {
+    let path = s.battery_file();
+    write_atomic(&path, &bytes)
+      .map_err(|e| err(format!("write {}: {e}", path.display())))?;
+  }
+  s.battery_flushed = writes;
+  Ok(())
+}
+
+/// Persist a session: its full state to the autosave slot, and the battery
+/// file if cartridge RAM changed. The slot write is unconditional, because
+/// in-game progress lives in work RAM, which leaves the battery file alone.
+fn autosave(s: &mut Session) -> Result<(), rmcp::ErrorData> {
+  write_slot(s, AUTOSAVE_SLOT)?;
+  write_battery_if_changed(s)
+}
+
+/// Autosave every open session. Run when the MCP client disconnects, so a
+/// clean exit keeps each session's last state. A failure is logged to stderr,
+/// since the transport is already gone.
+fn autosave_all(registry: &RefCell<Registry>) {
+  let handles: Vec<Rc<RefCell<Session>>> =
+    registry.borrow().sessions.values().cloned().collect();
+  for handle in handles {
+    if let Err(e) = autosave(&mut handle.borrow_mut()) {
+      eprintln!("warning: autosave failed: {}", e.message);
+    }
+  }
+}
+
+/// Reject a slot outside `0..SLOTS`. The schema states the range too, but the
+/// deserializer does not enforce it.
+fn check_slot(slot: u8) -> Result<(), rmcp::ErrorData> {
+  if slot < SLOTS {
+    Ok(())
+  } else {
+    Err(err(format!("slot must be 0..{SLOTS}, got {slot}")))
+  }
+}
+
+/// Write `bytes` to `path` through a temp file and a rename, so an interrupted
+/// write leaves the slot's previous contents intact.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+  let mut tmp = path.as_os_str().to_owned();
+  tmp.push(".tmp");
+  std::fs::write(&tmp, bytes)?;
+  std::fs::rename(&tmp, path)
 }
 
 /// Name -> session. Borrowed only to look up, insert or remove a handle; never
@@ -386,7 +481,8 @@ struct Registry {
 /// The MCP server. Tool bodies are synchronous, so each runs without yielding
 /// while it borrows a session; there is no await while any borrow is held.
 struct GameBot {
-  registry: RefCell<Registry>,
+  /// Shared with `main`, which autosaves every session when the client leaves.
+  registry: Rc<RefCell<Registry>>,
 }
 
 // ---- Tool parameter / result types ------------------------------------------
@@ -415,8 +511,18 @@ impl SessionRef {
 struct StartGameParams {
   /// Absolute path to a `.gb` / `.gbc` ROM file.
   rom: String,
+  /// Name for this session's save files, which sit beside the ROM as
+  /// `<rom>-<scope>.sav` and `<rom>-<scope>.ss<N>`. Letters, digits, `-` and
+  /// `_`, up to 32. Empty shares the desktop player's `<rom>.sav`.
+  #[serde(default = "default_scope")]
+  #[schemars(length(max = 32))]
+  scope: String,
   #[serde(flatten)]
   sid: SessionRef,
+}
+
+fn default_scope() -> String {
+  "agent".to_string()
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -515,40 +621,27 @@ struct InfoResult {
 
 #[derive(Deserialize, JsonSchema)]
 struct SaveStateParams {
-  /// Key under which to store the snapshot (e.g. "level-3" or "index:7").
-  key: String,
+  /// Save-state slot, 0 to 9.
+  #[schemars(range(min = 0, max = 9))]
+  slot: u8,
   #[serde(flatten)]
   sid: SessionRef,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct SaveStateResult {
-  /// Key the state was saved under.
-  key: String,
-  /// Size of the saved state in bytes.
+  /// Slot the state was written to or read from.
+  slot: u8,
+  /// Absolute path of the state file, beside the ROM.
+  path: String,
+  /// Size of the state file in bytes.
   bytes: u64,
 }
 
 #[derive(Serialize, JsonSchema)]
 struct ListStatesResult {
-  /// Keys of the session's saved states.
-  keys: Vec<String>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-struct BatteryPathParams {
-  /// Path of the `.sav` file to write/read.
-  path: String,
-  #[serde(flatten)]
-  sid: SessionRef,
-}
-
-#[derive(Serialize, JsonSchema)]
-struct BatteryResult {
-  /// Path of the `.sav` file.
-  path: String,
-  /// Bytes written or read.
-  bytes: u64,
+  /// Slots that hold a state file, ascending.
+  slots: Vec<u8>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -585,10 +678,10 @@ struct DumpResult {
 struct SessionInfo {
   /// Session name.
   session: String,
+  /// ROM file the session runs. Its save-state slots sit beside it.
+  rom: String,
   /// Completed frames in this session.
   frames_completed: u64,
-  /// Bytes held by this session's save states.
-  state_bytes: u64,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -759,10 +852,10 @@ impl GameBot {
 #[tool_router]
 impl GameBot {
   /// Load a ROM into a fresh engine in a named session, replacing that
-  /// session's previous game and save states.
+  /// session's previous game.
   #[tool(
     name = "start_game",
-    description = "Load a ROM file into a fresh emulator engine in a named session (default: \"default\"), replacing that session's game and save states. Reports the header."
+    description = "Load a ROM file into a fresh emulator engine in a named session (default: \"default\"), replacing that session's game. Resumes the battery file `<rom>-<scope>.sav` if it exists (scope defaults to \"agent\"; empty shares the desktop player's `<rom>.sav`). Reports the header."
   )]
   async fn start_game(
     &self,
@@ -770,11 +863,22 @@ impl GameBot {
   ) -> Result<Json<StartGameResult>, rmcp::ErrorData> {
     let p = params.0;
     let name = p.sid.name().to_string();
+    check_scope(&p.scope)?;
     let bytes =
       std::fs::read(&p.rom).map_err(|e| err(format!("read {}: {e}", p.rom)))?;
     let size = bytes.len() as u64;
-    let engine = Engine::try_new(bytes.clone())
+    let mut engine = Engine::try_new(bytes.clone())
       .map_err(|e| err(format!("invalid ROM: {e}")))?;
+
+    // Resume the scope's battery file if it exists, as the desktop player
+    // resumes its save. Save states are not loaded here: they are explicit.
+    let rom_path = PathBuf::from(&p.rom);
+    let battery = save_file(&rom_path, &p.scope, "sav");
+    match std::fs::read(&battery) {
+      Ok(data) => engine.load_battery_bytes(&data),
+      Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+      Err(e) => return Err(err(format!("read {}: {e}", battery.display()))),
+    }
 
     // Read the header before moving the engine in, so the title/CGB flags
     // are reported from this ROM even after reset.
@@ -786,12 +890,15 @@ impl GameBot {
     let ram_banks = header.ram_banks().map_err(err)?;
     let mode = format!("{:?}", engine.mode());
 
+    let battery_flushed = engine.battery_writes();
     self.install(
       &name,
       Session {
         engine,
         rom: bytes,
-        states: HashMap::new(),
+        rom_path,
+        scope: p.scope,
+        battery_flushed,
       },
     )?;
 
@@ -808,18 +915,22 @@ impl GameBot {
   }
 
   /// Cold-boot the session's ROM: fresh engine, zeroed RAM, PC at $0100.
-  /// Keyed save states are kept (they decode against the same ROM).
+  /// Save-state slots are kept.
   #[tool(
     name = "reset",
-    description = "Cold-boot the session's ROM (fresh engine, PC at $0100). Keyed save states are kept."
+    description = "Cold-boot the session's ROM (fresh engine, PC at $0100). Save-state slots are kept."
   )]
   async fn reset(
     &self,
     params: Parameters<SessionRef>,
   ) -> Result<Json<InfoResult>, rmcp::ErrorData> {
     self.with_session(&params.0, |s| {
+      // Persist the run being replaced first, so a reset cannot lose its
+      // last state.
+      autosave(s)?;
       s.engine = Engine::try_new(s.rom.clone())
         .map_err(|e| err(format!("invalid ROM on reset: {e}")))?;
+      s.battery_flushed = s.engine.battery_writes();
       Ok(Json(engine_info(s)))
     })
   }
@@ -889,7 +1000,7 @@ impl GameBot {
   /// emulator: every frame runs here.
   #[tool(
     name = "input",
-    description = "Play a schedule of button presses; the only tool that advances the emulator. `actions` is a list of lanes, each a list of actions run in order; lanes run at the same time from frame 0, so a sequence of presses belongs in one lane, and lanes are for things that happen together. An action holds `button` for `frames` (default 6, about 100 ms), or waits when `button` is omitted. The schedule's length is its longest lane, at most 10,000 frames. Two adjacent presses of the same button in one lane are an error: put a wait between them. `until` stops early at a PC or a magic breakpoint; `capture` writes a PNG per frame. Returns `frames` run, why the call stopped, and the frame counters. `frames_completed` moves only for frames with the LCD on; `lcd_off_frames` counts the rest."
+    description = "Play a schedule of button presses; the only tool that advances the emulator. `actions` is a list of lanes, each a list of actions run in order; lanes run at the same time from frame 0, so a sequence of presses belongs in one lane, and lanes are for things that happen together. An action holds `button` for `frames` (default 6, about 100 ms), or waits when `button` is omitted. The schedule's length is its longest lane, at most 10,000 frames. Two adjacent presses of the same button in one lane are an error: put a wait between them. `until` stops early at a PC or a magic breakpoint; `capture` writes a PNG per frame. Returns `frames` run, why the call stopped, and the frame counters. `frames_completed` moves only for frames with the LCD on; `lcd_off_frames` counts the rest. Every call then autosaves: the state goes to save-state slot 0, and the battery file (`<rom>-<scope>.sav`) is written if cartridge RAM changed."
   )]
   fn input(
     &self,
@@ -907,6 +1018,7 @@ impl GameBot {
     }
     self.with_session(&p.sid, |s| {
       let run = run_plan(&mut s.engine, &schedule, p.until, capture)?;
+      autosave(s)?;
       Ok(Json(InputResult {
         frames: run.frames,
         stopped_by: run.stopped_by.to_string(),
@@ -988,125 +1100,75 @@ impl GameBot {
     })
   }
 
-  /// Snapshot the engine's internal state (RAM + registers + mapper) under a
-  /// key, for later reproduction.
+  /// Snapshot the engine's internal state (RAM + registers + mapper) into a
+  /// numbered slot beside the ROM.
   #[tool(
     name = "save_state",
-    description = "Snapshot the engine's internal state and store it under a key for later reproduction."
+    description = "Snapshot the engine's internal state into a numbered slot (0-9), written as a file beside the ROM. Overwrites the slot. The file survives the server exiting."
   )]
   fn save_state(
     &self,
     params: Parameters<SaveStateParams>,
   ) -> Result<Json<SaveStateResult>, rmcp::ErrorData> {
     let p = params.0;
+    check_slot(p.slot)?;
     self.with_session(&p.sid, |s| {
-      let mut bytes = Vec::new();
-      s.engine
-        .save_state()
-        .save_into(&mut bytes)
-        .map_err(|e| err(format!("encode save state: {e}")))?;
-      let new_len = bytes.len();
-      if !state_fits(&s.states, &p.key, new_len) {
-        return Err(err(format!(
-          "save-state budget of {} MiB reached for this session; reuse a key or close_session",
-          MAX_STATE_BYTES >> 20
-        )));
-      }
-      s.states.insert(p.key.clone(), bytes);
+      let (path, bytes) = write_slot(s, p.slot)?;
       Ok(Json(SaveStateResult {
-        key: p.key.clone(),
-        bytes: new_len as u64,
+        slot: p.slot,
+        path: path.to_string_lossy().into_owned(),
+        bytes,
       }))
     })
   }
 
-  /// Restore a previously saved state by key.
+  /// Restore the engine from a numbered slot.
   #[tool(
     name = "load_state",
-    description = "Restore a saved state by key. Use list_states to see available keys."
+    description = "Restore the engine from a numbered save-state slot (0-9). Errors if the slot is empty. Use list_states to see filled slots."
   )]
   fn load_state(
     &self,
     params: Parameters<SaveStateParams>,
-  ) -> Result<String, rmcp::ErrorData> {
+  ) -> Result<Json<SaveStateResult>, rmcp::ErrorData> {
     let p = params.0;
+    check_slot(p.slot)?;
     self.with_session(&p.sid, |s| {
-      let bytes = s.states.get(&p.key).ok_or_else(|| {
-        err(format!(
-          "no save state keyed '{}'; call save_state first",
-          p.key
-        ))
+      let path = s.slot_file(p.slot);
+      let bytes = std::fs::read(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+          err(format!("slot {} is empty; call save_state first", p.slot))
+        }
+        _ => err(format!("read {}: {e}", path.display())),
       })?;
-      let save = SaveState::load_from_bytes(bytes)
+      let save = SaveState::load_from_bytes(&bytes)
         .map_err(|e| err(format!("decode save state: {e}")))?;
       s.engine
         .load_state(save)
         .map_err(|e| err(format!("restore save state: {e}")))?;
-      Ok(p.key.clone())
+      Ok(Json(SaveStateResult {
+        slot: p.slot,
+        path: path.to_string_lossy().into_owned(),
+        bytes: bytes.len() as u64,
+      }))
     })
   }
 
-  /// List the keys of all saved states in the session.
+  /// List the filled save-state slots.
   #[tool(
     name = "list_states",
-    description = "List the keys of all saved save states in the session."
+    description = "List the numbered save-state slots (0-9) that hold a state file beside the ROM."
   )]
   async fn list_states(
     &self,
     params: Parameters<SessionRef>,
   ) -> Result<Json<ListStatesResult>, rmcp::ErrorData> {
     self.with_session(&params.0, |s| {
-      let mut keys: Vec<String> = s.states.keys().cloned().collect();
-      keys.sort();
-      Ok(Json(ListStatesResult { keys }))
+      let slots = (0..SLOTS)
+        .filter(|&slot| s.slot_file(slot).is_file())
+        .collect();
+      Ok(Json(ListStatesResult { slots }))
     })
-  }
-
-  /// Persist the cartridge's battery-backed RAM to a `.sav` file.
-  #[tool(
-    name = "battery_save",
-    description = "Write the cartridge's battery-backed RAM to a .sav file."
-  )]
-  fn battery_save(
-    &self,
-    params: Parameters<BatteryPathParams>,
-  ) -> Result<Json<BatteryResult>, rmcp::ErrorData> {
-    let p = params.0;
-    let bytes = self.with_session(&p.sid, |s| {
-      let bytes = s.engine.save_battery_bytes();
-      if bytes.is_empty() {
-        return Err(err("cartridge has no battery-backed RAM"));
-      }
-      Ok(bytes)
-    })?;
-    std::fs::write(&p.path, &bytes)
-      .map_err(|e| err(format!("write {}: {e}", p.path)))?;
-    Ok(Json(BatteryResult {
-      path: p.path,
-      bytes: bytes.len() as u64,
-    }))
-  }
-
-  /// Restore the cartridge's battery-backed RAM from a `.sav` file.
-  #[tool(
-    name = "battery_load",
-    description = "Load a .sav file into the cartridge's battery-backed RAM."
-  )]
-  fn battery_load(
-    &self,
-    params: Parameters<BatteryPathParams>,
-  ) -> Result<Json<BatteryResult>, rmcp::ErrorData> {
-    let p = params.0;
-    let bytes = std::fs::read(&p.path)
-      .map_err(|e| err(format!("read {}: {e}", p.path)))?;
-    self.with_session(&p.sid, |s| {
-      s.engine.load_battery_bytes(&bytes);
-      Ok(())
-    })?;
-    Ok(Json(BatteryResult {
-      path: p.path,
-      bytes: bytes.len() as u64,
-    }))
   }
 
   /// Dump the CPU registers for debugging.
@@ -1141,7 +1203,7 @@ impl GameBot {
   /// List open sessions and their frame counters.
   #[tool(
     name = "list_sessions",
-    description = "List open sessions with their completed frame count and save-state bytes."
+    description = "List open sessions with their ROM path and completed frame count."
   )]
   async fn list_sessions(
     &self,
@@ -1162,8 +1224,8 @@ impl GameBot {
         let s = h.borrow();
         SessionInfo {
           session: name,
+          rom: s.rom_path.to_string_lossy().into_owned(),
           frames_completed: s.engine.frames_completed(),
-          state_bytes: s.state_bytes() as u64,
         }
       })
       .collect();
@@ -1174,17 +1236,23 @@ impl GameBot {
   /// Drop a session and everything it holds.
   #[tool(
     name = "close_session",
-    description = "Close a session, dropping its engine, ROM and save states. Frees capacity for start_game."
+    description = "Close a session, dropping its engine and ROM. Save-state files stay beside the ROM. Frees capacity for start_game."
   )]
   async fn close_session(
     &self,
     params: Parameters<SessionRef>,
   ) -> Result<Json<CloseSessionResult>, rmcp::ErrorData> {
     let name = params.0.name().to_string();
-    let removed = self.registry.borrow_mut().sessions.remove(&name);
-    if removed.is_none() {
-      return Err(err(format!("no session '{name}'")));
-    }
+    let handle = self
+      .registry
+      .borrow()
+      .sessions
+      .get(&name)
+      .cloned()
+      .ok_or_else(|| err(format!("no session '{name}'")))?;
+    // Persist before dropping, so closing a session keeps its last state.
+    autosave(&mut handle.borrow_mut())?;
+    self.registry.borrow_mut().sessions.remove(&name);
     Ok(Json(CloseSessionResult { session: name }))
   }
 }
@@ -1239,8 +1307,9 @@ async fn main() -> Result<(), ServerError> {
   // whole duration of the serve loop, so spawned tasks land on it.
   tokio::task::LocalSet::new()
     .run_until(async {
+      let registry = Rc::new(RefCell::new(Registry::default()));
       let server = GameBot {
-        registry: RefCell::new(Registry::default()),
+        registry: Rc::clone(&registry),
       };
       // Stdio transport: the MCP client reads/writes JSON-RPC over our stdin/stdout.
       // `serve_server` completes the handshake and spawns the service loop;
@@ -1248,7 +1317,10 @@ async fn main() -> Result<(), ServerError> {
       let service = serve_server(server, rmcp::transport::stdio())
         .await
         .map_err(|e| ServerError::Handshake(Box::new(e)))?;
-      service.waiting().await?;
+      let waited = service.waiting().await;
+      // The client is gone: keep each open session's last state before exit.
+      autosave_all(&registry);
+      waited?;
       Ok::<(), ServerError>(())
     })
     .await
@@ -1261,11 +1333,17 @@ mod tests {
   /// A 32 KiB ROM the header validator accepts: mapper None, no RAM, valid
   /// header checksum.
   fn test_rom() -> Vec<u8> {
+    rom_with_header(0x00, 0x00)
+  }
+
+  /// A 32 KiB ROM with the given mapper (`0x47`) and RAM (`0x49`) header
+  /// bytes and a valid header checksum.
+  fn rom_with_header(mapper: u8, ram: u8) -> Vec<u8> {
     let mut rom = vec![0u8; 32 * 1024];
     rom[0x0143] = 0xC0; // CGB required
-    rom[0x0147] = 0x00; // mapper None
+    rom[0x0147] = mapper;
     rom[0x0148] = 0x00; // 32 KiB
-    rom[0x0149] = 0x00; // no RAM
+    rom[0x0149] = ram;
     let mut checksum: u8 = 0;
     for &b in &rom[0x0134..=0x014C] {
       checksum = checksum.wrapping_sub(b).wrapping_sub(1);
@@ -1274,19 +1352,53 @@ mod tests {
     rom
   }
 
+  #[test]
+  fn autosave_writes_the_battery_file_only_once_ram_moves() {
+    let dir = std::env::temp_dir()
+      .join(format!("spelpojk-autosave-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let rom_path = dir.join("bat.gb");
+    // MBC1 + RAM + battery, 8 KiB of RAM.
+    let rom = rom_with_header(0x03, 0x02);
+    std::fs::write(&rom_path, &rom).expect("write ROM");
+    let mut s = Session {
+      engine: Engine::try_new(rom.clone()).expect("valid test ROM"),
+      rom,
+      rom_path: rom_path.clone(),
+      scope: "agent".to_string(),
+      battery_flushed: 0,
+    };
+
+    // Slot 0 is written even with no RAM change; the battery file is not.
+    autosave(&mut s).expect("autosave");
+    assert!(s.slot_file(AUTOSAVE_SLOT).is_file());
+    assert!(!s.battery_file().exists(), "no RAM change yet");
+
+    // Enable RAM through the ROM window, then write into it.
+    s.engine.write(0x0000, 0x0A);
+    s.engine.write(0xA000, 0x5A);
+    autosave(&mut s).expect("autosave");
+    let battery = std::fs::read(s.battery_file()).expect("battery file");
+    assert_eq!(battery[0], 0x5A);
+
+    std::fs::remove_dir_all(&dir).expect("clean up");
+  }
+
   fn session() -> Session {
     let rom = test_rom();
     Session {
       engine: Engine::try_new(rom.clone()).expect("valid test ROM"),
       rom,
-      states: HashMap::new(),
+      rom_path: PathBuf::new(),
+      scope: "agent".to_string(),
+      battery_flushed: 0,
     }
   }
 
   #[test]
   fn session_limit_refuses_the_ninth() {
     let bot = GameBot {
-      registry: RefCell::new(Registry::default()),
+      registry: Rc::new(RefCell::new(Registry::default())),
     };
     for i in 0..MAX_SESSIONS {
       bot
@@ -1301,14 +1413,117 @@ mod tests {
   }
 
   #[test]
-  fn state_budget_counts_other_keys_but_not_the_one_replaced() {
-    let mut states = HashMap::new();
-    states.insert("a".to_string(), vec![0u8; MAX_STATE_BYTES - 10]);
-    // Another key that fills the budget leaves no room for a new key.
-    assert!(!state_fits(&states, "b", 11));
-    assert!(state_fits(&states, "b", 10));
-    // Re-saving "a" replaces it, so its old bytes are free.
-    assert!(state_fits(&states, "a", MAX_STATE_BYTES));
+  fn save_files_are_named_beside_the_rom_by_scope() {
+    assert_eq!(
+      save_file(Path::new("/roms/PokemonRed.gb"), "agent", "ss0"),
+      Path::new("/roms/PokemonRed-agent.ss0")
+    );
+    // A dot in the ROM's name is not taken for its extension.
+    assert_eq!(
+      save_file(Path::new("/roms/foo.v1.gb"), "agent", "sav"),
+      Path::new("/roms/foo.v1-agent.sav")
+    );
+    // An empty scope is the desktop player's file.
+    assert_eq!(
+      save_file(Path::new("/roms/Tetris DX.gbc"), "", "sav"),
+      Path::new("/roms/Tetris DX.sav")
+    );
+    assert!(check_slot(9).is_ok());
+    assert!(check_slot(SLOTS).is_err());
+    assert!(check_scope("agent_2-b").is_ok());
+    assert!(check_scope("").is_ok());
+    assert!(check_scope("../etc").is_err());
+    assert!(check_scope(&"x".repeat(33)).is_err());
+  }
+
+  #[test]
+  fn a_saved_slot_restores_into_the_engine_and_is_listed() {
+    let dir = std::env::temp_dir()
+      .join(format!("spelpojk-slot-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let rom_path = dir.join("slot.gb");
+    let rom = test_rom();
+    std::fs::write(&rom_path, &rom).expect("write ROM");
+
+    let bot = GameBot {
+      registry: Rc::new(RefCell::new(Registry::default())),
+    };
+    bot
+      .install(
+        "t",
+        Session {
+          engine: Engine::try_new(rom.clone()).expect("valid test ROM"),
+          rom,
+          rom_path: rom_path.clone(),
+          scope: "agent".to_string(),
+          battery_flushed: 0,
+        },
+      )
+      .expect("install");
+    let sid = SessionRef {
+      session: "t".to_string(),
+    };
+    let slot = |slot| SaveStateParams {
+      slot,
+      sid: SessionRef {
+        session: "t".to_string(),
+      },
+    };
+
+    assert!(bot.load_state(Parameters(slot(4))).is_err(), "empty slot");
+    let saved = bot.save_state(Parameters(slot(4))).expect("save slot 4").0;
+    assert_eq!(
+      saved.path,
+      save_file(&rom_path, "agent", "ss4").to_string_lossy()
+    );
+    assert!(saved.bytes > 0);
+    let listed = tokio::runtime::Builder::new_current_thread()
+      .build()
+      .expect("runtime")
+      .block_on(bot.list_states(Parameters(sid)))
+      .expect("list")
+      .0;
+    assert_eq!(listed.slots, vec![4]);
+    bot.load_state(Parameters(slot(4))).expect("load slot 4");
+
+    std::fs::remove_dir_all(&dir).expect("clean up");
+  }
+
+  #[test]
+  fn start_game_resumes_the_scopes_battery_file() {
+    let dir = std::env::temp_dir()
+      .join(format!("spelpojk-start-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let rom_path = dir.join("bat.gb");
+    // MBC1 + RAM + battery, 8 KiB of RAM.
+    std::fs::write(&rom_path, rom_with_header(0x03, 0x02)).expect("write ROM");
+    std::fs::write(dir.join("bat-agent.sav"), [0x77]).expect("write battery");
+
+    let bot = GameBot {
+      registry: Rc::new(RefCell::new(Registry::default())),
+    };
+    let sid = || SessionRef {
+      session: "t".to_string(),
+    };
+    tokio::runtime::Builder::new_current_thread()
+      .build()
+      .expect("runtime")
+      .block_on(bot.start_game(Parameters(StartGameParams {
+        rom: rom_path.to_string_lossy().into_owned(),
+        scope: "agent".to_string(),
+        sid: sid(),
+      })))
+      .expect("start_game");
+
+    let restored = bot
+      .with_session(&sid(), |s| {
+        s.engine.write(0x0000, 0x0A);
+        Ok(s.engine.read(0xA000))
+      })
+      .expect("read RAM");
+    assert_eq!(restored, 0x77, "the scope's battery file was not resumed");
+
+    std::fs::remove_dir_all(&dir).expect("clean up");
   }
 
   fn tap(button: ButtonName, frames: u32) -> Action {
@@ -1331,12 +1546,9 @@ mod tests {
 
   #[test]
   fn a_tap_holds_its_button_for_its_frames() {
-    let schedule = plan(&[vec![
-      tap(ButtonName::A, 3),
-      wait(2),
-      tap(ButtonName::B, 1),
-    ]])
-    .expect("valid schedule");
+    let schedule =
+      plan(&[vec![tap(ButtonName::A, 3), wait(2), tap(ButtonName::B, 1)]])
+        .expect("valid schedule");
     let (a, b) = (bit(Button::A), bit(Button::B));
     assert_eq!(schedule.masks, vec![a, a, a, 0, 0, b]);
   }
