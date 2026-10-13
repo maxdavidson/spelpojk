@@ -91,6 +91,17 @@ const PAD_MAP: Record<number, Button> = {
   5: "A", // RB
 };
 
+/** PAD_MAP as (button index, mask bit) pairs, resolved once rather than per poll. */
+const PAD_BITS: ReadonlyArray<readonly [number, number]> = Object.entries(
+  PAD_MAP,
+).map(([index, button]): [number, number] => [
+  Number(index),
+  1 << BUTTONS.indexOf(button),
+]);
+
+/** How often to look for a pad while none is connected. */
+const IDLE_PAD_POLL_MS = 500;
+
 type Source = "keyboard" | "gamepad" | "touch";
 
 export class InputManager {
@@ -104,7 +115,10 @@ export class InputManager {
   private padListeners = new Set<(pads: number) => void>();
   /** How many pads were connected at the last poll, for the connect indicator. */
   private padCount = 0;
-  private padPolling = 0;
+  /** Animation-frame id of the poll, while a pad is connected. */
+  private padFrame = 0;
+  /** Timer id of the poll, while none is connected. */
+  private padTimer = 0;
   private detachers: Array<() => void> = [];
 
   /** Begin listening. Returns a disposer that removes every listener. */
@@ -148,9 +162,12 @@ export class InputManager {
     });
 
     // Both are worth listening to *as well as* polling: the events give the UI
-    // an instant "a controller appeared" instead of waiting for the next
-    // animation frame, and the poll is still what notices a pad that died.
-    const onPadConnect = () => this.pollGamepads();
+    // an instant "a controller appeared" instead of waiting for the next poll,
+    // and the poll is still what notices a pad that died.
+    const onPadConnect = () => {
+      this.pollGamepads();
+      this.startGamepadPolling();
+    };
     window.addEventListener("gamepadconnected", onPadConnect);
     window.addEventListener("gamepaddisconnected", onPadConnect);
     this.detachers.push(() => {
@@ -165,10 +182,7 @@ export class InputManager {
   dispose(): void {
     for (const detach of this.detachers) detach();
     this.detachers = [];
-    if (this.padPolling !== 0) {
-      cancelAnimationFrame(this.padPolling);
-      this.padPolling = 0;
-    }
+    this.stopGamepadPolling();
     this.masks.gamepad = 0;
     this.masks.keyboard = 0;
     this.masks.touch = 0;
@@ -177,18 +191,37 @@ export class InputManager {
   }
 
   /**
-   * Poll gamepads once per animation frame.
-   *
-   * Polling (rather than reacting to `gamepadconnected`/`buttondown` events)
-   * is the only reliable approach: `gamepaddisconnected` is not fired when a
-   * controller is dropped or its batteries die, and a poll naturally notices.
+   * Poll gamepads: once per animation frame while a pad is connected, and
+   * every IDLE_PAD_POLL_MS while none is. Polling (rather than trusting the
+   * events alone) is still needed because `gamepaddisconnected` is not fired
+   * when a controller is dropped or its batteries die.
    */
   private startGamepadPolling(): void {
+    this.stopGamepadPolling();
     const poll = () => {
       this.pollGamepads();
-      this.padPolling = requestAnimationFrame(poll);
+      this.scheduleGamepadPoll(poll);
     };
-    this.padPolling = requestAnimationFrame(poll);
+    this.scheduleGamepadPoll(poll);
+  }
+
+  private scheduleGamepadPoll(poll: () => void): void {
+    if (this.padCount > 0) {
+      this.padFrame = requestAnimationFrame(poll);
+    } else {
+      this.padTimer = window.setTimeout(poll, IDLE_PAD_POLL_MS);
+    }
+  }
+
+  private stopGamepadPolling(): void {
+    if (this.padFrame !== 0) {
+      cancelAnimationFrame(this.padFrame);
+      this.padFrame = 0;
+    }
+    if (this.padTimer !== 0) {
+      window.clearTimeout(this.padTimer);
+      this.padTimer = 0;
+    }
   }
 
   private pollGamepads(): void {
@@ -201,10 +234,8 @@ export class InputManager {
     for (const pad of navigator.getGamepads()) {
       if (!pad) continue;
       connected += 1;
-      for (const [index, button] of Object.entries(PAD_MAP)) {
-        if (pad.buttons[Number(index)]?.pressed) {
-          mask |= 1 << BUTTONS.indexOf(button);
-        }
+      for (const [index, bit] of PAD_BITS) {
+        if (pad.buttons[index]?.pressed) mask |= bit;
       }
       // Analog sticks drive the D-pad too: most mobile controllers map them
       // to axes rather than to hat buttons.
