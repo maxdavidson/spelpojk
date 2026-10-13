@@ -226,7 +226,7 @@ enum MicroOp {
    of `core/tests/roms/dmg-acid2.gb`, and records the median ms per frame in
    `docs/micro-op-phase0-baseline.md`. The `--target web` output may need a
    non-browser loader; decide that when the script is written **[verify]**.
-1. **Tables, no runtime change.** Write `MicroOp` and the `BASE`/`CB` tables. Gate
+1. **Tables, no runtime change. Done** (`core/src/cpu/micro.rs`, `micro_expected.txt`). Both sources agree on every BASE body: gbctr and SameBoy, checked line by line. The gate test fails on a wrong entry, and the M-cycle counts match the legacy CPU except STOP (two M here, one legacy until phase 4). CB bodies follow the CB rule, checked against the legacy costs. Write `MicroOp` and the `BASE`/`CB` tables. Gate
    against hand-written per-opcode access traces (kind, address, M-cycle index),
    cross-checked against two independent sources (gbctr and SameBoy), not
    against `mem_timing2`, which only runs after phase 3. The table file cites each

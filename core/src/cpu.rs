@@ -21,6 +21,7 @@ mod alu;
 mod exec;
 mod flow;
 mod interrupts;
+mod micro;
 mod regs;
 #[cfg(test)]
 mod tests;

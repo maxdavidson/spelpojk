@@ -1,0 +1,519 @@
+# Bus-access traces for the micro-op tables (phase 1 gate).
+# One line per opcode. The format is what `body` in the tests of cpu/micro.rs writes:
+# M-cycles separated by " ; ", items within an M-cycle by ", ", and a conditional as
+# "cond G :: taken || not taken".
+# BASE bodies: gbctr, cross-checked against SameBoy (identical bodies) and the legacy
+# M-cycle counts. CB bodies: the CB rule (register ops: none; (HL) ops: read, then write
+# for everything except BIT), cross-checked against the legacy M-cycle counts.
+BASE 0x00 NOP :: M1 F:PC  # cite: gbctr 6.8 NOP p133
+BASE 0x01 LD BC,nn :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1  # cite: gbctr 6.3 LD rr,nn p40
+BASE 0x02 LD (BC),A :: M1 F:PC ; M2 W:BC=A  # cite: gbctr 6.2 LD (BC),A p28
+BASE 0x03 INC BC :: M1 F:PC ; M2 I  # cite: gbctr 6.5 INC rr p78
+BASE 0x04 INC B :: M1 F:PC  # cite: gbctr 6.4 INC r p61
+BASE 0x05 DEC B :: M1 F:PC  # cite: gbctr 6.4 DEC r p63
+BASE 0x06 LD B,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.2 LD r,n p22
+BASE 0x07 RLCA :: M1 F:PC  # cite: gbctr 6.6 RLCA p83
+BASE 0x08 LD (a16),SP :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 W:T1T0=SPL ; M5 W:T1T0+1=SPH  # cite: gbctr 6.3 LD (nn),SP p41 pseudocode
+BASE 0x09 ADD HL,BC :: M1 F:PC ; M2 I  # cite: gbctr 6.5 ADD HL,rr p80
+BASE 0x0A LD A,(BC) :: M1 F:PC ; M2 R:BC->T0  # cite: gbctr 6.2 LD A,(BC) p26
+BASE 0x0B DEC BC :: M1 F:PC ; M2 I  # cite: gbctr 6.5 DEC rr p79
+BASE 0x0C INC C :: M1 F:PC  # cite: gbctr 6.4 INC r p61
+BASE 0x0D DEC C :: M1 F:PC  # cite: gbctr 6.4 DEC r p63
+BASE 0x0E LD C,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.2 LD r,n p22
+BASE 0x0F RRCA :: M1 F:PC  # cite: gbctr 6.6 RRCA p84
+BASE 0x10 STOP :: cond IRQCLEAR :: M1 F:PC ; M2 R:PC->T0 || M1 F:PC  # cite: trace-spec STOP rule (gbctr 6.8 STOP p131 is TODO)
+BASE 0x11 LD DE,nn :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1  # cite: gbctr 6.3 LD rr,nn p40
+BASE 0x12 LD (DE),A :: M1 F:PC ; M2 W:DE=A  # cite: gbctr 6.2 LD (DE),A p29
+BASE 0x13 INC DE :: M1 F:PC ; M2 I  # cite: gbctr 6.5 INC rr p78
+BASE 0x14 INC D :: M1 F:PC  # cite: gbctr 6.4 INC r p61
+BASE 0x15 DEC D :: M1 F:PC  # cite: gbctr 6.4 DEC r p63
+BASE 0x16 LD D,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.2 LD r,n p22
+BASE 0x17 RLA :: M1 F:PC  # cite: gbctr 6.6 RLA p85
+BASE 0x18 JR e :: M1 F:PC ; M2 R:PC->T0 ; M3 I, PC<-PC+T0  # cite: gbctr 6.7 JR e p121
+BASE 0x19 ADD HL,DE :: M1 F:PC ; M2 I  # cite: gbctr 6.5 ADD HL,rr p80
+BASE 0x1A LD A,(DE) :: M1 F:PC ; M2 R:DE->T0  # cite: gbctr 6.2 LD A,(DE) p27
+BASE 0x1B DEC DE :: M1 F:PC ; M2 I  # cite: gbctr 6.5 DEC rr p79
+BASE 0x1C INC E :: M1 F:PC  # cite: gbctr 6.4 INC r p61
+BASE 0x1D DEC E :: M1 F:PC  # cite: gbctr 6.4 DEC r p63
+BASE 0x1E LD E,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.2 LD r,n p22
+BASE 0x1F RRA :: M1 F:PC  # cite: gbctr 6.6 RRA p86
+BASE 0x20 JR NZ,e :: cond NZ :: M1 F:PC ; M2 R:PC->T0 ; M3 I, PC<-PC+T0 || M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.7 JR cc,e p122
+BASE 0x21 LD HL,nn :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1  # cite: gbctr 6.3 LD rr,nn p40
+BASE 0x22 LD (HL+),A :: M1 F:PC ; M2 W:HL+=A  # cite: gbctr 6.2 LD (HL+),A p39
+BASE 0x23 INC HL :: M1 F:PC ; M2 I  # cite: gbctr 6.5 INC rr p78
+BASE 0x24 INC H :: M1 F:PC  # cite: gbctr 6.4 INC r p61
+BASE 0x25 DEC H :: M1 F:PC  # cite: gbctr 6.4 DEC r p63
+BASE 0x26 LD H,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.2 LD r,n p22
+BASE 0x27 DAA :: M1 F:PC  # cite: gbctr 6.4 DAA p76
+BASE 0x28 JR Z,e :: cond Z :: M1 F:PC ; M2 R:PC->T0 ; M3 I, PC<-PC+T0 || M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.7 JR cc,e p122
+BASE 0x29 ADD HL,HL :: M1 F:PC ; M2 I  # cite: gbctr 6.5 ADD HL,rr p80
+BASE 0x2A LD A,(HL+) :: M1 F:PC ; M2 R:HL+->T0  # cite: gbctr 6.2 LD A,(HL+) p38
+BASE 0x2B DEC HL :: M1 F:PC ; M2 I  # cite: gbctr 6.5 DEC rr p79
+BASE 0x2C INC L :: M1 F:PC  # cite: gbctr 6.4 INC r p61
+BASE 0x2D DEC L :: M1 F:PC  # cite: gbctr 6.4 DEC r p63
+BASE 0x2E LD L,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.2 LD r,n p22
+BASE 0x2F CPL :: M1 F:PC  # cite: gbctr 6.4 CPL p77
+BASE 0x30 JR NC,e :: cond NC :: M1 F:PC ; M2 R:PC->T0 ; M3 I, PC<-PC+T0 || M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.7 JR cc,e p122
+BASE 0x31 LD SP,nn :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1  # cite: gbctr 6.3 LD rr,nn p40
+BASE 0x32 LD (HL-),A :: M1 F:PC ; M2 W:HL-=A  # cite: gbctr 6.2 LD (HL-),A p37
+BASE 0x33 INC SP :: M1 F:PC ; M2 I  # cite: gbctr 6.5 INC rr p78
+BASE 0x34 INC (HL) :: M1 F:PC ; M2 R:HL->T0 ; M3 W:HL=ALU  # cite: gbctr 6.4 INC (HL) p62
+BASE 0x35 DEC (HL) :: M1 F:PC ; M2 R:HL->T0 ; M3 W:HL=ALU  # cite: gbctr 6.4 DEC (HL) p64
+BASE 0x36 LD (HL),n :: M1 F:PC ; M2 R:PC->T0 ; M3 W:HL=T0  # cite: gbctr 6.2 LD (HL),n p25
+BASE 0x37 SCF :: M1 F:PC  # cite: gbctr 6.4 SCF p75
+BASE 0x38 JR C,e :: cond C :: M1 F:PC ; M2 R:PC->T0 ; M3 I, PC<-PC+T0 || M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.7 JR cc,e p122
+BASE 0x39 ADD HL,SP :: M1 F:PC ; M2 I  # cite: gbctr 6.5 ADD HL,rr p80
+BASE 0x3A LD A,(HL-) :: M1 F:PC ; M2 R:HL-->T0  # cite: gbctr 6.2 LD A,(HL-) p36
+BASE 0x3B DEC SP :: M1 F:PC ; M2 I  # cite: gbctr 6.5 DEC rr p79
+BASE 0x3C INC A :: M1 F:PC  # cite: gbctr 6.4 INC r p61
+BASE 0x3D DEC A :: M1 F:PC  # cite: gbctr 6.4 DEC r p63
+BASE 0x3E LD A,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.2 LD r,n p22
+BASE 0x3F CCF :: M1 F:PC  # cite: gbctr 6.4 CCF p74
+BASE 0x40 LD B,B :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x41 LD B,C :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x42 LD B,D :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x43 LD B,E :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x44 LD B,H :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x45 LD B,L :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x46 LD B,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.2 LD r,(HL)
+BASE 0x47 LD B,A :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x48 LD C,B :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x49 LD C,C :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x4A LD C,D :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x4B LD C,E :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x4C LD C,H :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x4D LD C,L :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x4E LD C,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.2 LD r,(HL)
+BASE 0x4F LD C,A :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x50 LD D,B :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x51 LD D,C :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x52 LD D,D :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x53 LD D,E :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x54 LD D,H :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x55 LD D,L :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x56 LD D,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.2 LD r,(HL)
+BASE 0x57 LD D,A :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x58 LD E,B :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x59 LD E,C :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x5A LD E,D :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x5B LD E,E :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x5C LD E,H :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x5D LD E,L :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x5E LD E,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.2 LD r,(HL)
+BASE 0x5F LD E,A :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x60 LD H,B :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x61 LD H,C :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x62 LD H,D :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x63 LD H,E :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x64 LD H,H :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x65 LD H,L :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x66 LD H,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.2 LD r,(HL)
+BASE 0x67 LD H,A :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x68 LD L,B :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x69 LD L,C :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x6A LD L,D :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x6B LD L,E :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x6C LD L,H :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x6D LD L,L :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x6E LD L,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.2 LD r,(HL)
+BASE 0x6F LD L,A :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x70 LD (HL),B :: M1 F:PC ; M2 W:HL=B  # cite: gbctr 6.2 LD (HL),r
+BASE 0x71 LD (HL),C :: M1 F:PC ; M2 W:HL=C  # cite: gbctr 6.2 LD (HL),r
+BASE 0x72 LD (HL),D :: M1 F:PC ; M2 W:HL=D  # cite: gbctr 6.2 LD (HL),r
+BASE 0x73 LD (HL),E :: M1 F:PC ; M2 W:HL=E  # cite: gbctr 6.2 LD (HL),r
+BASE 0x74 LD (HL),H :: M1 F:PC ; M2 W:HL=H  # cite: gbctr 6.2 LD (HL),r
+BASE 0x75 LD (HL),L :: M1 F:PC ; M2 W:HL=L  # cite: gbctr 6.2 LD (HL),r
+BASE 0x76 HALT :: M1 F:PC  # cite: trace-spec HALT rule (gbctr 6.8 HALT section is TODO)
+BASE 0x77 LD (HL),A :: M1 F:PC ; M2 W:HL=A  # cite: gbctr 6.2 LD (HL),r
+BASE 0x78 LD A,B :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x79 LD A,C :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x7A LD A,D :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x7B LD A,E :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x7C LD A,H :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x7D LD A,L :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x7E LD A,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.2 LD r,(HL)
+BASE 0x7F LD A,A :: M1 F:PC  # cite: gbctr 6.2 LD r,r'
+BASE 0x80 ADD A,B :: M1 F:PC  # cite: gbctr 6.4 ADD r
+BASE 0x81 ADD A,C :: M1 F:PC  # cite: gbctr 6.4 ADD r
+BASE 0x82 ADD A,D :: M1 F:PC  # cite: gbctr 6.4 ADD r
+BASE 0x83 ADD A,E :: M1 F:PC  # cite: gbctr 6.4 ADD r
+BASE 0x84 ADD A,H :: M1 F:PC  # cite: gbctr 6.4 ADD r
+BASE 0x85 ADD A,L :: M1 F:PC  # cite: gbctr 6.4 ADD r
+BASE 0x86 ADD A,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.4 ADD (HL)
+BASE 0x87 ADD A,A :: M1 F:PC  # cite: gbctr 6.4 ADD r
+BASE 0x88 ADC A,B :: M1 F:PC  # cite: gbctr 6.4 ADC r
+BASE 0x89 ADC A,C :: M1 F:PC  # cite: gbctr 6.4 ADC r
+BASE 0x8A ADC A,D :: M1 F:PC  # cite: gbctr 6.4 ADC r
+BASE 0x8B ADC A,E :: M1 F:PC  # cite: gbctr 6.4 ADC r
+BASE 0x8C ADC A,H :: M1 F:PC  # cite: gbctr 6.4 ADC r
+BASE 0x8D ADC A,L :: M1 F:PC  # cite: gbctr 6.4 ADC r
+BASE 0x8E ADC A,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.4 ADC (HL)
+BASE 0x8F ADC A,A :: M1 F:PC  # cite: gbctr 6.4 ADC r
+BASE 0x90 SUB A,B :: M1 F:PC  # cite: gbctr 6.4 SUB r
+BASE 0x91 SUB A,C :: M1 F:PC  # cite: gbctr 6.4 SUB r
+BASE 0x92 SUB A,D :: M1 F:PC  # cite: gbctr 6.4 SUB r
+BASE 0x93 SUB A,E :: M1 F:PC  # cite: gbctr 6.4 SUB r
+BASE 0x94 SUB A,H :: M1 F:PC  # cite: gbctr 6.4 SUB r
+BASE 0x95 SUB A,L :: M1 F:PC  # cite: gbctr 6.4 SUB r
+BASE 0x96 SUB A,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.4 SUB (HL)
+BASE 0x97 SUB A,A :: M1 F:PC  # cite: gbctr 6.4 SUB r
+BASE 0x98 SBC A,B :: M1 F:PC  # cite: gbctr 6.4 SBC r
+BASE 0x99 SBC A,C :: M1 F:PC  # cite: gbctr 6.4 SBC r
+BASE 0x9A SBC A,D :: M1 F:PC  # cite: gbctr 6.4 SBC r
+BASE 0x9B SBC A,E :: M1 F:PC  # cite: gbctr 6.4 SBC r
+BASE 0x9C SBC A,H :: M1 F:PC  # cite: gbctr 6.4 SBC r
+BASE 0x9D SBC A,L :: M1 F:PC  # cite: gbctr 6.4 SBC r
+BASE 0x9E SBC A,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.4 SBC (HL)
+BASE 0x9F SBC A,A :: M1 F:PC  # cite: gbctr 6.4 SBC r
+BASE 0xA0 AND A,B :: M1 F:PC  # cite: gbctr 6.4 AND r
+BASE 0xA1 AND A,C :: M1 F:PC  # cite: gbctr 6.4 AND r
+BASE 0xA2 AND A,D :: M1 F:PC  # cite: gbctr 6.4 AND r
+BASE 0xA3 AND A,E :: M1 F:PC  # cite: gbctr 6.4 AND r
+BASE 0xA4 AND A,H :: M1 F:PC  # cite: gbctr 6.4 AND r
+BASE 0xA5 AND A,L :: M1 F:PC  # cite: gbctr 6.4 AND r
+BASE 0xA6 AND A,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.4 AND (HL)
+BASE 0xA7 AND A,A :: M1 F:PC  # cite: gbctr 6.4 AND r
+BASE 0xA8 XOR A,B :: M1 F:PC  # cite: gbctr 6.4 XOR r
+BASE 0xA9 XOR A,C :: M1 F:PC  # cite: gbctr 6.4 XOR r
+BASE 0xAA XOR A,D :: M1 F:PC  # cite: gbctr 6.4 XOR r
+BASE 0xAB XOR A,E :: M1 F:PC  # cite: gbctr 6.4 XOR r
+BASE 0xAC XOR A,H :: M1 F:PC  # cite: gbctr 6.4 XOR r
+BASE 0xAD XOR A,L :: M1 F:PC  # cite: gbctr 6.4 XOR r
+BASE 0xAE XOR A,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.4 XOR (HL)
+BASE 0xAF XOR A,A :: M1 F:PC  # cite: gbctr 6.4 XOR r
+BASE 0xB0 OR A,B :: M1 F:PC  # cite: gbctr 6.4 OR r
+BASE 0xB1 OR A,C :: M1 F:PC  # cite: gbctr 6.4 OR r
+BASE 0xB2 OR A,D :: M1 F:PC  # cite: gbctr 6.4 OR r
+BASE 0xB3 OR A,E :: M1 F:PC  # cite: gbctr 6.4 OR r
+BASE 0xB4 OR A,H :: M1 F:PC  # cite: gbctr 6.4 OR r
+BASE 0xB5 OR A,L :: M1 F:PC  # cite: gbctr 6.4 OR r
+BASE 0xB6 OR A,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.4 OR (HL)
+BASE 0xB7 OR A,A :: M1 F:PC  # cite: gbctr 6.4 OR r
+BASE 0xB8 CP A,B :: M1 F:PC  # cite: gbctr 6.4 CP r
+BASE 0xB9 CP A,C :: M1 F:PC  # cite: gbctr 6.4 CP r
+BASE 0xBA CP A,D :: M1 F:PC  # cite: gbctr 6.4 CP r
+BASE 0xBB CP A,E :: M1 F:PC  # cite: gbctr 6.4 CP r
+BASE 0xBC CP A,H :: M1 F:PC  # cite: gbctr 6.4 CP r
+BASE 0xBD CP A,L :: M1 F:PC  # cite: gbctr 6.4 CP r
+BASE 0xBE CP A,(HL) :: M1 F:PC ; M2 R:HL->T0  # cite: gbctr 6.4 CP (HL)
+BASE 0xBF CP A,A :: M1 F:PC  # cite: gbctr 6.4 CP r
+BASE 0xC0 RET NZ :: cond NZ :: M1 F:PC ; M2 I ; M3 R:SP->T0 ; M4 R:SP+1->T1 ; M5 I, PC<-T1T0 || M1 F:PC ; M2 I  # cite: gbctr 6.7 RET cc
+BASE 0xC1 POP BC :: M1 F:PC ; M2 R:SP->T0 ; M3 R:SP+1->T1  # cite: gbctr 6.3 POP rr
+BASE 0xC2 JP NZ,nn :: cond NZ :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 I, PC<-T1T0 || M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1  # cite: gbctr 6.7 JP cc,nn
+BASE 0xC3 JP nn :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 I, PC<-T1T0  # cite: gbctr 6.7 JP nn
+BASE 0xC4 CALL NZ,nn :: cond NZ :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 I ; M5 W:SP-1=PCH ; M6 W:SP-2=PCL, PC<-T1T0 || M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1  # cite: gbctr 6.7 CALL cc,nn
+BASE 0xC5 PUSH BC :: M1 F:PC ; M2 I ; M3 W:SP-1=B ; M4 W:SP-2=C  # cite: gbctr 6.3 PUSH rr
+BASE 0xC6 ADD A,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.4 ADD n
+BASE 0xC7 RST 0x00 :: M1 F:PC ; M2 I ; M3 W:SP-1=PCH ; M4 W:SP-2=PCL, PC<-0x00  # cite: gbctr 6.7 RST n
+BASE 0xC8 RET Z :: cond Z :: M1 F:PC ; M2 I ; M3 R:SP->T0 ; M4 R:SP+1->T1 ; M5 I, PC<-T1T0 || M1 F:PC ; M2 I  # cite: gbctr 6.7 RET cc
+BASE 0xC9 RET :: M1 F:PC ; M2 R:SP->T0 ; M3 R:SP+1->T1 ; M4 I, PC<-T1T0  # cite: gbctr 6.7 RET
+BASE 0xCA JP Z,nn :: cond Z :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 I, PC<-T1T0 || M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1  # cite: gbctr 6.7 JP cc,nn
+BASE 0xCB PREFIX CB :: M1 F:PC ; M2 F:PC  # cite: gbctr 6.6 CB ops Mem R/W row CB prefix then opcode - spec CB rule
+BASE 0xCC CALL Z,nn :: cond Z :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 I ; M5 W:SP-1=PCH ; M6 W:SP-2=PCL, PC<-T1T0 || M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1  # cite: gbctr 6.7 CALL cc,nn
+BASE 0xCD CALL nn :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 I ; M5 W:SP-1=PCH ; M6 W:SP-2=PCL, PC<-T1T0  # cite: gbctr 6.7 CALL nn
+BASE 0xCE ADC A,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.4 ADC n
+BASE 0xCF RST 0x08 :: M1 F:PC ; M2 I ; M3 W:SP-1=PCH ; M4 W:SP-2=PCL, PC<-0x08  # cite: gbctr 6.7 RST n
+BASE 0xD0 RET NC :: cond NC :: M1 F:PC ; M2 I ; M3 R:SP->T0 ; M4 R:SP+1->T1 ; M5 I, PC<-T1T0 || M1 F:PC ; M2 I  # cite: gbctr 6.7 RET cc
+BASE 0xD1 POP DE :: M1 F:PC ; M2 R:SP->T0 ; M3 R:SP+1->T1  # cite: gbctr 6.3 POP rr
+BASE 0xD2 JP NC,nn :: cond NC :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 I, PC<-T1T0 || M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1  # cite: gbctr 6.7 JP cc,nn
+BASE 0xD3 ILLEGAL :: M1 F:PC  # cite: spec ILLEGAL rule - gbctr 6.1 Undefined opcodes is heading only
+BASE 0xD4 CALL NC,nn :: cond NC :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 I ; M5 W:SP-1=PCH ; M6 W:SP-2=PCL, PC<-T1T0 || M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1  # cite: gbctr 6.7 CALL cc,nn
+BASE 0xD5 PUSH DE :: M1 F:PC ; M2 I ; M3 W:SP-1=D ; M4 W:SP-2=E  # cite: gbctr 6.3 PUSH rr
+BASE 0xD6 SUB A,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.4 SUB n
+BASE 0xD7 RST 0x10 :: M1 F:PC ; M2 I ; M3 W:SP-1=PCH ; M4 W:SP-2=PCL, PC<-0x10  # cite: gbctr 6.7 RST n
+BASE 0xD8 RET C :: cond C :: M1 F:PC ; M2 I ; M3 R:SP->T0 ; M4 R:SP+1->T1 ; M5 I, PC<-T1T0 || M1 F:PC ; M2 I  # cite: gbctr 6.7 RET cc
+BASE 0xD9 RETI :: M1 F:PC ; M2 R:SP->T0 ; M3 R:SP+1->T1 ; M4 I, PC<-T1T0  # cite: gbctr 6.7 RETI
+BASE 0xDA JP C,nn :: cond C :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 I, PC<-T1T0 || M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1  # cite: gbctr 6.7 JP cc,nn
+BASE 0xDB ILLEGAL :: M1 F:PC  # cite: spec ILLEGAL rule - gbctr 6.1 Undefined opcodes is heading only
+BASE 0xDC CALL C,nn :: cond C :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 I ; M5 W:SP-1=PCH ; M6 W:SP-2=PCL, PC<-T1T0 || M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1  # cite: gbctr 6.7 CALL cc,nn
+BASE 0xDD ILLEGAL :: M1 F:PC  # cite: spec ILLEGAL rule - gbctr 6.1 Undefined opcodes is heading only
+BASE 0xDE SBC A,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.4 SBC n
+BASE 0xDF RST 0x18 :: M1 F:PC ; M2 I ; M3 W:SP-1=PCH ; M4 W:SP-2=PCL, PC<-0x18  # cite: gbctr 6.7 RST n
+BASE 0xE0 LDH (n),A :: M1 F:PC ; M2 R:PC->T0 ; M3 W:FF00+T0=A  # cite: gbctr 6.2 LDH (n),A
+BASE 0xE1 POP HL :: M1 F:PC ; M2 R:SP->T0 ; M3 R:SP+1->T1  # cite: gbctr 6.3 POP rr
+BASE 0xE2 LDH (C),A :: M1 F:PC ; M2 W:FF00+C=A  # cite: gbctr 6.2 LDH (C),A
+BASE 0xE3 ILLEGAL :: M1 F:PC  # cite: spec ILLEGAL rule - gbctr 6.1 Undefined opcodes is heading only
+BASE 0xE4 ILLEGAL :: M1 F:PC  # cite: spec ILLEGAL rule - gbctr 6.1 Undefined opcodes is heading only
+BASE 0xE5 PUSH HL :: M1 F:PC ; M2 I ; M3 W:SP-1=H ; M4 W:SP-2=L  # cite: gbctr 6.3 PUSH rr
+BASE 0xE6 AND A,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.4 AND n
+BASE 0xE7 RST 0x20 :: M1 F:PC ; M2 I ; M3 W:SP-1=PCH ; M4 W:SP-2=PCL, PC<-0x20  # cite: gbctr 6.7 RST n
+BASE 0xE8 ADD SP,e :: M1 F:PC ; M2 R:PC->T0 ; M3 I ; M4 I  # cite: gbctr 6.5 ADD SP,e
+BASE 0xE9 JP HL :: M1 F:PC, PC<-HL  # cite: gbctr 6.7 JP HL
+BASE 0xEA LD (nn),A :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 W:T1T0=A  # cite: gbctr 6.2 LD (nn),A
+BASE 0xEB ILLEGAL :: M1 F:PC  # cite: spec ILLEGAL rule - gbctr 6.1 Undefined opcodes is heading only
+BASE 0xEC ILLEGAL :: M1 F:PC  # cite: spec ILLEGAL rule - gbctr 6.1 Undefined opcodes is heading only
+BASE 0xED ILLEGAL :: M1 F:PC  # cite: spec ILLEGAL rule - gbctr 6.1 Undefined opcodes is heading only
+BASE 0xEE XOR A,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.4 XOR n
+BASE 0xEF RST 0x28 :: M1 F:PC ; M2 I ; M3 W:SP-1=PCH ; M4 W:SP-2=PCL, PC<-0x28  # cite: gbctr 6.7 RST n
+BASE 0xF0 LDH A,(n) :: M1 F:PC ; M2 R:PC->T0 ; M3 R:FF00+T0->T1  # cite: gbctr 6.2 LDH A,(n)
+BASE 0xF1 POP AF :: M1 F:PC ; M2 R:SP->T0 ; M3 R:SP+1->T1  # cite: gbctr 6.3 POP rr
+BASE 0xF2 LDH A,(C) :: M1 F:PC ; M2 R:FF00+C->T0  # cite: gbctr 6.2 LDH A,(C)
+BASE 0xF3 DI :: M1 F:PC  # cite: gbctr 6.8 DI
+BASE 0xF4 ILLEGAL :: M1 F:PC  # cite: spec ILLEGAL rule - gbctr 6.1 Undefined opcodes is heading only
+BASE 0xF5 PUSH AF :: M1 F:PC ; M2 I ; M3 W:SP-1=A ; M4 W:SP-2=F  # cite: gbctr 6.3 PUSH rr
+BASE 0xF6 OR A,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.4 OR n
+BASE 0xF7 RST 0x30 :: M1 F:PC ; M2 I ; M3 W:SP-1=PCH ; M4 W:SP-2=PCL, PC<-0x30  # cite: gbctr 6.7 RST n
+BASE 0xF8 LD HL,SP+e :: M1 F:PC ; M2 R:PC->T0 ; M3 I  # cite: gbctr 6.3 LD HL,SP+e
+BASE 0xF9 LD SP,HL :: M1 F:PC ; M2 I  # cite: gbctr 6.3 LD SP,HL
+BASE 0xFA LD A,(nn) :: M1 F:PC ; M2 R:PC->T0 ; M3 R:PC->T1 ; M4 R:T1T0->T0  # cite: gbctr 6.2 LD A,(nn)
+BASE 0xFB EI :: M1 F:PC  # cite: gbctr 6.8 EI
+BASE 0xFC ILLEGAL :: M1 F:PC  # cite: spec ILLEGAL rule - gbctr 6.1 Undefined opcodes is heading only
+BASE 0xFD ILLEGAL :: M1 F:PC  # cite: spec ILLEGAL rule - gbctr 6.1 Undefined opcodes is heading only
+BASE 0xFE CP A,n :: M1 F:PC ; M2 R:PC->T0  # cite: gbctr 6.4 CP n
+BASE 0xFF RST 0x38 :: M1 F:PC ; M2 I ; M3 W:SP-1=PCH ; M4 W:SP-2=PCL, PC<-0x38  # cite: gbctr 6.7 RST n
+CB 0x00 RLC B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x01 RLC C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x02 RLC D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x03 RLC E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x04 RLC H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x05 RLC L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x06 RLC (HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x07 RLC A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x08 RRC B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x09 RRC C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x0A RRC D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x0B RRC E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x0C RRC H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x0D RRC L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x0E RRC (HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x0F RRC A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x10 RL B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x11 RL C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x12 RL D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x13 RL E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x14 RL H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x15 RL L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x16 RL (HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x17 RL A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x18 RR B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x19 RR C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x1A RR D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x1B RR E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x1C RR H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x1D RR L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x1E RR (HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x1F RR A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x20 SLA B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x21 SLA C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x22 SLA D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x23 SLA E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x24 SLA H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x25 SLA L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x26 SLA (HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x27 SLA A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x28 SRA B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x29 SRA C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x2A SRA D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x2B SRA E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x2C SRA H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x2D SRA L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x2E SRA (HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x2F SRA A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x30 SWAP B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x31 SWAP C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x32 SWAP D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x33 SWAP E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x34 SWAP H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x35 SWAP L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x36 SWAP (HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x37 SWAP A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x38 SRL B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x39 SRL C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x3A SRL D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x3B SRL E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x3C SRL H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x3D SRL L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x3E SRL (HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x3F SRL A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x40 BIT 0,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x41 BIT 0,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x42 BIT 0,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x43 BIT 0,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x44 BIT 0,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x45 BIT 0,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x46 BIT 0,(HL) :: M3 R:HL->T0  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x47 BIT 0,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x48 BIT 1,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x49 BIT 1,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x4A BIT 1,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x4B BIT 1,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x4C BIT 1,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x4D BIT 1,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x4E BIT 1,(HL) :: M3 R:HL->T0  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x4F BIT 1,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x50 BIT 2,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x51 BIT 2,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x52 BIT 2,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x53 BIT 2,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x54 BIT 2,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x55 BIT 2,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x56 BIT 2,(HL) :: M3 R:HL->T0  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x57 BIT 2,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x58 BIT 3,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x59 BIT 3,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x5A BIT 3,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x5B BIT 3,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x5C BIT 3,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x5D BIT 3,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x5E BIT 3,(HL) :: M3 R:HL->T0  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x5F BIT 3,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x60 BIT 4,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x61 BIT 4,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x62 BIT 4,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x63 BIT 4,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x64 BIT 4,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x65 BIT 4,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x66 BIT 4,(HL) :: M3 R:HL->T0  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x67 BIT 4,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x68 BIT 5,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x69 BIT 5,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x6A BIT 5,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x6B BIT 5,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x6C BIT 5,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x6D BIT 5,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x6E BIT 5,(HL) :: M3 R:HL->T0  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x6F BIT 5,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x70 BIT 6,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x71 BIT 6,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x72 BIT 6,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x73 BIT 6,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x74 BIT 6,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x75 BIT 6,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x76 BIT 6,(HL) :: M3 R:HL->T0  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x77 BIT 6,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x78 BIT 7,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x79 BIT 7,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x7A BIT 7,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x7B BIT 7,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x7C BIT 7,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x7D BIT 7,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x7E BIT 7,(HL) :: M3 R:HL->T0  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x7F BIT 7,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x80 RES 0,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x81 RES 0,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x82 RES 0,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x83 RES 0,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x84 RES 0,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x85 RES 0,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x86 RES 0,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x87 RES 0,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x88 RES 1,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x89 RES 1,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x8A RES 1,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x8B RES 1,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x8C RES 1,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x8D RES 1,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x8E RES 1,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x8F RES 1,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x90 RES 2,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x91 RES 2,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x92 RES 2,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x93 RES 2,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x94 RES 2,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x95 RES 2,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x96 RES 2,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x97 RES 2,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x98 RES 3,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x99 RES 3,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x9A RES 3,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x9B RES 3,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x9C RES 3,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x9D RES 3,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x9E RES 3,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0x9F RES 3,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xA0 RES 4,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xA1 RES 4,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xA2 RES 4,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xA3 RES 4,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xA4 RES 4,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xA5 RES 4,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xA6 RES 4,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xA7 RES 4,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xA8 RES 5,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xA9 RES 5,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xAA RES 5,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xAB RES 5,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xAC RES 5,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xAD RES 5,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xAE RES 5,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xAF RES 5,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xB0 RES 6,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xB1 RES 6,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xB2 RES 6,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xB3 RES 6,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xB4 RES 6,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xB5 RES 6,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xB6 RES 6,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xB7 RES 6,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xB8 RES 7,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xB9 RES 7,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xBA RES 7,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xBB RES 7,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xBC RES 7,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xBD RES 7,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xBE RES 7,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xBF RES 7,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xC0 SET 0,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xC1 SET 0,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xC2 SET 0,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xC3 SET 0,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xC4 SET 0,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xC5 SET 0,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xC6 SET 0,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xC7 SET 0,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xC8 SET 1,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xC9 SET 1,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xCA SET 1,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xCB SET 1,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xCC SET 1,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xCD SET 1,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xCE SET 1,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xCF SET 1,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xD0 SET 2,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xD1 SET 2,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xD2 SET 2,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xD3 SET 2,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xD4 SET 2,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xD5 SET 2,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xD6 SET 2,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xD7 SET 2,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xD8 SET 3,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xD9 SET 3,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xDA SET 3,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xDB SET 3,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xDC SET 3,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xDD SET 3,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xDE SET 3,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xDF SET 3,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xE0 SET 4,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xE1 SET 4,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xE2 SET 4,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xE3 SET 4,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xE4 SET 4,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xE5 SET 4,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xE6 SET 4,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xE7 SET 4,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xE8 SET 5,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xE9 SET 5,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xEA SET 5,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xEB SET 5,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xEC SET 5,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xED SET 5,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xEE SET 5,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xEF SET 5,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xF0 SET 6,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xF1 SET 6,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xF2 SET 6,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xF3 SET 6,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xF4 SET 6,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xF5 SET 6,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xF6 SET 6,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xF7 SET 6,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xF8 SET 7,B :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xF9 SET 7,C :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xFA SET 7,D :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xFB SET 7,E :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xFC SET 7,H :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xFD SET 7,L :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xFE SET 7,(HL) :: M3 R:HL->T0 ; M4 W:HL=ALU  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
+CB 0xFF SET 7,A :: (none)  # cite: CB prefix pattern (gbctr 6.6 rules; checked against legacy cost)
