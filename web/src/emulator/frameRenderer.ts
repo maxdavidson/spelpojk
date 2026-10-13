@@ -1,10 +1,10 @@
 /**
  * Presents the core's frames with WebGL2.
  *
- * The earlier path converted every pixel on the CPU and then handed a fresh
- * `ImageData` to `putImageData` each frame, which Safari copies on the main
- * thread. Here the raw 16-bit BGR555 frame is uploaded unchanged into an
- * integer texture, and a fragment shader does the colour widening and the
+ * A 2D canvas would need a per-pixel conversion on the CPU and a fresh
+ * `ImageData` handed to `putImageData` every frame, which Safari copies on the
+ * main thread. Instead, the raw 16-bit BGR555 frame is uploaded unchanged into
+ * an integer texture, and a fragment shader does the colour widening and the
  * nearest-neighbour sampling. Each frame is one texture upload and one draw.
  */
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./Emulator";
@@ -31,7 +31,7 @@ void main() {
   uint pixel = texelFetch(u_frame, texel, 0).r;
   // BGR555: red in bits 0-4, green in 5-9, blue in 10-14.
   vec3 level = vec3(uvec3(pixel, pixel >> 5u, pixel >> 10u) & 31u);
-  // Widen 5 bits to 8 by replicating the high bits, as the CPU path did.
+  // Widen each 5-bit channel to 8 bits: (v << 3) | (v >> 2), so 31 -> 255.
   o_color = vec4((level * 8.0 + floor(level / 4.0)) / 255.0, 1.0);
 }`;
 

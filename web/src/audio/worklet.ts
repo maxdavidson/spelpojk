@@ -9,8 +9,8 @@
  * the ring's size comes from the same module the controller reads.
  *
  * Runs in an `AudioWorkletGlobalScope`: there is no `window`, no DOM, and no
- * `AudioContext` of its own. iOS Safari only provides this global from 14.5,
- * which is why `audio.ts` keeps a path that does not need it.
+ * `AudioContext` of its own. Not every engine provides this global, which is
+ * why `audio.ts` keeps a fallback path that does not need it.
  */
 
 import { RingBuffer } from "./ring-buffer";

@@ -23,14 +23,20 @@ export interface StoredRom {
   bytes: ArrayBuffer;
 }
 
-export interface StoredState {
+interface StoredState {
   romId: string;
   battery: ArrayBuffer;
   savedAt: number;
 }
 
+/**
+ * The one connection every call shares. It is cleared when it closes or fails,
+ * so the next call opens a fresh one.
+ */
+let connection: Promise<IDBDatabase> | undefined;
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  connection ??= new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === "undefined") {
       reject(new Error("IndexedDB is not available in this browser"));
       return;
@@ -47,36 +53,72 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_STATE, { keyPath: "romId" });
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      // A tab that upgrades the schema must not wait on this one, so close on
+      // `versionchange`. `onclose` covers the browser closing the connection
+      // itself, for example when the user clears site data. Either way the
+      // next call reopens. `blocked` is not handled: this connection never
+      // holds up an upgrade, so that event cannot fire for it.
+      db.onversionchange = () => {
+        db.close();
+        connection = undefined;
+      };
+      db.onclose = () => {
+        connection = undefined;
+      };
+      resolve(db);
+    };
     request.onerror = () => reject(request.error ?? new Error("IndexedDB open failed"));
+  }).catch((error: unknown) => {
+    // A failed open is not cached, so a later call can try again.
+    connection = undefined;
+    throw error;
   });
+  return connection;
 }
 
-function tx<T>(
-  store: string,
+/**
+ * Run one transaction over `stores` and resolve with `body`'s request result,
+ * but only once the transaction has committed. A request's success fires before
+ * its write is durable, so resolving on it would report a save the browser can
+ * still abort.
+ */
+function transact<T>(
+  stores: string | string[],
   mode: IDBTransactionMode,
-  body: (s: IDBObjectStore) => IDBRequest<T>,
+  body: (transaction: IDBTransaction) => IDBRequest<T>,
 ): Promise<T> {
   return openDb().then(
     (db) =>
       new Promise<T>((resolve, reject) => {
-        const transaction = db.transaction(store, mode);
-        const request = body(transaction.objectStore(store));
-        request.onsuccess = () => resolve(request.result);
+        const transaction = db.transaction(stores, mode);
+        const request = body(transaction);
         request.onerror = () => reject(request.error ?? new Error("IndexedDB request failed"));
-        transaction.oncomplete = () => db.close();
+        // A failed request fires `error` on the transaction, then aborts it with
+        // the request's error in `transaction.error`. Handling `abort` therefore
+        // catches failures in any request in the transaction, not just `request`.
+        transaction.onabort = () =>
+          reject(transaction.error ?? new Error("IndexedDB transaction was aborted"));
+        transaction.oncomplete = () => resolve(request.result);
       }),
   );
 }
 
-/** FNV-1a over every byte, from one seed. Not cryptographic. */
-function fnv1a(bytes: Uint8Array, seed: number): number {
-  let h = seed >>> 0;
-  for (const byte of bytes) {
-    h ^= byte;
-    h = Math.imul(h, 0x01000193) >>> 0;
+/** FNV-1a over every byte, from two seeds in one pass. Not cryptographic. */
+function fnv1aPair(bytes: Uint8Array, seedA: number, seedB: number): [number, number] {
+  // The lanes stay signed 32-bit values until the end. `Math.imul` already
+  // keeps only the low 32 bits, so this is the same arithmetic as converting
+  // with `>>> 0` on every step. This is an indexed loop, not for-of, because
+  // that was the fastest form measured in V8 on an 8 MiB ROM.
+  let a = seedA | 0;
+  let b = seedB | 0;
+  for (let i = 0; i < bytes.length; i += 1) {
+    const byte = bytes[i] ?? 0;
+    a = Math.imul(a ^ byte, 0x01000193);
+    b = Math.imul(b ^ byte, 0x01000193);
   }
-  return h;
+  return [a >>> 0, b >>> 0];
 }
 
 /**
@@ -89,8 +131,9 @@ export async function romId(bytes: Uint8Array): Promise<string> {
   // fallback hashes every byte, not just the length: two equal-sized ROMs must
   // not share an id, or one game would load the other's save.
   if (!globalThis.crypto?.subtle) {
+    const [a, b] = fnv1aPair(bytes, 0x811c9dc5, 0x9747b28c);
     const hex = (n: number) => n.toString(16).padStart(8, "0");
-    return `fnv-${bytes.length}-${hex(fnv1a(bytes, 0x811c9dc5))}${hex(fnv1a(bytes, 0x9747b28c))}`;
+    return `fnv-${bytes.length}-${hex(a)}${hex(b)}`;
   }
   const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes as unknown as BufferSource);
   return Array.from(new Uint8Array(digest))
@@ -100,9 +143,11 @@ export async function romId(bytes: Uint8Array): Promise<string> {
 
 export async function saveRom(name: string, bytes: Uint8Array): Promise<string> {
   const id = await romId(bytes);
+  // Copy into a buffer of exactly this length. A view over a larger buffer
+  // would be stored with all of that buffer.
   const copy = bytes.slice();
-  await tx(STORE_ROMS, "readwrite", (store) =>
-    store.put({
+  await transact(STORE_ROMS, "readwrite", (tx) =>
+    tx.objectStore(STORE_ROMS).put({
       id,
       name,
       size: copy.byteLength,
@@ -114,41 +159,44 @@ export async function saveRom(name: string, bytes: Uint8Array): Promise<string> 
 }
 
 export async function listRoms(): Promise<StoredRom[]> {
-  const all = await tx<StoredRom[]>(STORE_ROMS, "readonly", (store) => store.getAll());
+  const all = await transact<StoredRom[]>(STORE_ROMS, "readonly", (tx) =>
+    tx.objectStore(STORE_ROMS).getAll(),
+  );
   return all.sort((a, b) => b.addedAt - a.addedAt);
 }
 
 export async function loadRom(id: string): Promise<StoredRom | undefined> {
-  return tx<StoredRom | undefined>(STORE_ROMS, "readonly", (store) => store.get(id));
+  return transact<StoredRom | undefined>(STORE_ROMS, "readonly", (tx) =>
+    tx.objectStore(STORE_ROMS).get(id),
+  );
 }
 
 export async function deleteRom(id: string): Promise<void> {
-  await tx(STORE_ROMS, "readwrite", (store) => store.delete(id));
-  await tx(STORE_STATE, "readwrite", (store) => store.delete(id));
+  // One transaction over both stores, so a ROM and its save are removed
+  // together or not at all.
+  await transact([STORE_ROMS, STORE_STATE], "readwrite", (tx) => {
+    tx.objectStore(STORE_STATE).delete(id);
+    return tx.objectStore(STORE_ROMS).delete(id);
+  });
 }
 
-export async function saveState(romId: string, battery: Uint8Array): Promise<void> {
+export async function saveState(id: string, battery: Uint8Array): Promise<void> {
   const copy = battery.slice();
-  await tx(STORE_STATE, "readwrite", (store) =>
-    store.put({
-      romId,
+  await transact(STORE_STATE, "readwrite", (tx) =>
+    tx.objectStore(STORE_STATE).put({
+      romId: id,
       battery: copy.buffer,
       savedAt: Date.now(),
     } satisfies StoredState),
   );
 }
 
-export async function loadState(romId: string): Promise<StoredState | undefined> {
-  return tx<StoredState | undefined>(STORE_STATE, "readonly", (store) => store.get(romId));
+export async function loadState(id: string): Promise<StoredState | undefined> {
+  return transact<StoredState | undefined>(STORE_STATE, "readonly", (tx) =>
+    tx.objectStore(STORE_STATE).get(id),
+  );
 }
 
-export async function deleteState(romId: string): Promise<void> {
-  await tx(STORE_STATE, "readwrite", (store) => store.delete(romId));
-}
-
-/** Approximate bytes in use, for the storage readout in settings. */
-export async function storageEstimate(): Promise<{ usage: number; quota: number }> {
-  if (!navigator.storage?.estimate) return { usage: 0, quota: 0 };
-  const { usage = 0, quota = 0 } = await navigator.storage.estimate();
-  return { usage, quota };
+export async function deleteState(id: string): Promise<void> {
+  await transact(STORE_STATE, "readwrite", (tx) => tx.objectStore(STORE_STATE).delete(id));
 }

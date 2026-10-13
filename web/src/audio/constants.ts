@@ -8,12 +8,17 @@
  * than a visible bug.
  */
 
-/** The core's output rate. Anything else would need resampling. */
+/**
+ * The core's output rate, and the rate the AudioContext is asked for. Nothing
+ * resamples, so the context has to run at this rate.
+ */
 export const SAMPLE_RATE = 44_100;
 
 /**
- * Ring buffer size in stereo frames. 8 frames of gameplay is ~0.13 s: long
- * enough to absorb a dropped RAF frame without underrunning, short enough
- * that a pause does not replay stale audio.
+ * Ring buffer capacity in stereo frames: 8192 is about 186 ms at 44.1 kHz.
+ * It is a ceiling, not a target. The producer and the speaker run at the same
+ * rate, so the fill level normally swings within about one emulated tick's
+ * worth of samples (~16 ms at 60 Hz). The capacity is headroom for a late tick
+ * or a stalled callback, not added latency.
  */
 export const RING_FRAMES = 8192;

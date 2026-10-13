@@ -39,13 +39,10 @@ const KEY_CODE_MAP: Record<string, Button> = {
 };
 
 /**
- * `KeyboardEvent.key` fallback, lower-cased.
- *
- * This exists because `code` is the newer of the two properties and Safari is
- * the browser that has been slowest to populate it consistently — in some
- * configurations it arrives empty for the letter and modifier keys while the
- * arrow keys still report normally. `key` has been supported everywhere for
- * far longer, so a lookup that falls back to it keeps those keys playable.
+ * `KeyboardEvent.key` fallback, lower-cased. It is consulted only when `code`
+ * has no mapping, which is the case for events where the browser leaves `code`
+ * empty. `key` depends on the keyboard layout, so these are the letters a
+ * QWERTY player would press.
  */
 const KEY_VALUE_MAP: Record<string, Button> = {
   arrowright: "Right",
@@ -68,8 +65,8 @@ const KEY_VALUE_MAP: Record<string, Button> = {
 /**
  * Resolve the button a key event means.
  *
- * Code first, because it is layout-independent; `key` second, because it is
- * the property Safari is most likely to have.
+ * Code first, because it is layout-independent; `key` second, for events where
+ * `code` gives no answer.
  */
 function buttonForKey(event: KeyboardEvent): Button | undefined {
   return (
@@ -91,13 +88,20 @@ const PAD_MAP: Record<number, Button> = {
   5: "A", // RB
 };
 
-/** PAD_MAP as (button index, mask bit) pairs, resolved once rather than per poll. */
+/** PAD_MAP as (button index, mask bit) pairs, resolved once, not per poll. */
 const PAD_BITS: ReadonlyArray<readonly [number, number]> = Object.entries(
   PAD_MAP,
 ).map(([index, button]): [number, number] => [
   Number(index),
   1 << BUTTONS.indexOf(button),
 ]);
+
+/** Analog-stick deflection past which a direction counts as pressed. */
+const STICK_THRESHOLD = 0.4;
+const STICK_LEFT = 1 << BUTTONS.indexOf("Left");
+const STICK_RIGHT = 1 << BUTTONS.indexOf("Right");
+const STICK_UP = 1 << BUTTONS.indexOf("Up");
+const STICK_DOWN = 1 << BUTTONS.indexOf("Down");
 
 /** How often to look for a pad while none is connected. */
 const IDLE_PAD_POLL_MS = 500;
@@ -110,10 +114,9 @@ export class InputManager {
     gamepad: 0,
     touch: 0,
   };
-  private pressedKeys = new Set<string>();
   private listeners = new Set<(mask: ButtonMask) => void>();
   private padListeners = new Set<(pads: number) => void>();
-  /** How many pads were connected at the last poll, for the connect indicator. */
+  /** Pads connected at the last poll, for the connect indicator. */
   private padCount = 0;
   /** Animation-frame id of the poll, while a pad is connected. */
   private padFrame = 0;
@@ -125,7 +128,8 @@ export class InputManager {
   attach(): () => void {
     if (this.detachers.length > 0) return () => this.dispose();
 
-    const onKeyDown = (event: KeyboardEvent) => {      const button = buttonForKey(event);
+    const onKeyDown = (event: KeyboardEvent) => {
+      const button = buttonForKey(event);
       if (!button) return;
       // Prevent the page from scrolling on arrow keys and Space-ish keys,
       // which on a phone browser would otherwise fight the game.
@@ -133,21 +137,18 @@ export class InputManager {
       // Ignore auto-repeat: the button is already held, and a repeat would
       // only churn the mask.
       if (event.repeat) return;
-      this.pressedKeys.add(event.code || event.key);
       this.set("keyboard", button, true);
     };
     const onKeyUp = (event: KeyboardEvent) => {
       const button = buttonForKey(event);
       if (!button) return;
       event.preventDefault();
-      this.pressedKeys.delete(event.code || event.key);
       this.set("keyboard", button, false);
     };
     // A window that loses focus mid-keypress never sees the keyup, so clear
     // the keyboard mask wholesale on blur. Otherwise the game thinks a button
     // is held forever.
     const onBlur = () => {
-      this.pressedKeys.clear();
       this.masks.keyboard = 0;
       this.emit();
     };
@@ -186,7 +187,6 @@ export class InputManager {
     this.masks.gamepad = 0;
     this.masks.keyboard = 0;
     this.masks.touch = 0;
-    this.pressedKeys.clear();
     this.emit();
   }
 
@@ -205,6 +205,11 @@ export class InputManager {
     this.scheduleGamepadPoll(poll);
   }
 
+  /**
+   * Arm the next poll. The rate follows the pad count as the poll just
+   * measured it, so a pad that appears or disappears changes the cadence on
+   * the very next poll.
+   */
   private scheduleGamepadPoll(poll: () => void): void {
     if (this.padCount > 0) {
       this.padFrame = requestAnimationFrame(poll);
@@ -213,6 +218,7 @@ export class InputManager {
     }
   }
 
+  /** Cancel whichever poll is armed: the animation-frame one or the timer. */
   private stopGamepadPolling(): void {
     if (this.padFrame !== 0) {
       cancelAnimationFrame(this.padFrame);
@@ -239,11 +245,12 @@ export class InputManager {
       }
       // Analog sticks drive the D-pad too: most mobile controllers map them
       // to axes rather than to hat buttons.
-      const [x = 0, y = 0] = pad.axes;
-      if (x < -0.4) mask |= 1 << BUTTONS.indexOf("Left");
-      if (x > 0.4) mask |= 1 << BUTTONS.indexOf("Right");
-      if (y < -0.4) mask |= 1 << BUTTONS.indexOf("Up");
-      if (y > 0.4) mask |= 1 << BUTTONS.indexOf("Down");
+      const x = pad.axes[0] ?? 0;
+      const y = pad.axes[1] ?? 0;
+      if (x < -STICK_THRESHOLD) mask |= STICK_LEFT;
+      if (x > STICK_THRESHOLD) mask |= STICK_RIGHT;
+      if (y < -STICK_THRESHOLD) mask |= STICK_UP;
+      if (y > STICK_THRESHOLD) mask |= STICK_DOWN;
     }
     if (connected !== this.padCount) {
       this.padCount = connected;
@@ -264,17 +271,20 @@ export class InputManager {
     const index = BUTTONS.indexOf(button);
     if (index < 0) return;
     const bit = 1 << index;
-    const next = pressed
-      ? this.masks[source] | bit
-      : this.masks[source] & ~bit;
-    if (next === this.masks[source]) return;
+    const current = this.masks[source];
+    const next = pressed ? current | bit : current & ~bit;
+    if (next === current) return;
     this.masks[source] = next;
     this.emit();
   }
 
+  /** The three sources OR'd together: the mask the core sees. */
+  private combined(): ButtonMask {
+    return this.masks.keyboard | this.masks.gamepad | this.masks.touch;
+  }
+
   private emit(): void {
-    const mask =
-      this.masks.keyboard | this.masks.gamepad | this.masks.touch;
+    const mask = this.combined();
     for (const listener of this.listeners) listener(mask);
   }
 
@@ -300,6 +310,6 @@ export class InputManager {
 
   /** Current combined mask, read on demand (e.g. on gamepad attach). */
   get mask(): ButtonMask {
-    return this.masks.keyboard | this.masks.gamepad | this.masks.touch;
+    return this.combined();
   }
 }

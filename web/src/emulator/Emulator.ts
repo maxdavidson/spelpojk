@@ -30,7 +30,8 @@
  * worklet either starves or backs up, because the audio hardware is the one
  * clock here that nobody gets to negotiate with.
  */
-import { BUTTONS, type Button, type ButtonMask } from "./buttons";
+import { BUTTONS, type ButtonMask } from "./buttons";
+import type { Engine } from "../wasm/spelpojk_wasm.js";
 import { loadWasm, type WasmModule } from "./wasm";
 
 /** Screen geometry, fixed by hardware. */
@@ -41,35 +42,29 @@ export const SCREEN_HEIGHT = 144;
  * The Game Boy's master clock: 1 T-cycle per dot at 4.194304 MHz.
  * (Pan Docs "Clock speeds".)
  */
-export const MASTER_CLOCK = 4_194_304;
+const MASTER_CLOCK = 4_194_304;
 
 /** One emulated frame: 154 lines x 456 dots. */
-export const CYCLES_PER_FRAME = 154 * 456;
-
-/**
- * The hardware frame rate, in frames per second. Not 60: 59.7275 is the real
- * number, and the 0.45% is the difference between "roughly PAL speed" and
- * "right" — audible as a slight pitch error over a long session.
- */
-export const FRAMES_PER_SECOND = MASTER_CLOCK / CYCLES_PER_FRAME;
+const CYCLES_PER_FRAME = 154 * 456;
 
 /**
  * Longest catch-up allowed, in emulated milliseconds. After a stall — a GC
  * pause, a tab that was hidden, a phone that locked — the elapsed time since
  * the last tick can be seconds. Running all of it at once would freeze the
- * page for that long, so the debt is capped and the game resumes slightly
- * behind real time instead. This is the standard emulator trade: a brief,
- * never-recovered slowdown is far better than a visible freeze.
+ * page for that long, so the time counted per tick is capped and the game
+ * resumes slightly behind real time instead. This is the standard emulator
+ * trade: losing a few seconds of game time is far better than a visible freeze.
  */
 const MAX_CATCHUP_MS = 100;
 
 export type EmulatorStatus = "idle" | "running" | "paused" | "error";
 
 export class Emulator {
-  private engine: import("../wasm/spelpojk_wasm.js").Engine;
+  private engine: Engine;
   private raf = 0;
   /**
-   * Whole emulated frames the engine has completed, as of the last tick.
+   * Whole emulated frames the engine has completed, as of the last tick or
+   * step.
    *
    * The core's own counter — it advances at the VBlank where a finished frame
    * is swapped into the buffer a host reads. Driving the presentation from it
@@ -79,9 +74,7 @@ export class Emulator {
   private framesCompleted = 0;
   /** Frames the engine had completed as of the last `present`. */
   private framesPresented = 0;
-  /** Held button bits, merged from every input source. */
-  private mask: ButtonMask = 0;
-  /** Reused frame buffer: one u16 BGR555 pixel each, no per-frame allocation. */
+  /** Reused frame buffer: one u16 BGR555 pixel each, never reallocated. */
   private pixels = new Uint16Array(SCREEN_WIDTH * SCREEN_HEIGHT);
   private statusValue: EmulatorStatus = "idle";
   /**
@@ -96,7 +89,7 @@ export class Emulator {
   /** Emulated T-cycles owed but not yet run, carried between ticks. */
   private cycleDebt = 0;
 
-  private constructor(engine: import("../wasm/spelpojk_wasm.js").Engine) {
+  private constructor(engine: Engine) {
     this.engine = engine;
   }
 
@@ -111,32 +104,15 @@ export class Emulator {
     return this.statusValue;
   }
 
-  /** Press or release one button, without disturbing the other sources. */
-  setButton(button: Button, pressed: boolean): void {
-    const index = BUTTONS.indexOf(button);
-    if (index < 0) return;
-    // Read-modify-write the live bit so keyboard, gamepad and touch can all
-    // drive the same mask without one source clobbering another's held
-    // buttons.
-    const bit = 1 << index;
-    if (pressed) {
-      this.mask |= bit;
-    } else {
-      this.mask &= ~bit;
-    }
-    this.engine.set_button(index, pressed);
-  }
-
-  /** Write an entire mask at once (gamepad reads, save-state restores). */
+  /**
+   * Write the whole held-button mask to the core. The input manager sends its
+   * combined mask on every change, and a newly started emulator is given the
+   * current one so that buttons already held carry over.
+   */
   setMask(mask: ButtonMask): void {
-    this.mask = mask;
-    for (const [index] of BUTTONS.entries()) {
+    for (let index = 0; index < BUTTONS.length; index += 1) {
       this.engine.set_button(index, (mask & (1 << index)) !== 0);
     }
-  }
-
-  get currentMask(): ButtonMask {
-    return this.mask;
   }
 
   /** Register the frame callback. Pass `null` to stop receiving frames. */
@@ -144,17 +120,21 @@ export class Emulator {
     this.onFrame = cb;
   }
 
-  /** Attach the audio sink. Must be called from a user gesture on iOS. */
+  /** Attach or detach (`null`) the audio sink that receives mixed samples. */
   setAudioSink(sink: AudioSink | null): void {
     this.audio = sink;
   }
 
   /**
-   * Run one emulated frame, exactly. Used by a paused single-step rather than
-   * by the running loop, which paces by clock instead (see the file header).
+   * Run exactly one emulated frame and present it. Used by a paused
+   * single-step; the running loop paces by clock instead (see the file header).
    */
   stepFrame(): void {
     this.engine.tick_cycles(CYCLES_PER_FRAME);
+    // Keep the counters in step with the engine, so the FPS readout and the
+    // next tick's present check both treat the stepped frame as already shown.
+    this.framesCompleted = this.engine.frames_completed();
+    this.framesPresented = this.framesCompleted;
     this.pumpAudio();
     this.present();
   }
@@ -184,9 +164,12 @@ export class Emulator {
       elapsed = MAX_CATCHUP_MS;
     }
 
-    // Elapsed wall-clock seconds -> master clocks owed. A 60 Hz tick owes
-    // 70 224*0.9979 ~ 70 045; a 120 Hz tick owes about half that, and the
-    // remainder carries to the next tick in `cycleDebt`.
+    // Elapsed wall-clock time -> master clocks owed. A 60 Hz tick owes
+    // 4 194 304 / 60 ~ 69 905 T-cycles, a little under one frame, and the
+    // fraction of a cycle left over carries in `cycleDebt`. The owed total
+    // follows the master clock, so the game runs at the hardware rate of
+    // 4 194 304 / 70 224 = 59.7275 frames per second, not at 60. A 120 Hz tick
+    // owes about half a frame.
     this.cycleDebt += (elapsed / 1000) * MASTER_CLOCK;
     const owed = Math.floor(this.cycleDebt);
     if (owed === 0) {
@@ -201,13 +184,13 @@ export class Emulator {
     // Present when the core reports a newly completed frame.
     //
     // The core publishes a frame exactly at the VBlank where the 144th line
-    // finishes drawing, and this counter advances at that same instant. So a
+    // finishes drawing, and this counter advances at that same instant, so a
     // present driven by it reads a buffer that was just swapped in whole.
     //
-    // This replaces the previous guard, which compared a fractional local
-    // count against the cycles *owed*: at 120 Hz each tick owes half a frame,
-    // so the counter crossed an integer at an arbitrary point in the frame
-    // and the read buffer held half of the new frame over half of the old.
+    // Gating on this class's own cycle count would not work: at 120 Hz each
+    // tick owes half a frame, so that count crosses a whole frame at an
+    // arbitrary point, and the read buffer could hold half of the new frame
+    // over half of the old.
     this.framesCompleted = this.engine.frames_completed();
     if (this.framesCompleted !== this.framesPresented) {
       this.framesPresented = this.framesCompleted;
@@ -235,11 +218,7 @@ export class Emulator {
    */
   private pumpAudio(): void {
     if (!this.audio) return;
-    const available = this.engine.audio_frames_available();
-    if (available === 0) return;
-    const capacity = this.audio.buffer.length / 2;
-    const wanted = Math.min(available, capacity);
-    if (wanted === 0) return;
+    if (this.engine.audio_frames_available() === 0) return;
     const written = this.engine.copy_audio_stereo(this.audio.buffer);
     if (written === 0) return;
     this.audio.commit(written);
@@ -266,7 +245,7 @@ export class Emulator {
   }
 
   /**
-   * Emulated frames completed since `start`, for the FPS readout.
+   * Emulated frames the engine has completed, as of the last tick or step.
    *
    * This counts the *game's* frames, not the display's: on a 120 Hz panel a
    * 60 fps game completes one emulated frame every two animation frames, so
@@ -312,11 +291,11 @@ export class Emulator {
  * and blocks them for the worklet.
  *
  * The buffer is owned by the sink rather than by the emulator, because the
- * sink is what has to be sized for the worklet's block size; the emulator
- * just copies into whatever it is handed and says how much it wrote.
+ * sink knows how many frames it can take in one commit; the emulator copies
+ * into whatever it is handed and says how much it wrote.
  */
 export interface AudioSink {
-  /** Scratch `i16` planes (L,R interleaved) the core copies into. */
+  /** Interleaved L/R `i16` samples the core copies into. */
   readonly buffer: Int16Array;
   /** Called with the number of stereo frames now populated in `buffer`. */
   commit(frames: number): void;
