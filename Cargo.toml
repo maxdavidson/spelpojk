@@ -43,7 +43,11 @@ codegen-units = 1
 inherits = "release"
 opt-level = "s"
 
-# A wasm build that keeps DWARF, for debugging the core in Chrome.
+# A wasm build that keeps DWARF, for debugging the core in Chrome. It inherits
+# the release profile, so it runs at the speed of the shipped build. Inheriting
+# `dev` ran the emulator about ten times slower in the browser (6 fps against
+# 60), which made it useless for watching the game run.
+#
 # `wasm-bindgen` strips debug sections unless told not to, so this profile is
 # only useful together with its `--keep-debug` flag -- see `web`'s
 # `build:wasm:debug` script.
@@ -53,11 +57,11 @@ opt-level = "s"
 # the .wasm, where the browser cannot see it. `strip = "none"` guards against
 # the debuginfo being discarded even though it was generated.
 #
-# Debug builds are much larger -- about 3 MB, against about 512 KB for the release
-# wasm -- so they are for local debugging only and are never shipped. Both the
-# artefacts land in `web/src/wasm`, which is gitignored.
+# The artefact is about 7.5 MB, against about 515 KB for release, so it is for
+# local debugging and is never shipped. `build:wasm` and `build:wasm:debug` both
+# write to `web/src/wasm`, so running one replaces the other's output.
 [profile.wasm-debug]
-inherits = "dev"
+inherits = "release"
 debug = 2
 split-debuginfo = "off"
 strip = "none"
