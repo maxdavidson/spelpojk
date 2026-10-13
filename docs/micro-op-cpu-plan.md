@@ -263,7 +263,7 @@ enum MicroOp {
    - Exclude HALT, STOP, and the undefined opcodes (`exec` treats them as a 1-M NOP,
      `cpu/exec.rs:14`). EI and DI stay in: with IME=0 they make no poll reads.
    - Gate: zero diffs on both parts.
-3. **Switch the engine.** Per-M-cycle device ticking in `tick_cycles`,
+3. **Switch the engine. Done.** `tick_cycles`, `tick_to_vblank` and `trace_instructions` now run instructions through `CPU::step_mcycle` (in `engine/tick.rs`), ticking APU, timer, serial and PPU after each M-cycle. Halt, the halt bug and dispatch still run through `tick`. Dispatch is checked after each instruction, as in `tick`, so EI keeps its delay. Results: no test that passed at baseline fails; 27 of the 36 baseline failures now pass, including all six `mem_timing` tests. Wasm frame time is 0.94 ms against 0.91 ms (+3%). Deviation: STOP runs through its table (two M-cycles, IE and IF read untraced), not the legacy arm (one M-cycle). The phase 4 STOP work covers that. Per-M-cycle device ticking in `tick_cycles`,
    `tick_to_vblank`, and `trace_instructions`. HALT and dispatch keep the legacy
    behaviour: a 1 M-cycle halt loop and the 5 M-cycle lump, with IE & IF polled at
    the boundary. STOP delegates to the legacy arm (see HALT and STOP). The HDMA

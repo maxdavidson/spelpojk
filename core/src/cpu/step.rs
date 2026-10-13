@@ -29,102 +29,171 @@ fn instruction_of(op: u8, cb: Option<u8>, t: [u8; 2]) -> Instruction {
   }
 }
 
+/// Whether a micro-op takes an M-cycle. The others ride along in the M-cycle
+/// before them.
+fn costs_mcycle(micro: MicroOp) -> bool {
+  matches!(
+    micro,
+    MicroOp::FetchOpcode
+      | MicroOp::FetchCb
+      | MicroOp::ReadImm8(_)
+      | MicroOp::Read8(..)
+      | MicroOp::Write8(..)
+      | MicroOp::PushHi(_)
+      | MicroOp::PushLo(_)
+      | MicroOp::PopLo(_)
+      | MicroOp::PopHi(_)
+      | MicroOp::Internal
+  )
+}
+
+/// An instruction part-way through its table. `step_mcycle` leaves one of these
+/// between M-cycles.
+#[derive(Clone, Copy)]
+pub(crate) struct InFlight {
+  op: u8,
+  cb: Option<u8>,
+  ops: &'static [MicroOp],
+  idx: usize,
+  m: u32,
+  t: [u8; 2],
+  read: u8,
+  committed: bool,
+  alu: Option<u8>,
+}
+
 impl CPU {
-  /// Run one instruction through its micro-op table. Returns the M-cycles it
-  /// took, as the table counts them.
-  #[allow(dead_code)] // The engine still calls `tick`; phase 3 switches it.
+  /// Run one instruction to its end, and return its M-cycles. The engine runs
+  /// `step_mcycle`; this is for the oracle tests.
+  #[allow(dead_code)]
   pub(crate) fn step(&mut self, bus: &mut Bus) -> MCycles {
-    // The EI latch applies at the top of an instruction, as in `tick`.
-    if self.ime_pending {
-      self.ime = true;
-      self.ime_pending = false;
+    let mut total = 0;
+    loop {
+      let (m, done) = self.step_mcycle(bus);
+      total += m;
+      if done {
+        return MCycles(total);
+      }
     }
-    if self.halt || self.halt_bug || (self.ime && Self::irq_pending(bus)) {
-      return self.tick(bus);
-    }
+  }
 
-    // M1: the opcode fetch. The table's first entry is this fetch.
-    bus.set_m_cycle(1);
-    let op = bus.read(self.pc);
-    self.pc = self.pc.wrapping_add(1);
+  /// Run the instruction up to its next M-cycle, or to its end. Returns the
+  /// M-cycles this call spent, and whether the instruction is finished.
+  ///
+  /// A call spends one M-cycle, and runs the zero-cost micro-ops after it.
+  /// The one exception is a legacy instruction (halt, the halt bug, or
+  /// interrupt dispatch), which `tick` runs whole, so it spends all its
+  /// M-cycles at once.
+  pub(crate) fn step_mcycle(&mut self, bus: &mut Bus) -> (u32, bool) {
+    let (mut f, mut spent) = match self.in_flight.take() {
+      Some(f) => (f, 0),
+      None => {
+        // The EI latch applies at the top of an instruction, as in `tick`.
+        if self.ime_pending {
+          self.ime = true;
+          self.ime_pending = false;
+        }
+        // HALT and the halt bug stay on the legacy path. Interrupt dispatch
+        // is not checked here: it happens after the instruction that ends
+        // with IME set, as in `tick`. That is what gives EI its delay.
+        if self.halt || self.halt_bug {
+          return (self.tick(bus).0, true);
+        }
+        // M1: the opcode fetch, which the table's first entry stands for.
+        bus.set_m_cycle(1);
+        let op = bus.read(self.pc);
+        self.pc = self.pc.wrapping_add(1);
+        // Magic breakpoint: `ld b,b` is a no-op real code never emits (as in `tick`).
+        if op == 0x40 {
+          self.magic += 1;
+        }
+        (
+          InFlight {
+            op,
+            cb: None,
+            ops: &BASE[usize::from(op)],
+            idx: 1,
+            m: 1,
+            t: [0; 2],
+            read: 0,
+            committed: false,
+            alu: None,
+          },
+          1,
+        )
+      }
+    };
 
-    let mut ops: &[MicroOp] = &BASE[usize::from(op)];
-    let mut idx = 1;
-    let mut m: u32 = 1;
-    let mut cb: Option<u8> = None;
-    let mut t = [0u8; 2];
-    // The value of the last memory read: what `commit` works from for a
-    // memory operand.
-    let mut read = 0u8;
-    // `commit` runs once per instruction, at the first ALU write or at the
-    // table's `Commit`, whichever comes first.
-    let mut committed = false;
-    let mut alu: Option<u8> = None;
-
-    while idx < ops.len() {
-      let micro = ops[idx];
-      idx += 1;
+    loop {
+      if f.idx >= f.ops.len() {
+        // Dispatch after the instruction, with its five M-cycles charged to
+        // it (Pan Docs "Interrupt handling"). The engine ticks those as well.
+        if self.ime && bus.irq_pending_untraced() {
+          self.service_interrupt(bus);
+          return (spent + 5, true);
+        }
+        return (spent, true);
+      }
+      let micro = f.ops[f.idx];
+      if costs_mcycle(micro) && spent > 0 {
+        self.in_flight = Some(f);
+        return (spent, false);
+      }
+      f.idx += 1;
+      if costs_mcycle(micro) {
+        f.m += 1;
+        spent += 1;
+        bus.set_m_cycle(f.m);
+      }
       match micro {
-        // Only the table's first entry, which `op` already covers.
-        MicroOp::FetchOpcode => {}
+        // The fetch is done, in the call that starts the instruction.
+        MicroOp::FetchOpcode | MicroOp::Internal => {}
         MicroOp::FetchCb => {
-          m += 1;
-          bus.set_m_cycle(m);
           let cb_op = bus.read(self.pc);
           self.pc = self.pc.wrapping_add(1);
-          cb = Some(cb_op);
-          ops = &CB[usize::from(cb_op)];
-          idx = 0;
+          f.cb = Some(cb_op);
+          f.ops = &CB[usize::from(cb_op)];
+          f.idx = 0;
         }
         MicroOp::ReadImm8(tmp) => {
-          m += 1;
-          bus.set_m_cycle(m);
-          t[slot(tmp)] = bus.read(self.pc);
+          f.t[slot(tmp)] = bus.read(self.pc);
           self.pc = self.pc.wrapping_add(1);
         }
         MicroOp::Read8(a, tmp) => {
-          m += 1;
-          bus.set_m_cycle(m);
-          read = bus.read(self.resolve(a, t));
-          t[slot(tmp)] = read;
+          f.read = bus.read(self.resolve(a, f.t));
+          f.t[slot(tmp)] = f.read;
           self.advance_hl(a);
         }
         MicroOp::Write8(a, s) => {
-          m += 1;
-          bus.set_m_cycle(m);
-          if matches!(s, Src8::Alu) && !committed {
-            alu = self.commit(bus, instruction_of(op, cb, t), read, t);
-            committed = true;
+          if matches!(s, Src8::Alu) && !f.committed {
+            f.alu =
+              self.commit(bus, instruction_of(f.op, f.cb, f.t), f.read, f.t);
+            f.committed = true;
           }
-          let value = self.source(s, t, alu);
-          let addr = self.resolve(a, t);
+          let value = self.source(s, f.t, f.alu);
+          let addr = self.resolve(a, f.t);
           bus.write(addr, value);
           self.advance_hl(a);
         }
         MicroOp::PushHi(s) | MicroOp::PushLo(s) => {
-          m += 1;
-          bus.set_m_cycle(m);
           self.sp = self.sp.wrapping_sub(1);
-          let value = self.source(s, t, alu);
+          let value = self.source(s, f.t, f.alu);
           bus.write(self.sp, value);
         }
         MicroOp::PopLo(tmp) | MicroOp::PopHi(tmp) => {
-          m += 1;
-          bus.set_m_cycle(m);
-          t[slot(tmp)] = bus.read(self.sp);
+          f.t[slot(tmp)] = bus.read(self.sp);
           self.sp = self.sp.wrapping_add(1);
         }
-        MicroOp::Internal => m += 1,
         MicroOp::CondSkip { gate, skip } => {
           if !self.gate_holds(gate, bus) {
-            idx += usize::from(skip);
+            f.idx += usize::from(skip);
           }
         }
         MicroOp::SetPc(p) => {
           self.pc = match p {
-            PcSrc::Abs => u16::from_le_bytes(t),
+            PcSrc::Abs => u16::from_le_bytes(f.t),
             PcSrc::Rel(tmp) => {
-              self.pc.wrapping_add_signed(i16::from(t[slot(tmp)] as i8))
+              self.pc.wrapping_add_signed(i16::from(f.t[slot(tmp)] as i8))
             }
             PcSrc::HlPtr => self.hl(),
             PcSrc::Vector(v) => u16::from(v),
@@ -132,20 +201,20 @@ impl CPU {
         }
         MicroOp::SampleIrq => {}
         MicroOp::StopEffect => {
-          // A pending interrupt makes the padding byte the next opcode: the
+          // A pending interrupt makes the padding byte the next opcode. The
           // CondSkip above left PC on that byte, so nothing else to undo.
           bus.reset_div();
           bus.perform_speed_switch();
         }
         MicroOp::Commit => {
-          if !committed {
-            alu = self.commit(bus, instruction_of(op, cb, t), read, t);
-            committed = true;
+          if !f.committed {
+            f.alu =
+              self.commit(bus, instruction_of(f.op, f.cb, f.t), f.read, f.t);
+            f.committed = true;
           }
         }
       }
     }
-    MCycles(m)
   }
 
   /// The address a micro-op reads or writes.

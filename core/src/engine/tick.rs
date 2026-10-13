@@ -1,4 +1,44 @@
 use super::*;
+use crate::time::MCycles;
+
+/// Run one instruction, ticking the devices as each of its M-cycles completes:
+/// the CPU reads and writes the devices in the M-cycle they are at, not at the
+/// end of the instruction. Returns the instruction's M-cycles and its
+/// master-clock T-cycles. The HDMA drain stays at the instruction end.
+#[allow(clippy::too_many_arguments)]
+fn run_instruction(
+  cpu: &mut CPU,
+  joypad: &mut Joypad,
+  apu: &mut APU,
+  timer: &mut Timer,
+  serial: &mut Serial,
+  cartridge: &mut Cartridge,
+  mem: &mut Memory,
+  ppu: &mut PPU,
+) -> (u32, u32) {
+  let mut m_total = 0;
+  let mut t_total = 0;
+  loop {
+    let (m, done) = cpu.step_mcycle(&mut Bus::new(
+      joypad, apu, timer, serial, cartridge, mem,
+    ));
+    if m > 0 {
+      // Double speed halves the master clocks an M-cycle spans. The timer
+      // and serial run on the CPU clock, which is what `cpu_scaled` gives.
+      let speed = mem.speed();
+      let t = MCycles(m).as_t(speed);
+      apu.tick(t);
+      timer.tick(t.cpu_scaled(speed), mem);
+      serial.tick(t.cpu_scaled(speed), mem);
+      ppu.tick(t, mem);
+      m_total += m;
+      t_total += t.0;
+    }
+    if done {
+      return (m_total, t_total);
+    }
+  }
+}
 
 impl Engine {
   pub fn tick_cycles(&mut self, cycles_to_run: u64) -> u64 {
@@ -17,29 +57,15 @@ impl Engine {
     let mut cycles_advanced = 0;
 
     while cycles_advanced < cycles_to_run {
-      // One instruction per iteration, reported in whole M-cycles and
-      // expanded to T-cycles for the subsystems. The bus borrows end
-      // with the call, freeing the devices to tick.
-      let cycles =
-        cpu.tick(&mut Bus::new(joypad, apu, timer, serial, cartridge, mem));
-      // Double speed halves the T-cycles an M-cycle occupies, so the
-      // master-clock subsystems see less time per instruction while
-      // the CPU executes twice as many. The timer hangs off the CPU
-      // clock, so it takes the scaled count.
-      let speed = mem.speed();
-      let t = cycles.as_t(speed);
-
-      apu.tick(t);
-      timer.tick(t.cpu_scaled(speed), mem);
-      serial.tick(t.cpu_scaled(speed), mem);
-      ppu.tick(t, mem);
-
+      let (_, t) = run_instruction(
+        cpu, joypad, apu, timer, serial, cartridge, mem, ppu,
+      );
       // HDMA HBlank pacing: drain one sixteen-byte block the PPU entered.
       // The engine does it, not the PPU, so the source may be ROM/SRAM
       // (the bus, which the PPU lacks). One block per detected HBlank.
       drain_hdma_block(joypad, apu, timer, serial, cartridge, mem);
 
-      cycles_advanced += u64::from(t.0);
+      cycles_advanced += u64::from(t);
     }
 
     cycles_advanced
@@ -63,6 +89,7 @@ impl Engine {
     const VECTORS: [u16; 5] = [0x0040, 0x0048, 0x0050, 0x0058, 0x0060];
     let Self {
       cpu,
+      ppu,
       joypad,
       apu,
       timer,
@@ -71,7 +98,6 @@ impl Engine {
       mem,
       ..
     } = self;
-
 
 
     let mut out = String::new();
@@ -111,8 +137,9 @@ impl Engine {
       }
 
       let ime_before = cpu.regs().ime();
-      let cycles =
-        cpu.tick(&mut Bus::new(joypad, apu, timer, serial, cartridge, mem));
+      let (m, _) = run_instruction(
+        cpu, joypad, apu, timer, serial, cartridge, mem, ppu,
+      );
 
       let after = cpu.regs();
       let pc_end = after.pc();
@@ -128,7 +155,7 @@ impl Engine {
         "{:>04X}: {:<22} {:>3}cyc  A={:02X} F={:02X} BC={:04X} DE={:04X} HL={:04X} SP={:04X} IME={} HALT={} IF={:02X} IE={:02X}{}",
         pc_start,
         instr,
-        cycles.0,
+        m,
         after.a(),
         after.f(),
         (u16::from(after.b()) << 8) | u16::from(after.c()),
@@ -191,24 +218,16 @@ impl Engine {
     let target = ppu.vblanks().wrapping_add(1);
     let mut run = 0u64;
     while run < max_cycles {
-      // Same one-instruction clock as `tick_cycles`, inlined so the borrow
-      // split above still holds.
-      let cycles =
-        cpu.tick(&mut Bus::new(joypad, apu, timer, serial, cartridge, mem));
-      let speed = mem.speed();
-      let t = cycles.as_t(speed);
+      let (_, t) = run_instruction(
+        cpu, joypad, apu, timer, serial, cartridge, mem, ppu,
+      );
       // Every CPU step costs at least one M-cycle, so `run` always grows and
       // the `max_cycles` bound terminates the loop, LCD on or off.
-      debug_assert!(t.0 > 0, "a CPU step must advance time");
-
-      apu.tick(t);
-      timer.tick(t.cpu_scaled(speed), mem);
-      serial.tick(t.cpu_scaled(speed), mem);
-      ppu.tick(t, mem);
+      debug_assert!(t > 0, "a CPU step must advance time");
 
       drain_hdma_block(joypad, apu, timer, serial, cartridge, mem);
 
-      run += u64::from(t.0);
+      run += u64::from(t);
       if ppu.vblanks() == target {
         break;
       }
