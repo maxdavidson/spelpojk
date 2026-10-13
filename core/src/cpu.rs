@@ -1,13 +1,9 @@
-// The legacy instruction path (`tick`, `exec` and the helpers they call) is the
-// reference for the micro-op oracle until phase 5 removes it. Outside tests
-// nothing calls it, so it is allowed to be dead code until then.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use bitflags::bitflags;
 
 use crate::SystemMode;
 use crate::bus::Bus;
 use crate::instr::{Alu, CbOp, Cond, Instruction, Reg8, Reg16};
+#[cfg(test)]
 use crate::interrupts::Interrupts;
 use crate::time::MCycles;
 
@@ -23,8 +19,13 @@ bitflags! {
 }
 
 mod alu;
+// The legacy instruction path is the reference for the micro-op oracle. It is
+// compiled for tests only (phase 5 of the micro-op plan).
+#[cfg(test)]
 mod exec;
+#[cfg(test)]
 mod flow;
+#[cfg(test)]
 mod interrupts;
 mod micro;
 mod step;
@@ -36,6 +37,7 @@ mod tests;
 
 impl Cond {
   /// Evaluate a branch condition against the current flags.
+  #[cfg(test)]
   fn test(self, cpu: &CPU) -> bool {
     match self {
       Cond::Z => cpu.f.contains(Flags::Z),
@@ -285,6 +287,7 @@ impl CPU {
   // Instruction execution
   // ============================================================
 
+  #[cfg(test)]
   pub fn tick(&mut self, bus: &mut Bus) -> MCycles {
     // EI's one-instruction delay lands here: the pending IME set takes
     // effect only now, after the instruction that followed `ei` has run

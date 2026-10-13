@@ -37,6 +37,7 @@ impl Interrupts {
   /// at $08/$10/$18/$20/$28 hold unrelated utility code. Dispatch to an
   /// RST slot and a game's interrupt lands in data, so the slot choice
   /// is a hardware fact, not a per-ROM option.
+  #[cfg(test)]
   pub(crate) const VECTORS: [(Self, u16); 5] = [
     (Self::VBLANK, 0x40),
     (Self::STAT, 0x48),

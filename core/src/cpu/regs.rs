@@ -1,4 +1,6 @@
-use super::{CPU, Bus, Reg8, Reg16, Flags};
+#[cfg(test)]
+use super::Bus;
+use super::{CPU, Reg8, Reg16, Flags};
 
 impl CPU {
   /// 16-bit pair views. Byte order is explicit, not host-dependent:
@@ -33,6 +35,7 @@ impl CPU {
   /// Read an 8-bit register slot. `Hl` is the memory byte at address HL —
   /// it occupies register slot 6 in the opcode encoding, sharing the value
   /// space of the true registers.
+  #[cfg(test)]
   pub(super) fn get_r8(&self, bus: &Bus, r: Reg8) -> u8 {
     match r {
       Reg8::HL => bus.read(self.hl()),
@@ -41,6 +44,7 @@ impl CPU {
   }
 
   /// Write an 8-bit register slot; `Hl` writes through to memory at HL.
+  #[cfg(test)]
   pub(super) fn set_r8(&mut self, bus: &mut Bus, r: Reg8, v: u8) {
     match r {
       Reg8::HL => bus.write(self.hl(), v),
@@ -98,6 +102,7 @@ impl CPU {
     }
   }
 
+  #[cfg(test)]
   pub(super) fn push16(&mut self, bus: &mut Bus, val: u16) {
     let [hi, lo] = val.to_be_bytes();
     self.sp = self.sp.wrapping_sub(1);
@@ -106,6 +111,7 @@ impl CPU {
     bus.write(self.sp, lo);
   }
 
+  #[cfg(test)]
   pub(super) fn pop16(&mut self, bus: &mut Bus) -> u16 {
     let lo = bus.read(self.sp);
     self.sp = self.sp.wrapping_add(1);

@@ -296,7 +296,7 @@ enum MicroOp {
      for EI then HALT with a pending interrupt; a new unit test for STOP's DIV
      reset; and the Blargg `interrupt_time` and `halt_bug` ROMs, once they report.
    - Plus the phase 3 gate.
-5. **Remove `tick`.** Update `docs/roadmap.md`. Cite each table entry's timing
+5. **Remove `tick`. Partly done.** The legacy path (`tick`, `exec`, `flow`, the bus-taking register helpers and `service_interrupt`) is compiled for tests only. Nothing in the engine, the wasm build or the MCP build calls it. It stays as the oracle reference, since the oracle checks each access against it. The code can be deleted once the oracle compares against the expected traces alone, which needs a resolver for symbolic addresses and values. That resolver is not written yet. Update `docs/roadmap.md`. Cite each table entry's timing
    source (Pan Docs, gbctr, SameBoy, Mooneye) in the table file.
 
 ## Risks
