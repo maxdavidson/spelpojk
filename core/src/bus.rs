@@ -158,7 +158,11 @@ impl Bus<'_> {
   }
 
   pub fn read(&self, address: u16) -> u8 {
-    let value = self.read_device(address);
+    let value = if self.locked_out(address) {
+      0xFF
+    } else {
+      self.read_device(address)
+    };
     #[cfg(test)]
     self.record(false, address, value);
     value
@@ -220,6 +224,9 @@ impl Bus<'_> {
   pub fn write(&mut self, address: u16, value: u8) {
     #[cfg(test)]
     self.record(true, address, value);
+    if self.locked_out(address) {
+      return;
+    }
     match address {
       // Cartridge ROM (mapper registers)
       0x0000..=0x7FFF => self.cartridge.write_rom(address, value),
@@ -258,37 +265,30 @@ impl Bus<'_> {
     }
   }
 
-  /// OAM DMA transfer: copy 160 bytes from `page << 8` into OAM, reading
-  /// the source through the bus so ROM, VRAM, WRAM, and HRAM all work as
-  /// sources. Reads return the last value written.
-  ///
-  /// Pan Docs "OAM DMA Transfer": the transfer takes 160 M-cycles
-  /// (640 dots at normal speed), the source is $XX00-$XX9F with
-  /// XX = $00 to $DF, and the destination is $FE00-$FE9F. This model
-  /// copies instantly (timing follow-up). The instant copy hides all
-  /// of the following, none of which are modelled:
-  ///
-  /// - the 160 M-cycles of blocked CPU time;
-  /// - the CPU being restricted to HRAM throughout (Pan Docs "OAM DMA
-  ///   bus conflicts": "during OAM DMA, the CPU can access only HRAM");
-  /// - the PPU reading corrupted objects — off-screen in mode 2, and a
-  ///   wrong tile/attributes in mode 3;
-  /// - DMG's source-page behaviour for a page in $E000-$FFFF, which is
-  ///   past the documented $00-$DF source range and which this model
-  ///   reads through the ordinary bus like any other page.
-  ///
-  /// A write mid-transfer restarts it, which the instant model satisfies
-  /// trivially.
+  /// OAM DMA ($FF46): starts a 160-M-cycle transfer. Its bytes are copied
+  /// one per M-cycle by `oam_dma_tick`, which the engine calls as M-cycles
+  /// complete. A write restarts the transfer. Reads of $FF46 return the last
+  /// value written (Mooneye acceptance/oam_dma/reg_read).
   fn oam_dma(&mut self, page: u8) {
-    let base = u16::from(page) << 8;
-    for i in 0..160u16 {
-      let byte = self.read(base.wrapping_add(i));
-      self.mem.set_oam(usize::from(i), byte);
-    }
-    // $FF46 reads back the last value written (Mooneye
-    // acceptance/oam_dma/reg_read). The transfer does not keep the value,
-    // so it is stored in the I/O array, which is what a read of $FF46 returns.
+    self.mem.start_oam_dma(page);
     self.mem.write(reg::OAM_DMA, page);
+  }
+
+  /// Copy the next byte of a running OAM DMA transfer. Its source is read
+  /// with `read_device`, which the transfer's own bus lockout does not apply to.
+  pub(crate) fn oam_dma_tick(&mut self) {
+    if let Some((source, index)) = self.mem.oam_dma_next() {
+      let byte = self.read_device(source);
+      self.mem.set_oam(index, byte);
+    }
+  }
+
+  /// While an OAM DMA runs, the CPU reaches only HRAM. $FF46 stays writable so
+  /// a write can restart the transfer.
+  fn locked_out(&self, address: u16) -> bool {
+    self.mem.oam_dma_active()
+      && !(0xFF80..=0xFFFE).contains(&address)
+      && address != reg::OAM_DMA
   }
 
   /// HDMA length/mode/start ($FF55). Lower seven bits set the transfer

@@ -377,6 +377,15 @@ enum MicroOp {
 - h (Mooneye timing set): fixed. Stated as an expected failure (OAM DMA stays instant), marked as an expectation, not measured.
 - i (stale comment): fixed as a follow-up under Risks. The comment starts at `cpu/exec.rs:28`, not 27, so the range is 28-37. Code not edited.
 
+## OAM DMA (after phase 5)
+
+OAM DMA is no longer instant. A write to $FF46 starts a transfer that copies one
+byte per M-cycle, starting two M-cycles after the write, so it takes 162 M-cycles.
+While it runs the CPU reaches only HRAM (reads give $FF, writes are dropped, and
+$FF46 stays writable). The two-M-cycle delay is the value that makes Mooneye
+oam_dma_timing, oam_dma_restart and the instruction-timing ROMs pass. Save states
+carry the transfer's progress (save version 5).
+
 ## Verification log (core audit)
 
 Checked against SameBoy's `sm83_cpu.c` and `timing.c` (MIT, not vendored) and

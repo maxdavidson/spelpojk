@@ -165,6 +165,7 @@ pub(crate) struct Memory {
   /// General-Purpose / `HBlank` DMA controller ($FF51-$FF55). CGB only; DMG
   /// ignores the registers entirely.
   hdma: Hdma,
+  oam_dma: OamDma,
 }
 
 impl Memory {
@@ -214,6 +215,7 @@ impl Memory {
       hram: [0u8; 0x7F],
       ie: 0,
       hdma: Hdma::default(),
+      oam_dma: OamDma::default(),
       mode,
     }
   }
@@ -258,6 +260,42 @@ impl Memory {
   /// Write one OAM byte, by absolute OAM offset. Only OAM DMA (which
   /// copies 160 bytes verbatim) and its tests need this; everything
   /// else reaches OAM through the memory map.
+  /// Begin an OAM DMA transfer from `page << 8`. A transfer already running
+  /// is replaced, as a write to $FF46 restarts it.
+  pub(crate) fn start_oam_dma(&mut self, page: u8) {
+    self.oam_dma = OamDma {
+      page,
+      next: 0,
+      active: true,
+      delay: DMA_DELAY,
+    };
+  }
+
+  /// Whether an OAM DMA transfer is running. While it is, the CPU reaches
+  /// only HRAM (Pan Docs "OAM DMA bus conflicts").
+  pub(crate) fn oam_dma_active(&self) -> bool {
+    self.oam_dma.active
+  }
+
+  /// The next byte of the transfer: its source address and its OAM index.
+  /// Advances the transfer, which ends after 160 bytes.
+  pub(crate) fn oam_dma_next(&mut self) -> Option<(u16, usize)> {
+    if !self.oam_dma.active {
+      return None;
+    }
+    if self.oam_dma.delay > 0 {
+      self.oam_dma.delay -= 1;
+      return None;
+    }
+    let index = usize::from(self.oam_dma.next);
+    let source = (u16::from(self.oam_dma.page) << 8) | u16::from(self.oam_dma.next);
+    self.oam_dma.next += 1;
+    if self.oam_dma.next == 160 {
+      self.oam_dma.active = false;
+    }
+    Some((source, index))
+  }
+
   pub(crate) fn set_oam(&mut self, offset: usize, value: u8) {
     debug_assert!(offset < self.oam.len());
     self.oam[offset] = value;
@@ -809,6 +847,7 @@ impl Memory {
       hram: self.hram.into(),
       ie: self.ie,
       hdma: self.hdma.snapshot(),
+      oam_dma: self.oam_dma,
     }
   }
 
@@ -836,6 +875,9 @@ impl Memory {
     }
     if state.hram.len() != self.hram.len() {
       return Err(SaveStateError::Invalid { field: "memory.hram" });
+    }
+    if state.oam_dma.next > 160 {
+      return Err(SaveStateError::Invalid { field: "memory.oam_dma" });
     }
     // SVBK selects WRAM banks 1-7 (`value & 0x07`), so 0 is the only other
     // legal value below 8.
@@ -874,6 +916,7 @@ impl Memory {
     self.hram.copy_from_slice(&state.hram);
     self.ie = state.ie;
     self.hdma.restore(&state.hdma);
+    self.oam_dma = state.oam_dma;
   }
 }
 
@@ -1119,6 +1162,20 @@ pub struct HdmaSaveState {
   hblank_pending: bool,
 }
 
+/// M-cycles between the $FF46 write and the first byte copied. Mooneye
+/// oam_dma_timing and the instruction-timing ROMs, which time themselves
+/// against DMA, fix this at two. The whole transfer then takes 162 M-cycles.
+const DMA_DELAY: u8 = 2;
+
+/// An OAM DMA transfer in progress: one byte per M-cycle, 160 in all.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct OamDma {
+  page: u8,
+  next: u8,
+  active: bool,
+  delay: u8,
+}
+
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct MemorySaveState {
   /// Both VRAM banks, flattened (2 x 8192 bytes).
@@ -1139,4 +1196,5 @@ pub struct MemorySaveState {
   hram: Box<[u8]>,
   ie: u8,
   hdma: HdmaSaveState,
+  oam_dma: OamDma,
 }

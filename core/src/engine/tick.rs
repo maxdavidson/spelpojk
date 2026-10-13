@@ -31,6 +31,10 @@ fn run_instruction(
       timer.tick(t.cpu_scaled(speed), mem);
       serial.tick(t.cpu_scaled(speed), mem);
       ppu.tick(t, mem);
+      // OAM DMA moves one byte per M-cycle, through the bus for its source.
+      for _ in 0..m {
+        Bus::new(joypad, apu, timer, serial, cartridge, mem).oam_dma_tick();
+      }
       m_total += m;
       t_total += t.0;
     }
