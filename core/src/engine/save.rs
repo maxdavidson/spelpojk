@@ -112,7 +112,7 @@ pub enum SaveStateError {
 /// particular lets a corrupt or truncated blob be rejected before the
 /// decoder starts, rather than half-way through a struct.
 const SAVE_STATE_MAGIC: u32 = 0x5356_4156; // "SAVE"
-const SAVE_STATE_VERSION: u32 = 5;
+const SAVE_STATE_VERSION: u32 = 6;
 /// magic (4) + version (4) + body length (4).
 const ENVELOPE_LEN: usize = 12;
 

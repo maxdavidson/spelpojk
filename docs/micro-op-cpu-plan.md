@@ -381,10 +381,13 @@ enum MicroOp {
 
 OAM DMA is no longer instant. A write to $FF46 starts a transfer that copies one
 byte per M-cycle, starting two M-cycles after the write, so it takes 162 M-cycles.
-While it runs the CPU reaches only HRAM (reads give $FF, writes are dropped, and
-$FF46 stays writable). The two-M-cycle delay is the value that makes Mooneye
-oam_dma_timing, oam_dma_restart and the instruction-timing ROMs pass. Save states
-carry the transfer's progress (save version 5).
+While it runs, CPU accesses follow the bus rule (Pan Docs "OAM DMA bus
+conflicts"): OAM reads give $FF, I/O and HRAM are always reachable, and on the
+same external or video bus as the transfer's source the CPU reads the byte being
+copied. On the other bus it reads normally. $FF46 stays writable, so a write
+restarts the transfer. The two-M-cycle delay is the value that makes Mooneye
+oam_dma_timing and the instruction-timing ROMs pass. Save states carry the
+transfer's progress (save version 6).
 
 ## Verification log (core audit)
 

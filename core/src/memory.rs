@@ -268,6 +268,7 @@ impl Memory {
       next: 0,
       active: true,
       delay: DMA_DELAY,
+      last: 0,
     };
   }
 
@@ -275,6 +276,20 @@ impl Memory {
   /// only HRAM (Pan Docs "OAM DMA bus conflicts").
   pub(crate) fn oam_dma_active(&self) -> bool {
     self.oam_dma.active
+  }
+
+  /// The page the running transfer reads from.
+  pub(crate) fn oam_dma_page(&self) -> u8 {
+    self.oam_dma.page
+  }
+
+  /// The byte the transfer copied last.
+  pub(crate) fn oam_dma_last(&self) -> u8 {
+    self.oam_dma.last
+  }
+
+  pub(crate) fn oam_dma_record(&mut self, byte: u8) {
+    self.oam_dma.last = byte;
   }
 
   /// The next byte of the transfer: its source address and its OAM index.
@@ -1174,6 +1189,9 @@ pub struct OamDma {
   next: u8,
   active: bool,
   delay: u8,
+  /// The byte the transfer copied last. A CPU read on the same bus as the
+  /// transfer's source gets this value (the bus conflict).
+  last: u8,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

@@ -158,11 +158,9 @@ impl Bus<'_> {
   }
 
   pub fn read(&self, address: u16) -> u8 {
-    let value = if self.locked_out(address) {
-      0xFF
-    } else {
-      self.read_device(address)
-    };
+    let value = self
+      .dma_conflict(address)
+      .unwrap_or_else(|| self.read_device(address));
     #[cfg(test)]
     self.record(false, address, value);
     value
@@ -224,7 +222,7 @@ impl Bus<'_> {
   pub fn write(&mut self, address: u16, value: u8) {
     #[cfg(test)]
     self.record(true, address, value);
-    if self.locked_out(address) {
+    if self.write_dropped(address) {
       return;
     }
     match address {
@@ -280,15 +278,34 @@ impl Bus<'_> {
     if let Some((source, index)) = self.mem.oam_dma_next() {
       let byte = self.read_device(source);
       self.mem.set_oam(index, byte);
+      self.mem.oam_dma_record(byte);
     }
   }
 
-  /// While an OAM DMA runs, the CPU reaches only HRAM. $FF46 stays writable so
-  /// a write can restart the transfer.
-  fn locked_out(&self, address: u16) -> bool {
-    self.mem.oam_dma_active()
-      && !(0xFF80..=0xFFFE).contains(&address)
-      && address != reg::OAM_DMA
+  /// What a CPU read sees while an OAM DMA runs (Pan Docs "OAM DMA bus
+  /// conflicts"). OAM reads give $FF. I/O, HRAM and IE are always reachable.
+  /// On the same bus as the transfer's source, the CPU gets the byte being
+  /// copied; on the other bus it reads normally. `None` means a normal read.
+  fn dma_conflict(&self, address: u16) -> Option<u8> {
+    if !self.mem.oam_dma_active() || (0xFF00..=0xFFFF).contains(&address) {
+      return None;
+    }
+    if (0xFE00..=0xFEFF).contains(&address) {
+      return Some(0xFF);
+    }
+    let video = |a: u16| (0x8000..=0x9FFF).contains(&a);
+    let source_video = (0x80..=0x9F).contains(&self.mem.oam_dma_page());
+    if video(address) == source_video {
+      Some(self.mem.oam_dma_last())
+    } else {
+      None
+    }
+  }
+
+  /// Whether a CPU write is dropped during an OAM DMA. The same rule as reads,
+  /// except that $FF46 stays writable so a write can restart the transfer.
+  fn write_dropped(&self, address: u16) -> bool {
+    address != reg::OAM_DMA && self.dma_conflict(address).is_some()
   }
 
   /// HDMA length/mode/start ($FF55). Lower seven bits set the transfer
