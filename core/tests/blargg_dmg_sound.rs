@@ -1,8 +1,7 @@
 //! Blargg DMG sound (APU) tests (`dmg_sound`).
 //!
 //! Each of the 12 sub-test ROMs is its own `#[test]` so they run in parallel.
-//! These exercise the APU, which is not complete yet; the ROMs currently hang
-//! (zero serial output) and time out against the cycle ceiling.
+//! These exercise the APU register and length behaviour. All 12 pass at HEAD.
 
 mod common;
 

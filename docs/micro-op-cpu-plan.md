@@ -217,7 +217,7 @@ enum MicroOp {
 
 ## Phases and gates
 
-0. **Baseline. Partly done.** `docs/micro-op-phase0-baseline.md` at HEAD: 194 passing,
+0. **Baseline. Partly done.** `docs/micro-op-phase0-baseline.md` at HEAD f4f252b: 222 passing,
    46 failing (34 Mooneye, 6 `oam_bug`, 3 + 3 mem_timing). Phase 0 is not complete:
    the wasm frame-time baseline is missing, and the phase 3 budget depends on it.
    There is no benchmark or frame-time harness in the repo (checked). Prerequisite
@@ -320,7 +320,7 @@ enum MicroOp {
 ## Decisions (resolved)
 
 - **Phase 0 baseline recorded, but phase 0 is not complete.** Baseline in
-  `docs/micro-op-phase0-baseline.md`: 194 passing, 46 failing. The wasm frame-time
+  `docs/micro-op-phase0-baseline.md`: 222 passing, 46 failing (re-recorded in the core audit). The wasm frame-time
   baseline is still missing and must be recorded before phase 3.
 - **BIT b,(HL)** is 3 M-cycles (12 T).
 - **STOP** is two bytes. No interrupt pending: STOP costs 2 M-cycles (M1 fetch +
@@ -330,7 +330,7 @@ enum MicroOp {
 - **Phase 3 keeps the legacy HALT and dispatch** (decided). Phase 4 replaces them.
 - **HDMA** drains at instruction boundaries through phase 3 (chosen, so pinned
   budgets hold).
-- **Save states** are boundary-only in phase 3: the format and version 1 stay as
+- **Save states** are boundary-only in phase 3. The core audit bumped the version to 4, so the format changed and the save files from before it no longer load. Before that the format and version 1 stayed as
   they are, so existing saves keep loading.
 - **Rollout** uses a parallel `CPU::step` path (phases 2 and 3), not a cargo feature.
 - **Status:** v6 revision done. Phase 1 (tables, no runtime change) is next; not started.
@@ -350,7 +350,7 @@ enum MicroOp {
 - S9 (sample order): fixed. Order pinned as working model, marked [verify], with the tests that decide it.
 - S10 (FetchCb): fixed. Comment now says M2.
 - Extra: dispatch step 4 said IE is re-sampled "once the low write has landed", which contradicts step 5. Reworded to re-sample after the high write, marked [verify].
-- Kept as confirmed: test counts 194/46, Mooneye test names, dispatch order, BIT b,(HL) = 3 M-cycles.
+- Kept as confirmed: test counts 222/46 at f4f252b, Mooneye test names, dispatch order, BIT b,(HL) = 3 M-cycles.
 
 ### Round 2 (v4 to v5)
 

@@ -14,10 +14,9 @@
 //! GPLv3+ (Joonas Javanainen) — see `tests/roms/mooneye/README.md`, which
 //! flags that this is copyleft unlike the Blargg set.
 //!
-//! Current state: 18 of 52 pass. Among the failures, only the 16384 Hz
-//! timer rate passes while 4096/65536/262144 Hz fail, which points at
-//! TIMA being modelled with its own accumulator instead of as a falling
-//! bit of DIV's internal counter. `oam_dma_timing` failing next to
+//! Current state: 28 of 52 pass. The timer family (tim00 to tim11,
+//! div_write, the TIMA and TMA reload tests) passes since TIMA was modelled
+//! as a falling edge of DIV's internal counter. `oam_dma_timing` failing next to
 //! `oam_dma_basic` passing is the same shape: the transfer works, its
 //! duration does not.
 

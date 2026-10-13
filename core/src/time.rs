@@ -8,7 +8,7 @@
 //!   (1 T-cycle = 1 master clock = 1 PPU dot)
 //!
 //! Subsystem internals keep whatever finer units they need (the APU's
-//! wave timer carries sub-T-cycle phase); only the handoff is typed.
+//! resampler keeps a fractional sample phase); only the handoff is typed.
 //! External drivers (`Engine::tick_cycles`) still speak raw T-cycles.
 
 /// Whole machine cycles. Returned by [`crate::cpu`] per instruction.
@@ -20,7 +20,7 @@ pub(crate) struct MCycles(pub u32);
 pub(crate) struct TCycles(pub u32);
 
 /// CPU clock multiplier. A CGB can run the CPU — and the devices
-/// hanging off the CPU clock (timer, DIV, serial, OAM DMA) — at twice
+/// hanging off the CPU clock (timer, DIV, serial) — at twice
 /// the master clock.
 ///
 /// Everything on the master clock (PPU, APU, HDMA) is unaffected, which
@@ -49,10 +49,10 @@ impl Speed {
   /// How fast CPU-clock devices run per master clock.
   ///
   /// Which devices those are is the non-obvious part: the timer (and
-  /// so DIV and TAC), serial and OAM DMA take a `cpu_scaled` count,
+  /// so DIV and TAC) and serial take a `cpu_scaled` count,
   /// while the PPU, APU and HDMA stay on the master clock and take
   /// plain [`TCycles`] (Pan Docs "Clock speeds"). That split is why
-  /// `lib.rs` calls `timer.tick(t.cpu_scaled(speed), mem)` while
+  /// `engine/tick.rs` calls `timer.tick(t.cpu_scaled(speed), mem)` while
   /// `apu.tick(t)` and `ppu.tick(t)` one line away do not.
   ///
   /// In double speed DIV therefore runs at 32768 Hz rather than 16384,

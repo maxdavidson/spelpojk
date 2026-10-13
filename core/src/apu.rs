@@ -3,10 +3,10 @@
 //! This is a register/timing model, not a synthesizer: it tracks the APU
 //! register file, the power flag, the DIV-APU frame sequencer, length
 //! counters (with the DMG extra-clocking quirks), the CH1 sweep, volume
-//! envelopes, and the wave channel's playback position. No audio is
-//! produced; the goal is for the Blargg `dmg_sound` test ROMs to observe
-//! correct register read-back, `NR52` status bits, and wave-RAM access
-//! behavior.
+//! envelopes, and the wave channel's playback position. The channel outputs
+//! are mixed into 44.1 kHz stereo samples (`mixer.rs`). The Blargg
+//! `dmg_sound` test ROMs check register read-back, `NR52` status bits, and
+//! wave-RAM access behavior.
 //!
 //! Timing reference: Pan Docs "Audio", "Audio Registers", "Audio Details".
 //! The `cycles` passed to [`Apu::tick`] are T-cycles (4.194304 MHz clocks).

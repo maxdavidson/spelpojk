@@ -50,7 +50,7 @@ impl APU {
   /// right)`, each already scaled by its NR50 volume. NR51 routes each
   /// channel to left/right, NR50 scales each side 0-7. Each side is emitted
   /// discretely (stereo, no downmix), normalized so per-side full-scale
-  /// (4ch x 15 x 7 = 420) maps to i16 full-scale.
+  /// (4ch x 15 x 8 = 480, the NR50 volume range 1-8) maps to i16 full-scale.
   ///
   /// Pan Docs "Audio Registers" $FF25 (NR51) splits the two outputs into
   /// nibbles: bits 3-0 route CH4, CH3, CH2, CH1 to RIGHT (SO1), and bits
@@ -71,7 +71,7 @@ impl APU {
         left += d;
       }
     }
-    // Pan Docs "Audio Registers" $FF24 (NR51): a value of 0 is treated as
+    // Pan Docs "Audio Registers" $FF24 (NR50): a value of 0 is treated as
     // volume 1 (very quiet), never mute; 7 is volume 8 (max). The +1 below
     // maps bits 0-7 → multipliers 1-8 instead of 0-7, so NR50=0 is quiet
     // but not silent, matching hardware.
