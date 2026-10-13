@@ -81,11 +81,14 @@ export class Emulator {
   private framesPresented = 0;
   /** Held button bits, merged from every input source. */
   private mask: ButtonMask = 0;
-  /** Reused conversion buffer: one u16 per pixel, no per-frame allocation. */
+  /** Reused frame buffer: one u16 BGR555 pixel each, no per-frame allocation. */
   private pixels = new Uint16Array(SCREEN_WIDTH * SCREEN_HEIGHT);
   private statusValue: EmulatorStatus = "idle";
-  /** Called with the RGBA frame whenever a new one is presented. */
-  private onFrame: ((frame: ImageData) => void) | null = null;
+  /**
+   * Called with the completed frame, as BGR555, whenever a new one is
+   * presented. The array is reused on the next frame, so read it in the call.
+   */
+  private onFrame: ((pixels: Uint16Array) => void) | null = null;
   private audio: AudioSink | null = null;
 
   /** Timestamp of the previous tick, or 0 before the first one. */
@@ -137,7 +140,7 @@ export class Emulator {
   }
 
   /** Register the frame callback. Pass `null` to stop receiving frames. */
-  setFrameCallback(cb: ((frame: ImageData) => void) | null): void {
+  setFrameCallback(cb: ((pixels: Uint16Array) => void) | null): void {
     this.onFrame = cb;
   }
 
@@ -217,28 +220,11 @@ export class Emulator {
     // The *completed* frame, not the one being drawn. The core keeps two
     // buffers and swaps them at each VBlank, so this is always a whole frame
     // no matter when the browser asks for it.
+    // The conversion to RGB happens on the GPU (see frameRenderer.ts), so the
+    // pixels go across as they are.
     const written = this.engine.copy_completed_frame_bgr555(this.pixels);
     if (written === 0) return;
-    const frame = new ImageData(
-      new Uint8ClampedArray(written * 4),
-      SCREEN_WIDTH,
-      SCREEN_HEIGHT,
-    );
-    const rgba = frame.data;
-    for (let i = 0; i < written; i += 1) {
-      const pixel = this.pixels[i] ?? 0;
-      // 5-bit channel widened to 8 bits by replicating the high bits,
-      // which is what the desktop frontend and wasm bridge do.
-      const r5 = pixel & 0x1f;
-      const g5 = (pixel >> 5) & 0x1f;
-      const b5 = (pixel >> 10) & 0x1f;
-      const o = i * 4;
-      rgba[o] = (r5 << 3) | (r5 >> 2);
-      rgba[o + 1] = (g5 << 3) | (g5 >> 2);
-      rgba[o + 2] = (b5 << 3) | (b5 >> 2);
-      rgba[o + 3] = 255;
-    }
-    this.onFrame(frame);
+    this.onFrame(this.pixels);
   }
 
   /**
@@ -267,6 +253,11 @@ export class Emulator {
 
   loadBattery(data: Uint8Array): void {
     this.engine.load_battery(data);
+  }
+
+  /** Battery write count. Save only when it differs from the last save. */
+  batteryWrites(): number {
+    return this.engine.battery_writes();
   }
 
   /** MBC5 rumble, forwarded to the device on games that use it. */

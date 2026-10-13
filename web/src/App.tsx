@@ -20,12 +20,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioController } from "./emulator/audio";import type { ButtonMask } from "./emulator/buttons";
 import type { Button } from "./emulator/buttons";
-import {
-  Emulator,
-  SCREEN_HEIGHT,
-  SCREEN_WIDTH,
-  type EmulatorStatus,
-} from "./emulator/Emulator";
+import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
+import { FrameRenderer } from "./emulator/frameRenderer";
 import { InputManager } from "./emulator/input";
 import {
   deleteState,
@@ -45,13 +41,14 @@ const AUTOSAVE_MS = 30 * 1000;
 const RUMBLE_COOLDOWN_MS = 400;
 
 export function App() {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const imageRef = useRef<ImageData | null>(null);
+  const rendererRef = useRef<FrameRenderer | null>(null);
   const emulatorRef = useRef<Emulator | null>(null);
   const audioRef = useRef<AudioController | null>(null);
   const inputRef = useRef<InputManager | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const romKeyRef = useRef<string | null>(null);
+  // The battery write count at the last save, or null before the first load.
+  const flushedWritesRef = useRef<number | null>(null);
   const lastRumbleRef = useRef(0);
 
   const [status, setStatus] = useState<EmulatorStatus>("idle");
@@ -70,16 +67,9 @@ export function App() {
   if (!audioRef.current) audioRef.current = new AudioController();
   if (!inputRef.current) inputRef.current = new InputManager();
 
-  /** Blit one frame into the canvas, allocating the ImageData on first use. */
-  const drawFrame = useCallback((frame: ImageData) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d", { alpha: false });
-    if (!ctx) return;
-    // `alpha: false` matches the context created in the effect, and the
-    // ImageData is opaque anyway (the core always outputs 0xFF alpha).
-    imageRef.current ??= ctx.createImageData(SCREEN_WIDTH, SCREEN_HEIGHT);
-    ctx.putImageData(frame, 0, 0);
+  /** Draw one frame on the GPU. The renderer exists while the canvas is mounted. */
+  const drawFrame = useCallback((pixels: Uint16Array) => {
+    rendererRef.current?.draw(pixels);
   }, []);
 
   // ---- ROM loading ---------------------------------------------------------
@@ -119,6 +109,8 @@ export function App() {
           }
         }
         if (stored) next.loadBattery(new Uint8Array(stored.battery));
+        // The restored save is already stored, so it is the baseline.
+        flushedWritesRef.current = next.batteryWrites();
 
         next.setFrameCallback(drawFrame);
         next.setAudioSink(audio);
@@ -189,15 +181,21 @@ export function App() {
     return () => window.clearInterval(id);
   }, [status, paused]);
 
-  // Battery autosave. Only games with a battery produce anything. The timer
-  // stops while paused, but the flush on hide and on unload always runs: a
-  // hidden tab pauses the game, and closing it must not lose the last 30 s.
+  // Battery autosave. Only games with a battery produce anything, and a save
+  // is written only when the game has changed its RAM since the last one. The
+  // timer stops while paused, but the flush on hide and on unload always runs:
+  // a hidden tab pauses the game, and closing it must not lose the last 30 s.
   const flushBattery = useCallback(() => {
     const emulator = emulatorRef.current;
     const key = romKeyRef.current;
     if (!emulator || !key) return;
+    const writes = emulator.batteryWrites();
+    if (writes === flushedWritesRef.current) return;
     const battery = emulator.saveBattery();
-    if (battery.length > 0) void saveState(key, battery);
+    if (battery.length > 0) {
+      flushedWritesRef.current = writes;
+      void saveState(key, battery);
+    }
   }, []);
 
   useEffect(() => {
@@ -269,8 +267,14 @@ export function App() {
   // ---- render --------------------------------------------------------------
 
   const onCanvas = useCallback((canvas: HTMLCanvasElement | null) => {
-    canvasRef.current = canvas;
-    imageRef.current = null;
+    rendererRef.current?.dispose();
+    rendererRef.current = null;
+    if (!canvas) return;
+    try {
+      rendererRef.current = new FrameRenderer(canvas);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
   }, []);
 
   const onPress = useCallback((button: Button, pressed: boolean) => {
