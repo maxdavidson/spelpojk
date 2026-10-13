@@ -24,7 +24,6 @@ interface ScreenProps {
 
 export function Screen({ onCanvas, booting = false }: ScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -32,47 +31,11 @@ export function Screen({ onCanvas, booting = false }: ScreenProps) {
     return () => onCanvas(null);
   }, [onCanvas]);
 
-  useEffect(() => {
-    const wrap = wrapRef.current;
-    const canvas = canvasRef.current;
-    if (!wrap || !canvas) return;
-
-    const apply = () => {
-      const { clientWidth, clientHeight } = wrap;
-      if (clientWidth === 0 || clientHeight === 0) return;
-
-      // The largest size that fits the stage without distorting the aspect
-      // ratio. Deliberately *not* rounded down to a whole number of Game Boy
-      // pixels: on a wide window, integer scaling would leave a large dead
-      // margin, and the point of a phone player is to use the screen. The
-      // nearest-neighbour upscale above keeps it looking correct either way.
-      const fit = Math.min(
-        clientWidth / SCREEN_WIDTH,
-        clientHeight / SCREEN_HEIGHT,
-      );
-
-      // Scale with CSS over a fixed-resolution canvas: the compositor does
-      // the upscale, which is cheaper than re-rasterising, and the backing
-      // store stays at exactly one device pixel per Game Boy pixel.
-      canvas.style.width = `${Math.round(SCREEN_WIDTH * fit)}px`;
-      canvas.style.height = `${Math.round(SCREEN_HEIGHT * fit)}px`;
-      canvas.dataset.scale = fit.toFixed(3);
-    };
-
-    apply();
-    const observer = new ResizeObserver(apply);
-    observer.observe(wrap);
-    // An orientation change re-lays out the stage, and a `ResizeObserver`
-    // entry for it can be coalesced away before the new box settles.
-    window.addEventListener("orientationchange", apply);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("orientationchange", apply);
-    };
-  }, []);
+  // Sizing is CSS alone (`object-fit: contain` in styles.css): the browser
+  // fits the canvas to the wrap, so no resize observer or style writes run.
 
   return (
-    <div className="screen-wrap" ref={wrapRef} data-booting={booting}>
+    <div className="screen-wrap" data-booting={booting}>
       <canvas
         ref={canvasRef}
         className="screen"
