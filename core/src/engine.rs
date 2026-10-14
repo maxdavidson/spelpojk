@@ -110,7 +110,7 @@ impl Engine {
       cpu: CPU::new_in_mode(mode),
       ppu: PPU::new(),
       joypad: Joypad::new(),
-      apu: APU::new(mode),
+      apu: APU::post_boot(mode),
       timer: Timer::new_in_mode(mode),
       serial: Serial::new_in_mode(mode),
       cartridge,

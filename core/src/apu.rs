@@ -163,6 +163,25 @@ impl APU {
     }
   }
 
+  /// The APU as the boot ROM leaves it at $0100 (Pan Docs "Power Up
+  /// Sequence"): powered on, with channel 1 still on from the boot sound,
+  /// its envelope decayed to silence. Mooneye boot_hwio-dmgABCmgb.
+  pub fn post_boot(mode: SystemMode) -> Self {
+    let mut apu = Self::new(mode);
+    apu.power = true;
+    for (addr, value) in [
+      (0xFF10, 0x80),
+      (0xFF11, 0x80),
+      (0xFF12, 0xF3),
+      (0xFF24, 0x77),
+      (0xFF25, 0xF3),
+    ] {
+      apu.regs[Self::idx(addr)] = value;
+    }
+    apu.chan_on[0] = true;
+    apu
+  }
+
   // ============================================================
   // Register access
   // ============================================================
