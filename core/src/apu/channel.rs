@@ -115,10 +115,10 @@ impl APU {
           return;
         }
         self.chan_on[ch] = true;
-        // Oscillator phase restarts: duty position to step 0 with a
-        // full first step; noise LFSR to all-ones.
+        // The frequency timer reloads, but the duty position carries on:
+        // only powering the APU off resets it (Gambatte sound
+        // ch1_duty*_pattern_pos*). The noise LFSR goes to all-ones.
         if ch < 2 {
-          self.sq_step[ch] = 0;
           self.sq_timer[ch] = self.square_period(ch);
         } else {
           self.lfsr = 0x7FFF;

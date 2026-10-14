@@ -283,6 +283,8 @@ impl APU {
           self.sweep_enabled = false;
           self.sweep_neg_used = false;
           self.wave_buf = 0;
+          // The square channels' duty positions reset here, not on trigger.
+          self.sq_step = [0; 2];
           // Drop any unsent mixed audio; the mixer restarts from silence.
           self.samples.clear();
           self.mix_sum_l = 0;
