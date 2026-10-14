@@ -156,6 +156,9 @@ pub struct PPU {
   /// Whether the STAT interrupt line condition held at the last
   /// sample (for rising-edge IF requests).
   stat_irq_line: bool,
+  /// Set while the LCD is off; cleared once the first line it turns on for has
+  /// ended. That line has no OAM scan, so the OAM bug cannot fire on it.
+  first_line_after_on: bool,
 
   /// Whether the previous tick ended in a visible-line `HBlank` (mode 0 on
   /// line 0-143), for HDMA's rising-edge pacing: one block per `HBlank`
@@ -192,6 +195,7 @@ impl PPU {
       line_ids: [0u8; Framebuffer::WIDTH],
       line_prio: [false; Framebuffer::WIDTH],
       stat_irq_line: false,
+      first_line_after_on: false,
       hdma_prev_hblank: false,
       win_line: 0,
     }
@@ -237,6 +241,8 @@ impl PPU {
       self.stat_irq_line = false;
       self.hdma_prev_hblank = false;
       mem.set_ppu_locks(false, false);
+      mem.set_oam_bug_row(None);
+      self.first_line_after_on = true;
       mem.write(reg::LY, 0);
       // The mode bits (STAT 1:0) read 0 while the PPU is disabled (Pan Docs
       // STAT: the mode "Reports 0 instead when the PPU is disabled"). Without
@@ -252,6 +258,7 @@ impl PPU {
     while self.scanline_cycles >= CYCLES_PER_SCANLINE {
       self.scanline_cycles -= CYCLES_PER_SCANLINE;
       self.line += 1;
+      self.first_line_after_on = false;
       if self.line >= LINES_PER_FRAME {
         self.line = 0;
       }
@@ -367,7 +374,12 @@ impl PPU {
     self.stat_irq_line = cond;
     // Internal mode for the bus: OAM is locked in modes 2 and 3, VRAM in 3.
     let internal = !in_vbl;
-    mem.set_ppu_locks(internal && dot < end && dot >= 0, internal && dot >= 80 && dot < end);
+    mem.set_ppu_locks(internal && dot < end, internal && dot >= 80 && dot < end);
+    // The OAM bug corrupts the row mode 2 is scanning (row 0 has no row before it).
+    // Row r is scanned in dots 4r-4..4r-1 (row 1 starts at dot 0; dots 76 and up
+    // are past the last row).
+    let scanning = self.line < 144 && dot < 76 && !self.first_line_after_on;
+    mem.set_oam_bug_row(scanning.then(|| (dot / 4 + 1) as u8));
 
     // HDMA HBlank pacing: one sixteen-byte block per visible-line HBlank
     // period. Detect the rising edge into the period (previous tick was
@@ -442,6 +454,7 @@ impl PPU {
       line_ids: self.line_ids.into(),
       line_prio: self.line_prio.into(),
       stat_irq_line: self.stat_irq_line,
+      first_line_after_on: self.first_line_after_on,
       hdma_prev_hblank: self.hdma_prev_hblank,
       vblanks: self.vblanks,
     }
@@ -495,6 +508,7 @@ impl PPU {
     self.line_ids.copy_from_slice(&state.line_ids);
     self.line_prio.copy_from_slice(&state.line_prio);
     self.stat_irq_line = state.stat_irq_line;
+    self.first_line_after_on = state.first_line_after_on;
     self.hdma_prev_hblank = state.hdma_prev_hblank;
     self.vblanks = state.vblanks;
   }
@@ -510,6 +524,7 @@ pub struct PpuSaveState {
   line_ids: Box<[u8]>,
   line_prio: Box<[bool]>,
   stat_irq_line: bool,
+  first_line_after_on: bool,
   hdma_prev_hblank: bool,
   vblanks: u64,
 }

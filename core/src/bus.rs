@@ -166,6 +166,16 @@ impl Bus<'_> {
     value
   }
 
+  /// The OAM bug's read-with-increment case (see `Memory::oam_bug_read_idu`).
+  pub(crate) fn oam_bug_idu(&mut self) {
+    self.mem.oam_bug_read_idu();
+  }
+
+  /// The OAM bug for one CPU access (see `Memory::oam_bug_access`).
+  pub(crate) fn oam_bug(&mut self, write: bool) {
+    self.mem.oam_bug_access(write);
+  }
+
   /// The bus map with no CPU access locks: what a host or debugger reads.
   pub(crate) fn read_unlocked(&self, address: u16) -> u8 {
     self.read_device(address)

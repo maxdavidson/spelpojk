@@ -31,6 +31,21 @@ fn instruction_of(op: u8, cb: Option<u8>, t: [u8; 2]) -> Instruction {
   }
 }
 
+/// Tell the OAM bug about a CPU access. It acts only on $FE00-$FEFF.
+fn oam_touch(bus: &mut Bus, addr: u16, write: bool) {
+  if (0xFE00..=0xFEFF).contains(&addr) {
+    bus.oam_bug(write);
+  }
+}
+
+/// The read-with-increment OAM bug trigger (see `Memory::oam_bug_read_idu`):
+/// the first read of POP, RET and RETI, and LD A,(HL+) and LD A,(HL-).
+fn oam_touch_idu(bus: &mut Bus, addr: u16) {
+  if (0xFE00..=0xFEFF).contains(&addr) {
+    bus.oam_bug_idu();
+  }
+}
+
 /// Whether a micro-op takes an M-cycle. The others ride along in the M-cycle
 /// before them.
 fn costs_mcycle(micro: MicroOp) -> bool {
@@ -151,8 +166,32 @@ impl CPU {
       }
       match micro {
         // The fetch is done, in the call that starts the instruction.
-        MicroOp::FetchOpcode | MicroOp::Internal => {}
+        MicroOp::FetchOpcode => {}
+        MicroOp::Internal => {
+          // INC rr and DEC rr put the register on the address bus during their
+          // idle M-cycle (the IDU). That is an OAM bug trigger (Pan Docs).
+          let inc_dec_rr = f.cb.is_none()
+            && f.op < 0x40
+            && matches!(f.op & 0x0F, 0x03 | 0x0B);
+          if inc_dec_rr {
+            let rr = match f.op >> 4 {
+              0 => self.bc(),
+              1 => self.de(),
+              2 => self.hl(),
+              _ => self.sp,
+            };
+            oam_touch(bus, rr, true);
+          }
+          // PUSH, CALL and RST spend an idle M-cycle with SP on the bus, before
+          // their pushes.
+          let stack_idle = f.cb.is_none()
+            && (f.op & 0xCF == 0xC5 || f.op & 0xC7 == 0xC7 || matches!(f.op, 0xC4 | 0xCC | 0xCD | 0xD4 | 0xDC));
+          if stack_idle {
+            oam_touch(bus, self.sp, true);
+          }
+        }
         MicroOp::FetchCb => {
+          oam_touch(bus, self.pc, false);
           let cb_op = bus.read(self.pc);
           self.pc = self.pc.wrapping_add(1);
           f.cb = Some(cb_op);
@@ -160,11 +199,18 @@ impl CPU {
           f.idx = 0;
         }
         MicroOp::ReadImm8(tmp) => {
+          oam_touch(bus, self.pc, false);
           f.t[slot(tmp)] = bus.read(self.pc);
           self.pc = self.pc.wrapping_add(1);
         }
         MicroOp::Read8(a, tmp) => {
-          f.read = bus.read(self.resolve(a, f.t));
+          let addr = self.resolve(a, f.t);
+          if f.cb.is_none() && matches!(f.op, 0x2A | 0x3A) {
+            oam_touch_idu(bus, addr);
+          } else {
+            oam_touch(bus, addr, false);
+          }
+          f.read = bus.read(addr);
           f.t[slot(tmp)] = f.read;
           self.advance_hl(a);
         }
@@ -176,6 +222,7 @@ impl CPU {
           }
           let value = self.source(s, f.t, f.alu);
           let addr = self.resolve(a, f.t);
+          oam_touch(bus, addr, true);
           bus.write(addr, value);
           self.advance_hl(a);
         }
@@ -187,9 +234,19 @@ impl CPU {
           if f.dispatching && matches!(micro, MicroOp::PushLo(_)) {
             f.queue &= bus.if_untraced();
           }
+          oam_touch(bus, self.sp, true);
           bus.write(self.sp, value);
         }
         MicroOp::PopLo(tmp) | MicroOp::PopHi(tmp) => {
+          // The first pop of POP, RET and RETI is the read-with-increment case.
+          if matches!(micro, MicroOp::PopLo(_))
+            && f.cb.is_none()
+            && (f.op & 0xCF == 0xC1 || matches!(f.op, 0xC9 | 0xD9))
+          {
+            oam_touch_idu(bus, self.sp);
+          } else {
+            oam_touch(bus, self.sp, false);
+          }
           f.t[slot(tmp)] = bus.read(self.sp);
           self.sp = self.sp.wrapping_add(1);
         }
@@ -264,6 +321,7 @@ impl CPU {
   /// read again as the instruction's first operand (Pan Docs "HALT").
   fn fetch(&mut self, bus: &mut Bus) -> InFlight {
     bus.set_m_cycle(1);
+    oam_touch(bus, self.pc, false);
     let op = bus.read(self.pc);
     if self.halt_bug {
       self.halt_bug = false;

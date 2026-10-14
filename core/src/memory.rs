@@ -169,6 +169,8 @@ pub(crate) struct Memory {
   /// OAM and VRAM access locks, set by the PPU from its internal mode.
   oam_locked: bool,
   vram_locked: bool,
+  /// OAM row being scanned, while the OAM bug can corrupt it (mode 2, DMG).
+  oam_bug_row: Option<u8>,
 }
 
 impl Memory {
@@ -221,6 +223,7 @@ impl Memory {
       oam_dma: OamDma::default(),
       oam_locked: false,
       vram_locked: false,
+      oam_bug_row: None,
       mode,
     }
   }
@@ -262,9 +265,81 @@ impl Memory {
     )
   }
 
-  /// Write one OAM byte, by absolute OAM offset. Only OAM DMA (which
-  /// copies 160 bytes verbatim) and its tests need this; everything
-  /// else reaches OAM through the memory map.
+  /// Record the OAM row the PPU is scanning, or `None` when the OAM bug cannot
+  /// corrupt anything (not mode 2, or LCD off).
+  pub(crate) fn set_oam_bug_row(&mut self, row: Option<u8>) {
+    self.oam_bug_row = row;
+  }
+
+  /// The OAM bug's read-with-increment case (POP and RET's first read, and
+  /// LD A,(HL+) and LD A,(HL-)): the row before the previous one takes the
+  /// previous row, and the previous row takes a mix of the rows around it,
+  /// before the ordinary read corruption (`SameBoy`). Rows 4 to 18 only.
+  pub(crate) fn oam_bug_read_idu(&mut self) {
+    let Some(row) = self.oam_bug_row else { return };
+    if self.mode != SystemMode::Dmg || self.oam_dma.active {
+      return;
+    }
+    // Rows 0-3 and 19 get the ordinary read corruption only.
+    if !(4..=18).contains(&row) {
+      self.oam_bug_access(false);
+      return;
+    }
+    let cur = usize::from(row) * 8;
+    let prev = cur - 8;
+    let pp = cur - 16;
+    let word = |oam: &[u8; 160], at: usize| u16::from_be_bytes([oam[at], oam[at + 1]]);
+    let x = word(&self.oam, pp);
+    let a = word(&self.oam, cur);
+    let b = word(&self.oam, prev);
+    let d = word(&self.oam, prev + 4);
+    let new_prev0 = (b & (x | a | d)) | (x & a & d);
+    let mut row_prev: [u16; 4] = std::array::from_fn(|k| word(&self.oam, prev + 2 * k));
+    row_prev[0] = new_prev0;
+    for base in [pp, cur] {
+      for (k, value) in row_prev.iter().enumerate() {
+        let [hi, lo] = value.to_be_bytes();
+        self.oam[base + 2 * k] = hi;
+        self.oam[base + 2 * k + 1] = lo;
+      }
+    }
+    // Then the ordinary read corruption, on the rows now equal to `prev`.
+    self.oam_bug_access(false);
+  }
+
+  /// The OAM bug (Pan Docs "OAM Corruption Bug"): a CPU access to $FE00-$FEFF
+  /// during mode 2 corrupts the row being scanned, using the row before it.
+  /// DMG only. Writes copy the previous row into words 1-3 and mix word 0.
+  /// Reads mix word 0 and copy words 1-3.
+  pub(crate) fn oam_bug_access(&mut self, write: bool) {
+    let Some(row) = self.oam_bug_row else { return };
+    if self.mode != SystemMode::Dmg || self.oam_dma.active || row == 0 {
+      return;
+    }
+    let cur = usize::from(row) * 8;
+    let prev = cur - 8;
+    let word = |oam: &[u8; 160], at: usize| u16::from_be_bytes([oam[at], oam[at + 1]]);
+    let p: [u16; 4] = std::array::from_fn(|k| word(&self.oam, prev + 2 * k));
+    let c: [u16; 4] = std::array::from_fn(|k| word(&self.oam, cur + 2 * k));
+    let w0 = if write {
+      ((c[0] ^ p[2]) & (p[0] ^ p[2])) ^ p[2]
+    } else {
+      p[0] | (c[0] & p[2])
+    };
+    let new = [w0, p[1], p[2], p[3]];
+    // A read also rewrites the previous row's word 0 (SameBoy).
+    if !write {
+      let [hi, lo] = w0.to_be_bytes();
+      self.oam[prev] = hi;
+      self.oam[prev + 1] = lo;
+    }
+    for (k, value) in new.iter().enumerate() {
+      let [hi, lo] = value.to_be_bytes();
+      self.oam[cur + 2 * k] = hi;
+      self.oam[cur + 2 * k + 1] = lo;
+    }
+  }
+
   /// The PPU's access locks: OAM during modes 2 and 3, VRAM during mode 3.
   pub(crate) fn set_ppu_locks(&mut self, oam: bool, vram: bool) {
     self.oam_locked = oam;
@@ -330,6 +405,9 @@ impl Memory {
     Some((source, index))
   }
 
+  /// Write one OAM byte, by absolute OAM offset. Only OAM DMA (which
+  /// copies 160 bytes verbatim) and its tests need this; everything
+  /// else reaches OAM through the memory map.
   pub(crate) fn set_oam(&mut self, offset: usize, value: u8) {
     debug_assert!(offset < self.oam.len());
     self.oam[offset] = value;
@@ -884,6 +962,7 @@ impl Memory {
       oam_dma: self.oam_dma,
       oam_locked: self.oam_locked,
       vram_locked: self.vram_locked,
+      oam_bug_row: self.oam_bug_row,
     }
   }
 
@@ -955,6 +1034,7 @@ impl Memory {
     self.oam_dma = state.oam_dma;
     self.oam_locked = state.oam_locked;
     self.vram_locked = state.vram_locked;
+    self.oam_bug_row = state.oam_bug_row;
   }
 }
 
@@ -1240,4 +1320,5 @@ pub struct MemorySaveState {
   oam_dma: OamDma,
   oam_locked: bool,
   vram_locked: bool,
+  oam_bug_row: Option<u8>,
 }
