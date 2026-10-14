@@ -106,6 +106,10 @@ impl Engine {
       ColorGameBoy::Supported | ColorGameBoy::Required => SystemMode::Cgb,
     });
 
+    let mut mem = Memory::new_in_mode(mode);
+    if mode == SystemMode::Dmg {
+      mem.load_boot_logo(cartridge.logo());
+    }
     Ok(Self {
       cpu: CPU::new_in_mode(mode),
       ppu: PPU::new(),
@@ -114,7 +118,7 @@ impl Engine {
       timer: Timer::new_in_mode(mode),
       serial: Serial::new_in_mode(mode),
       cartridge,
-      mem: Memory::new_in_mode(mode),
+      mem,
       mode,
     })
   }

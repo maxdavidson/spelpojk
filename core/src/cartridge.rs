@@ -64,6 +64,11 @@ impl Cartridge {
 }
 
 impl Cartridge {
+  /// The Nintendo logo in the header ($0104-$0133).
+  pub(crate) fn logo(&self) -> &[u8] {
+    self.rom.get(0x104..0x134).unwrap_or(&[])
+  }
+
   pub fn header(&self) -> CartridgeHeader<'_> {
     CartridgeHeader::try_new(&self.rom)
       .expect("Failed to parse cartridge header")

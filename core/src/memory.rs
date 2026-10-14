@@ -345,6 +345,41 @@ impl Memory {
     }
   }
 
+  /// What the DMG boot ROM leaves in VRAM: the cartridge's Nintendo logo
+  /// (`logo`, header $0104-$0133) as tiles 1-24 with each bit doubled, the
+  /// (R) mark as tile 25, and the tile map that shows them (Pan Docs "Power
+  /// Up Sequence"; the boot ROM's logo routine). Games and tests can rely on
+  /// it: Mealybug's object tests draw tile 25.
+  pub(crate) fn load_boot_logo(&mut self, logo: &[u8]) {
+    let vram = &mut self.vram[0];
+    // Each nibble becomes one byte with its bits doubled, written as two
+    // rows of bit plane 0.
+    let double = |nibble: u8| -> u8 {
+      (0..4).fold(0u8, |acc, bit| {
+        let set = (nibble >> (3 - bit)) & 1;
+        acc | (set * 0b11) << (6 - 2 * bit)
+      })
+    };
+    let mut at = 0x0010;
+    for &byte in logo.iter().take(48) {
+      for nibble in [byte >> 4, byte & 0x0F] {
+        let row = double(nibble);
+        vram[at] = row;
+        vram[at + 2] = row;
+        at += 4;
+      }
+    }
+    const REGISTERED: [u8; 8] = [0x3C, 0x42, 0xB9, 0xA5, 0xB9, 0xA5, 0x42, 0x3C];
+    for (row, &bits) in REGISTERED.iter().enumerate() {
+      vram[0x0190 + row * 2] = bits;
+    }
+    vram[0x1910] = 0x19;
+    for (i, tile) in (1..=12u8).enumerate() {
+      vram[0x1904 + i] = tile;
+      vram[0x1924 + i] = tile + 12;
+    }
+  }
+
   pub(crate) fn set_palette_glitch(&mut self, address: u16, value: u8) {
     self.palette_glitch = Some((address, value));
   }

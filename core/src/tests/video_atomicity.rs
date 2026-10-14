@@ -82,6 +82,14 @@ fn read_mid_frame_yields_a_split_buffer() {
 
   // Let the boot program run so the LCD is on.
   emu.tick_cycles(4_000);
+  // Clear the logo the boot ROM leaves in VRAM (the (R) tile shows even
+  // with a blank header), with the LCD off so the writes land.
+  let lcdc = emu.read(0xFF40);
+  emu.write(0xFF40, 0);
+  for a in 0x8000..0xA000u16 {
+    emu.write(a, 0);
+  }
+  emu.write(0xFF40, lcdc);
 
   // Settle: run until a whole frame has been published under the white
   // palette. Pacing on `frames_completed` rather than on a cycle count
