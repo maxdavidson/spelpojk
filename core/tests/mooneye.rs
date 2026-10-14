@@ -14,11 +14,8 @@
 //! GPLv3+ (Joonas Javanainen) — see `tests/roms/mooneye/README.md`, which
 //! flags that this is copyleft unlike the Blargg set.
 //!
-//! Current state: 28 of 52 pass. The timer family (tim00 to tim11,
-//! div_write, the TIMA and TMA reload tests) passes since TIMA was modelled
-//! as a falling edge of DIV's internal counter. `oam_dma_timing` failing next to
-//! `oam_dma_basic` passing is the same shape: the transfer works, its
-//! duration does not.
+//! Current state: 54 of 57 pass. Failing: `ppu_intr_2_mode0_timing_sprites`,
+//! `ppu_lcdon_write_timing` and `ppu_stat_lyc_onoff`.
 
 use spelpojk::{Engine, SystemMode};
 
@@ -142,4 +139,9 @@ mooneye_tests! {
   ppu_intr_2_mode3_timing: "tests/roms/mooneye/acceptance/ppu/intr_2_mode3_timing.gb",
   ppu_intr_2_oam_ok_timing: "tests/roms/mooneye/acceptance/ppu/intr_2_oam_ok_timing.gb",
   ppu_stat_irq_blocking: "tests/roms/mooneye/acceptance/ppu/stat_irq_blocking.gb",
+  ppu_hblank_ly_scx_timing: "tests/roms/mooneye/acceptance/ppu/hblank_ly_scx_timing-GS.gb",
+  ppu_lcdon_timing: "tests/roms/mooneye/acceptance/ppu/lcdon_timing-GS.gb",
+  ppu_lcdon_write_timing: "tests/roms/mooneye/acceptance/ppu/lcdon_write_timing-GS.gb",
+  ppu_stat_lyc_onoff: "tests/roms/mooneye/acceptance/ppu/stat_lyc_onoff.gb",
+  ppu_vblank_stat_intr: "tests/roms/mooneye/acceptance/ppu/vblank_stat_intr-GS.gb",
 }

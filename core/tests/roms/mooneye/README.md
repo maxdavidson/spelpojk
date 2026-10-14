@@ -15,9 +15,13 @@ needing its own review.
 The upstream repository ships **sources only** (built with `wla-dx`),
 so these ROMs came from a third-party mirror
 (`yusenthebot/gameboy-emu`, `roms/mooneye/acceptance/`) rather than from
-an official build. Two ROMs referenced by the upstream suite
-(`oam_dma/oam_dma_start`, `ppu/stat_lyc_onoff`) are absent from that
-mirror and are therefore not vendored.
+an official build. They are not byte-identical to the official release.
+
+Five PPU ROMs missing from that mirror come from the official release
+`mts-20240926-1737-443f6e1` (https://gekkio.fi/files/mooneye-test-suite/):
+`ppu/hblank_ly_scx_timing-GS`, `ppu/lcdon_timing-GS`,
+`ppu/lcdon_write_timing-GS`, `ppu/stat_lyc_onoff` and
+`ppu/vblank_stat_intr-GS`. `oam_dma/oam_dma_start` is not vendored.
 
 `acceptance/` holds the hardware-accurate subset. The `emulator-only/`
 (MBC banking) and `manual-only/` suites are not vendored: the first is

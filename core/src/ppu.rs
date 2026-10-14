@@ -236,7 +236,7 @@ impl PPU {
     // LCDC goes from ON to OFF, LY is reset to 0".
     if !Lcdc::from_bits_truncate(mem.read(reg::LCDC)).contains(Lcdc::LCD_ON) {
       self.line = 0;
-      self.scanline_cycles = 0;
+      self.scanline_cycles = 4;
       self.win_line = 0;
       self.stat_irq_line = false;
       self.hdma_prev_hblank = false;
@@ -342,10 +342,13 @@ impl PPU {
       (dot + CYCLES_PER_SCANLINE - 4, self.line == 0)
     };
     let end = Self::mode3_end(ly, mem);
+    // The first line after the LCD turns on has no OAM scan: it reads mode 0
+    // until mode 3 (Mooneye lcdon_timing).
+    let first = self.first_line_after_on;
     let vis_mode = if vis_vbl {
       1
     } else if vis_dot < 80 {
-      2
+      if first { 0 } else { 2 }
     } else if vis_dot < end {
       3
     } else {
@@ -363,7 +366,7 @@ impl PPU {
     // STAT interrupt (IF bit 1): the level is latched on its rising edge.
     let raw_mode = if in_vbl { 1 } else if dot < 80 { 2 } else if dot < end { 3 } else { 0 };
     let lyc_irq = ly == lyc;
-    let mode2_edge = dot < 80 && self.line <= 144;
+    let mode2_edge = dot < 80 && self.line <= 144 && !first;
     let cond = (lyc_irq && (stat & 0x40 != 0))
       || (mode2_edge && (stat & 0x20 != 0))
       || (raw_mode == 0 && (stat & 0x08 != 0))
@@ -372,14 +375,21 @@ impl PPU {
       mem.request_interrupt(Interrupts::STAT);
     }
     self.stat_irq_line = cond;
-    // Internal mode for the bus: OAM is locked in modes 2 and 3, VRAM in 3.
-    let internal = !in_vbl;
-    mem.set_ppu_locks(internal && dot < end, internal && dot >= 80 && dot < end);
+    // The bus locks: OAM in modes 2 and 3, VRAM in mode 3. They start with
+    // the internal modes but end with the visible mode 0, 4 dots after mode 3
+    // (Mooneye lcdon_timing). On the first line after the LCD turns on both
+    // start with the visible mode 3, at dot 84.
+    let visible = !in_vbl;
+    let lock_end = end + 4;
+    let lock_start = if first { 84 } else { 80 };
+    let vram_lock = visible && (lock_start..lock_end).contains(&dot);
+    let oam_lock = visible && dot < lock_end && (!first || dot >= lock_start);
+    mem.set_ppu_locks(oam_lock, vram_lock);
     // The OAM bug corrupts the row mode 2 is scanning (row 0 has no row before it).
     // Row r is scanned in dots 4r-4..4r-1 (row 1 starts at dot 0; dots 76 and up
     // are past the last row).
-    let scanning = self.line < 144 && dot < 76 && !self.first_line_after_on;
-    mem.set_oam_bug_row(scanning.then(|| (dot / 4 + 1) as u8));
+    let scanning = self.line < 144 && (4..80).contains(&dot) && !self.first_line_after_on;
+    mem.set_oam_bug_row(scanning.then(|| (dot / 4) as u8));
 
     // HDMA HBlank pacing: one sixteen-byte block per visible-line HBlank
     // period. Detect the rising edge into the period (previous tick was
