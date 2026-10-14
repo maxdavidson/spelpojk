@@ -239,6 +239,17 @@ impl Bus<'_> {
     #[cfg(test)]
     self.record(true, address, value);
     if self.write_dropped(address) {
+      // A write on the bus the DMA reads from puts its value on that bus,
+      // and the DMA copies it instead (Gambatte oamdma busypush). Not on
+      // CGB's WRAM bus.
+      if self.mem.oam_dma_reading().is_some()
+        && !(0xFE00..=0xFFFF).contains(&address)
+        && self.ppu_lock(address, true).is_none()
+        && self.same_bus_as_dma(address)
+        && !(self.mem.cgb() && (0xC000..=0xFDFF).contains(&address))
+      {
+        self.mem.set_oam_dma_bus(value);
+      }
       return;
     }
     match address {
@@ -312,7 +323,7 @@ impl Bus<'_> {
   /// with `read_device`, which the transfer's own bus lockout does not apply to.
   pub(crate) fn oam_dma_tick(&mut self) {
     if let Some((source, index)) = self.mem.oam_dma_next() {
-      let byte = self.read_device(source);
+      let byte = self.mem.take_oam_dma_bus().unwrap_or_else(|| self.read_device(source));
       self.mem.set_oam(index, byte);
       self.mem.oam_dma_record(byte);
     }
@@ -332,16 +343,7 @@ impl Bus<'_> {
     if (0xFE00..=0xFEFF).contains(&address) {
       return Some(0xFF);
     }
-    // The buses: video RAM, and the cartridge with WRAM. On CGB WRAM has a
-    // bus of its own.
-    let cgb = self.mem.cgb();
-    let bus_of = |a: u16| match a {
-      0x8000..=0x9FFF => 1,
-      0xC000..=0xFDFF if cgb => 2,
-      _ => 0,
-    };
-    let source = u16::from(self.mem.oam_dma_page()) << 8;
-    if bus_of(address) == bus_of(source) {
+    if self.same_bus_as_dma(address) {
       // The CPU gets the byte the transfer reads in this M-cycle (Gambatte
       // oamdma busypop/busyread), or the last one while a restarted
       // transfer waits out its start delay.
@@ -373,6 +375,18 @@ impl Bus<'_> {
 
   /// Whether a CPU write is dropped during an OAM DMA. The same rule as reads,
   /// except that $FF46 stays writable so a write can restart the transfer.
+  /// Whether `address` is on the bus the OAM DMA reads from: video RAM, or
+  /// the cartridge with WRAM. On CGB WRAM has a bus of its own.
+  fn same_bus_as_dma(&self, address: u16) -> bool {
+    let cgb = self.mem.cgb();
+    let bus_of = |a: u16| match a {
+      0x8000..=0x9FFF => 1,
+      0xC000..=0xFDFF if cgb => 2,
+      _ => 0,
+    };
+    bus_of(address) == bus_of(u16::from(self.mem.oam_dma_page()) << 8)
+  }
+
   fn write_dropped(&self, address: u16) -> bool {
     address != reg::OAM_DMA && self.dma_conflict(address, true).is_some()
   }

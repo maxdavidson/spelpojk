@@ -357,6 +357,7 @@ impl Memory {
       delay: DMA_DELAY,
       last: 0,
       restarted: self.oam_dma.blocks_bus(),
+      bus: None,
     };
   }
 
@@ -389,6 +390,14 @@ impl Memory {
     } else {
       source
     }
+  }
+
+  pub(crate) fn set_oam_dma_bus(&mut self, value: u8) {
+    self.oam_dma.bus = Some(value);
+  }
+
+  pub(crate) fn take_oam_dma_bus(&mut self) -> Option<u8> {
+    self.oam_dma.bus.take()
   }
 
   /// The address the transfer reads in the current M-cycle, if it copies a
@@ -1310,6 +1319,9 @@ pub struct OamDma {
   last: u8,
   /// Whether this transfer replaced one that held the bus.
   restarted: bool,
+  /// A CPU write's value on the transfer's source bus this M-cycle, which
+  /// the transfer copies instead of its source byte.
+  bus: Option<u8>,
 }
 
 impl OamDma {
