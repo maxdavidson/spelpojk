@@ -16,15 +16,12 @@ APU emulation against real hardware behavior:
   the two)
 - `oam_bug_singles/` — OAM corruption bug (8 singles; DMG-only behaviour,
   run in DMG mode)
-- `halt_bug.gb` — HALT bug (vendored, not wired: see below)
-- `interrupt_time.gb` — interrupt dispatch timing (vendored, not wired)
+- `halt_bug.gb` — HALT bug
+- `interrupt_time.gb` — interrupt dispatch timing
 
-Not wired: `halt_bug.gb` and `interrupt_time.gb` produce no serial
-transfers and no cart-RAM report against this engine, so a run burns the
-full cycle ceiling without a verdict. They are kept vendored so the gap is
-explicit rather than someone re-fetching them and starting over. Raising
-the serial interrupt on transfer completion did not unblock either — they
-never reach a transfer.
+`halt_bug.gb` and `interrupt_time.gb` report on screen only, so
+`tests/blargg_screen.rs` checks them against golden screen hashes (see
+`UNWIRED.md`).
 
 ## Provenance
 
