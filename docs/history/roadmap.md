@@ -1,7 +1,7 @@
 # Game Boy Engine Roadmap
 
 ## Overview
-Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, test_rom_read. Flat Bus architecture wired. Phase 0 baseline: 194 passing, 46 failing (`docs/micro-op-phase0-baseline.md`).
+Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, test_rom_read. Flat Bus architecture wired. Phase 0 baseline: 194 passing, 46 failing (`docs/history/micro-op-phase0-baseline.md`).
 
 ## Milestones
 
@@ -38,7 +38,7 @@ Engine core complete: all 12 Blargg dmg_sound tests pass, 11/11 cpu_instrs, test
 - LCD-disable — not started
 
 ### Stage 6: CGB 🟡
-- In progress via `docs/cgb-plan.md`: phases 0-5 done (mode plumbing,
+- In progress via `docs/history/cgb-plan.md`: phases 0-5 done (mode plumbing,
   WRAM/VRAM banking, palette RAM + color render, double speed, HDMA, small
   regs IR/PCM/palettes).
 - Remaining: phase 6 acceptance. `cgb-acid2` and `dmg-acid2` are automated

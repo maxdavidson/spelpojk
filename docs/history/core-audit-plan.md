@@ -12,7 +12,7 @@ before the bump no longer load.
 
 ## Steps
 
-1. **Re-record the baseline.** `docs/micro-op-phase0-baseline.md` cites a commit
+1. **Re-record the baseline.** `docs/history/micro-op-phase0-baseline.md` cites a commit
    that is not in the repo, and its counts do not match the suite. Re-record it
    at HEAD. The wasm frame-time baseline is still missing; that needs a browser
    or node harness, so it is out of scope here.
@@ -44,7 +44,7 @@ before the bump no longer load.
 ## Deferred to the micro-op refactor
 
 These need the per-M-cycle engine, so fixing them now would be throwaway work.
-Each is tracked in `docs/micro-op-cpu-plan.md`.
+Each is tracked in `docs/history/micro-op-cpu-plan.md`.
 
 - Bus borrow: devices cannot tick between accesses, and the PPU is not on the bus.
 - IF sampling at the instruction boundary (the plan's `[verify]` item).
@@ -64,7 +64,7 @@ now fails. Ten baseline failures now pass: `div_write`, `tim00`, `tim01_div_trig
 
 | Step | Status | Notes |
 |---|---|---|
-| 1. Baseline | done | Re-recorded at f4f252b in `docs/micro-op-phase0-baseline.md`. Wasm frame-time baseline still missing. |
+| 1. Baseline | done | Re-recorded at f4f252b in `docs/history/micro-op-phase0-baseline.md`. Wasm frame-time baseline still missing. |
 | 2. Docs | done | STOP, APU, time, PPU, MBC3, Mooneye and Blargg header comments corrected. |
 | 3. HALT bug | done | Bus read log (test only) added. Four `halt_bug` tests. Phantom reads removed. |
 | 4. Post-boot | done | P1 powers up at $CF (DMG value). SC powers up at $7E DMG, $7F CGB. The CGB value is from memory, not checked. |

@@ -208,7 +208,7 @@ enum MicroOp {
 - `core/src/cpu/tests.rs` (lines 52, 65, 73, 83) calls `tick` directly and needs a
   "run one instruction" helper.
 - `core/tests/blargg_instr_timing.rs` measures per-instruction totals. It is in the
-  phase 0 baseline (1 passing, `docs/micro-op-phase0-baseline.md`), so the full-suite
+  phase 0 baseline (1 passing, `docs/history/micro-op-phase0-baseline.md`), so the full-suite
   gate covers it.
 - The opcode table in `core/src/instr.rs` is the decode source. `core/src/tests/opcode_reference.rs`
   and `tools/opcodes.json` were deleted in 46f8d2d and are not an oracle. BIT b,(HL) is
@@ -217,14 +217,14 @@ enum MicroOp {
 
 ## Phases and gates
 
-0. **Baseline. Partly done.** `docs/micro-op-phase0-baseline.md` at HEAD f4f252b: 222 passing,
+0. **Baseline. Partly done.** `docs/history/micro-op-phase0-baseline.md` at HEAD f4f252b: 222 passing,
    46 failing (34 Mooneye, 6 `oam_bug`, 3 + 3 mem_timing). Phase 0 is not complete:
    the wasm frame-time baseline is missing, and the phase 3 budget depends on it.
    There is no benchmark or frame-time harness in the repo (checked). Prerequisite
    task, before phase 3: add a timing script in `web/` that loads the wasm build
    (`npm run build:wasm`, `wasm-release` profile), runs `tick_to_vblank` for N frames
    of `core/tests/roms/dmg-acid2.gb`, and records the median ms per frame in
-   `docs/micro-op-phase0-baseline.md`. The `--target web` output may need a
+   `docs/history/micro-op-phase0-baseline.md`. The `--target web` output may need a
    non-browser loader; decide that when the script is written **[verify]**.
 1. **Tables, no runtime change. Done** (`core/src/cpu/micro.rs`, `micro_expected.txt`). Both sources agree on every BASE body: gbctr and SameBoy, checked line by line. The gate test fails on a wrong entry, and the M-cycle counts match the legacy CPU except STOP (two M here, one legacy until phase 4). CB bodies follow the CB rule, checked against the legacy costs. Write `MicroOp` and the `BASE`/`CB` tables. Gate
    against hand-written per-opcode access traces (kind, address, M-cycle index),
@@ -296,7 +296,7 @@ enum MicroOp {
      for EI then HALT with a pending interrupt; a new unit test for STOP's DIV
      reset; and the Blargg `interrupt_time` and `halt_bug` ROMs, once they report.
    - Plus the phase 3 gate.
-5. **Remove `tick`. Partly done.** The legacy path (`tick`, `exec`, `flow`, the bus-taking register helpers and `service_interrupt`) is compiled for tests only. Nothing in the engine, the wasm build or the MCP build calls it. It stays as the oracle reference, since the oracle checks each access against it. The code can be deleted once the oracle compares against the expected traces alone, which needs a resolver for symbolic addresses and values. That resolver is not written yet. Update `docs/roadmap.md`. Cite each table entry's timing
+5. **Remove `tick`. Partly done.** The legacy path (`tick`, `exec`, `flow`, the bus-taking register helpers and `service_interrupt`) is compiled for tests only. Nothing in the engine, the wasm build or the MCP build calls it. It stays as the oracle reference, since the oracle checks each access against it. The code can be deleted once the oracle compares against the expected traces alone, which needs a resolver for symbolic addresses and values. That resolver is not written yet. Update `docs/history/roadmap.md`. Cite each table entry's timing
    source (Pan Docs, gbctr, SameBoy, Mooneye) in the table file.
 
 ## Risks
@@ -320,7 +320,7 @@ enum MicroOp {
 ## Decisions (resolved)
 
 - **Phase 0 baseline recorded, but phase 0 is not complete.** Baseline in
-  `docs/micro-op-phase0-baseline.md`: 222 passing, 46 failing (re-recorded in the core audit). The wasm frame-time
+  `docs/history/micro-op-phase0-baseline.md`: 222 passing, 46 failing (re-recorded in the core audit). The wasm frame-time
   baseline is still missing and must be recorded before phase 3.
 - **BIT b,(HL)** is 3 M-cycles (12 T).
 - **STOP** is two bytes. No interrupt pending: STOP costs 2 M-cycles (M1 fetch +
@@ -360,7 +360,7 @@ enum MicroOp {
 - SF4 (frame-time gate): fixed. No benchmark or harness exists in the repo (checked). Prerequisite added to phase 0. Phase 0 marked not complete.
 - SF5 (dispatch step 5): fixed [verify]. IE sampled after the high write. IF ANDed at step 5, with the pre-write value when the low write lands on $FF0F.
 - SF6 (citation): verified. The post-instruction dispatch is at `cpu.rs:391-394` (comment 382-390). The old `383-386` was the only occurrence, now fixed.
-- SF7 (oracle path): fixed. The file is `core/src/tests/opcode_reference.rs`. `tools/opcodes.json` is correct as cited: it was deleted in 46f8d2d (checked in the commit stat). `docs/roadmap.md` and `docs/repo-reorg-plan.md` also cite the old path but are outside this edit.
+- SF7 (oracle path): fixed. The file is `core/src/tests/opcode_reference.rs`. `tools/opcodes.json` is correct as cited: it was deleted in 46f8d2d (checked in the commit stat). `docs/history/roadmap.md` and `docs/repo-reorg-plan.md` also cite the old path but are outside this edit.
 - SF8 (EI then HALT): fixed [verify]. Return address stated as HALT, with Pan Docs marked [verify]. The claims that SameBoy `halt()` does `pc--` and does a real read are removed from the text and marked [verify]. HALT read kept out of phase 1.
 
 ### Round 3 (v5 to v6)

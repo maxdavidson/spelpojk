@@ -1,7 +1,7 @@
 # Micro-op CPU: phase 0 baseline
 
 Recorded at HEAD f4f252b with `cargo test --workspace --no-fail-fast`. Re-recorded
-in the core audit (see `docs/core-audit-plan.md`, step 1). The earlier record
+in the core audit (see `docs/history/core-audit-plan.md`, step 1). The earlier record
 cited commit c8d9afc, which is not in this repo, and its counts did not match
 the suite.
 
