@@ -298,9 +298,15 @@ impl PPU {
     mem.write(reg::STAT, stat);
 
     // STAT interrupt (IF bit 1): the level is latched on its rising edge.
-    let raw_mode = if in_vbl { 1 } else if dot < 80 { 2 } else if dot < end { 3 } else { 0 };
+    // The STAT mode-1 source starts 4 dots into line 144, after the VBlank
+    // interrupt (Mooneye intr_1_2_timing with line 0's late mode-2 edge).
+    let vbl_irq = in_vbl && !(self.line == 144 && dot < 4);
+    let raw_mode = if vbl_irq { 1 } else if in_vbl { 0 } else if dot < 80 { 2 } else if dot < end { 3 } else { 0 };
     let lyc_irq = compared(dot) == Some(lyc);
-    let mode2_edge = dot < 80 && self.line <= 144 && !first;
+    // Line 0's mode-2 interrupt comes 4 dots late (SameBoy display.c: the
+    // OAM interrupt is early on every line but 0).
+    let mode2_start = if self.line == 0 { 4 } else { 0 };
+    let mode2_edge = (mode2_start..80).contains(&dot) && self.line <= 144 && !first;
     let cond = (lyc_irq && (stat & 0x40 != 0))
       || (mode2_edge && (stat & 0x20 != 0))
       || (raw_mode == 0 && (stat & 0x08 != 0))

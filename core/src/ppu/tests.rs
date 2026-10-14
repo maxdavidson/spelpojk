@@ -324,8 +324,10 @@ fn oam_irq_at_line_start() {
   let mut ppu = PPU::new();
   let mut mem = Memory::new();
   mem.write(reg::STAT, 0x20); // OAM IRQ enable only
+  // Line 1: on line 0 the edge comes 4 dots late.
+  ppu.tick(TCycles(CYCLES_PER_SCANLINE - 1), &mut mem);
   mem.clear_interrupts();
-  ppu.tick(TCycles(1), &mut mem); // dot 1: the edge fires at the line start
+  ppu.tick(TCycles(2), &mut mem); // dot 1: the edge fires at the line start
   assert_eq!(mem.interrupt_flags() & 0x02, 0x02);
   ppu.tick(TCycles(4), &mut mem); // dot 5: the STAT bits show mode 2
   assert_eq!(mem.read(reg::STAT) & 0x03, 2);
