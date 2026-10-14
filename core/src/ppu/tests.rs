@@ -614,3 +614,4 @@ fn object_penalties_match_mooneye() {
   }
   assert_eq!(bad, 0);
 }
+

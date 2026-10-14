@@ -357,11 +357,12 @@ impl PPU {
       let lcdc = Lcdc::from_bits_truncate(mem.read(reg::LCDC));
       if dot == 0 {
         self.m3_end = u32::MAX;
-        // The WY condition latches once LY has matched WY in the frame
-        // (Pan Docs "Window").
-        if lcdc.contains(Lcdc::WINDOW_ON) && mem.read(reg::WY) == self.line {
-          self.wy_triggered = true;
-        }
+      }
+      // The WY condition latches once LY has matched WY in the frame, with
+      // the window enabled (Pan Docs "Window"). A late WY or LCDC write is
+      // seen on the same line (SameBoy `wy_check` after the write).
+      if lcdc.contains(Lcdc::WINDOW_ON) && mem.read(reg::WY) == self.line {
+        self.wy_triggered = true;
       }
       if dot == 84 {
         self.mode3 = Some(fifo::Mode3::new(&self.line_objects(lcdc, mem), mem));

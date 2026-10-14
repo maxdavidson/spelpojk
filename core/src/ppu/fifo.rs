@@ -90,6 +90,8 @@ pub(super) struct Mode3 {
   obj_lo: u8,
   /// Whether an object fetch is under way (the CGB fetcher's X differs).
   during_obj_fetch: bool,
+  /// Dots to wait before the next pipeline step.
+  stall: u8,
   /// Mode 3 has drawn its 160 pixels.
   pub(super) done: bool,
 }
@@ -131,6 +133,7 @@ impl Mode3 {
       obj_flags: 0,
       obj_lo: 0,
       during_obj_fetch: false,
+      stall: 0,
       done: false,
     }
   }
@@ -159,6 +162,10 @@ impl Mode3 {
     let cgb = mem.mode() == SystemMode::Cgb;
     let lcdc = Lcdc::from_bits_truncate(mem.read(reg::LCDC));
 
+    if self.stall > 0 {
+      self.stall -= 1;
+      return;
+    }
     if let Some(f) = self.obj_fetch {
       self.object_fetch_dot(f, ly, *window_y, mem);
       return;
@@ -289,6 +296,9 @@ impl Mode3 {
       self.fetch = TILE_T1;
       self.window = true;
       self.window_fetching = true;
+      // Starting the window costs two dots more than the refetch itself
+      // (fitted to Gambatte's window m3stat tests).
+      self.stall = 2;
     }
   }
 
