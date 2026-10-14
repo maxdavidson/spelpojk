@@ -335,7 +335,15 @@ impl Bus<'_> {
     let video = |a: u16| (0x8000..=0x9FFF).contains(&a);
     let source_video = (0x80..=0x9F).contains(&self.mem.oam_dma_page());
     if video(address) == source_video {
-      Some(self.mem.oam_dma_last())
+      // The CPU gets the byte the transfer reads in this M-cycle (Gambatte
+      // oamdma busypop/busyread), or the last one while a restarted
+      // transfer waits out its start delay.
+      Some(
+        self
+          .mem
+          .oam_dma_reading()
+          .map_or(self.mem.oam_dma_last(), |source| self.read_device(source)),
+      )
     } else {
       None
     }

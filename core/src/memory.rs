@@ -379,6 +379,24 @@ impl Memory {
     self.oam_dma.last
   }
 
+  /// The address the transfer reads its next byte from. On DMG it reads
+  /// $E000 and up from WRAM, $2000 lower, OAM and I/O included (Mooneye
+  /// oam_dma/sources-GS).
+  fn oam_dma_source(&self) -> u16 {
+    let source = (u16::from(self.oam_dma.page) << 8) | u16::from(self.oam_dma.next);
+    if self.mode == SystemMode::Dmg && source >= 0xE000 {
+      source - 0x2000
+    } else {
+      source
+    }
+  }
+
+  /// The address the transfer reads in the current M-cycle, if it copies a
+  /// byte in it.
+  pub(crate) fn oam_dma_reading(&self) -> Option<u16> {
+    (self.oam_dma.active && self.oam_dma.delay == 0).then(|| self.oam_dma_source())
+  }
+
   pub(crate) fn oam_dma_record(&mut self, byte: u8) {
     self.oam_dma.last = byte;
   }
@@ -394,12 +412,7 @@ impl Memory {
       return None;
     }
     let index = usize::from(self.oam_dma.next);
-    let mut source = (u16::from(self.oam_dma.page) << 8) | u16::from(self.oam_dma.next);
-    // On DMG the transfer reads $E000 and up from WRAM, $2000 lower, OAM and
-    // I/O included (Mooneye oam_dma/sources-GS).
-    if self.mode == SystemMode::Dmg && source >= 0xE000 {
-      source -= 0x2000;
-    }
+    let source = self.oam_dma_source();
     self.oam_dma.next += 1;
     if self.oam_dma.next == 160 {
       self.oam_dma.active = false;
