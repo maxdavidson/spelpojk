@@ -36,6 +36,17 @@ struct ObjPx {
   oam: u8,
 }
 
+/// A popped pixel waiting to be coloured: the LCD applies the palettes a
+/// few dots after the FIFO pops it.
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+struct Pending {
+  x: u8,
+  bg: BgPx,
+  bg_id: u8,
+  obj: Option<ObjPx>,
+  age: u8,
+}
+
 /// The fetcher's steps, one dot each. `HighT2` falls through to `Push`.
 const TILE_T1: u8 = 0;
 const HIGH_T2: u8 = 5;
@@ -90,6 +101,8 @@ pub(super) struct Mode3 {
   obj_lo: u8,
   /// Whether an object fetch is under way (the CGB fetcher's X differs).
   during_obj_fetch: bool,
+  /// Popped pixels not yet coloured, oldest first.
+  pending: Vec<Pending>,
   /// Dots to wait before the next pipeline step.
   stall: u8,
   /// Mode 3 has drawn its 160 pixels.
@@ -133,6 +146,7 @@ impl Mode3 {
       obj_flags: 0,
       obj_lo: 0,
       during_obj_fetch: false,
+      pending: Vec::new(),
       stall: 0,
       done: false,
     }
@@ -156,10 +170,11 @@ impl Mode3 {
     line: &mut [u16],
     mem: &Memory,
   ) {
+    let cgb = mem.mode() == SystemMode::Cgb;
+    self.colour_pending(cgb, line, mem);
     if self.done {
       return;
     }
-    let cgb = mem.mode() == SystemMode::Cgb;
     let lcdc = Lcdc::from_bits_truncate(mem.read(reg::LCDC));
 
     if self.stall > 0 {
@@ -192,7 +207,7 @@ impl Mode3 {
       return;
     }
 
-    self.render_pixel(lcdc, cgb, line, mem);
+    self.render_pixel(lcdc, cgb, mem);
     self.advance_fetcher(ly, *window_y, cgb, mem);
     if self.pos == 160 {
       self.done = true;
@@ -303,7 +318,7 @@ impl Mode3 {
   }
 
   /// Pop one pixel from the FIFOs and draw it if it is on screen.
-  fn render_pixel(&mut self, lcdc: Lcdc, cgb: bool, line: &mut [u16], mem: &Memory) {
+  fn render_pixel(&mut self, lcdc: Lcdc, cgb: bool, mem: &Memory) {
     // Nothing renders while an object at X=0 is still to be fetched.
     let objs_on = lcdc.contains(Lcdc::SPRITES_ON) || cgb;
     if objs_on && self.next_obj < self.n_objs && self.objs[self.next_obj].1 == 0 {
@@ -354,20 +369,48 @@ impl Mode3 {
     }
     let draw_obj = obj.filter(|o| o.id != 0 && lcdc.contains(Lcdc::SPRITES_ON));
     let draw_obj = draw_obj.filter(|o| !(bg_id != 0 && (bg_prio || o.behind)));
+    self.pending.push(Pending { x: self.lcd_x, bg, bg_id, obj: draw_obj, age: 0 });
+    self.pos += 1;
+    self.lcd_x += 1;
+  }
+
+  /// Whether popped pixels still wait for colour.
+  pub(super) fn colouring(&self) -> bool {
+    !self.pending.is_empty()
+  }
+
+  /// Age the popped pixels a dot, and colour those old enough.
+  fn colour_pending(&mut self, cgb: bool, line: &mut [u16], mem: &Memory) {
+    // Fitted to Mealybug's m3_bgp_change: the LCD colours a pixel six dots
+    // after the FIFO pops it, so a palette write reaches pixels already
+    // popped.
+    let delay = 6;
+    for p in &mut self.pending {
+      p.age += 1;
+    }
+    while let Some(p) = self.pending.first().copied() {
+      if p.age <= delay {
+        break;
+      }
+      self.pending.remove(0);
+      self.colour(p, cgb, line, mem);
+    }
+  }
+
+  fn colour(&self, p: Pending, cgb: bool, line: &mut [u16], mem: &Memory) {
+    let Pending { x, bg, bg_id, obj: draw_obj, .. } = p;
     let color = match draw_obj {
       Some(o) if cgb => mem.obj_palette_color(o.pal, o.id),
       Some(o) => {
-        let pal = mem.read(if o.pal != 0 { reg::OBP1 } else { reg::OBP0 });
+        let pal = mem.palette(if o.pal != 0 { reg::OBP1 } else { reg::OBP0 });
         DMG_GRAY[usize::from((pal >> (o.id * 2)) & 3)]
       }
       None if cgb => mem.bg_palette_color(bg.pal, bg_id),
-      None => DMG_GRAY[usize::from((mem.read(reg::BGP) >> (bg_id * 2)) & 3)],
+      None => DMG_GRAY[usize::from((mem.palette(reg::BGP) >> (bg_id * 2)) & 3)],
     };
-    if let Some(px) = line.get_mut(usize::from(self.lcd_x)) {
+    if let Some(px) = line.get_mut(usize::from(x)) {
       *px = color;
     }
-    self.pos += 1;
-    self.lcd_x += 1;
   }
 
   /// Advance the background/window fetcher by one dot.

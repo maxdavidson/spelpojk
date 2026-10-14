@@ -172,6 +172,9 @@ pub(crate) struct Memory {
   oam_bug_row: Option<u8>,
   /// A STAT write on DMG, for the PPU's next tick (the STAT write bug).
   stat_write_glitch: bool,
+  /// A DMG palette write's first dot: the register reads old OR new
+  /// (address, value) until the PPU's next dot.
+  palette_glitch: Option<(u16, u8)>,
 }
 
 impl Memory {
@@ -225,6 +228,7 @@ impl Memory {
       ppu_locks: PpuLocks::default(),
       oam_bug_row: None,
       stat_write_glitch: false,
+      palette_glitch: None,
       mode,
     }
   }
@@ -338,6 +342,23 @@ impl Memory {
       let [hi, lo] = value.to_be_bytes();
       self.oam[cur + 2 * k] = hi;
       self.oam[cur + 2 * k + 1] = lo;
+    }
+  }
+
+  pub(crate) fn set_palette_glitch(&mut self, address: u16, value: u8) {
+    self.palette_glitch = Some((address, value));
+  }
+
+  pub(crate) fn clear_palette_glitch(&mut self) {
+    self.palette_glitch = None;
+  }
+
+  /// A palette register as the LCD reads it: in a DMG write's first dot,
+  /// the old and new values ORed.
+  pub(crate) fn palette(&self, address: u16) -> u8 {
+    match self.palette_glitch {
+      Some((at, value)) if at == address => value,
+      _ => self.read(address),
     }
   }
 

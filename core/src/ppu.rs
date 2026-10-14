@@ -369,16 +369,17 @@ impl PPU {
       }
       let Self { mode3, framebuffer, window_y, wy_triggered, line, .. } = self;
       if let Some(m3) = mode3 {
-        if !m3.done {
+        if !m3.done || m3.colouring() {
           let row = usize::from(*line) * Framebuffer::WIDTH;
           let pixels = &mut framebuffer.back[row..row + Framebuffer::WIDTH];
           m3.dot(*line, window_y, *wy_triggered, pixels, mem);
-          if m3.done {
+          if m3.done && self.m3_end == u32::MAX {
             self.m3_end = dot + 1;
           }
         }
       }
     }
+    mem.clear_palette_glitch();
     self.scanline_cycles += 1;
     if self.scanline_cycles < CYCLES_PER_SCANLINE {
       return;

@@ -274,6 +274,14 @@ impl Bus<'_> {
       // LCDC: turning the LCD on can raise the LY=LYC interrupt at once.
       0xFF40 => self.lcdc_write(value),
 
+      // DMG palettes: the LCD sees old OR new for a dot first (SameBoy
+      // `GB_CONFLICT_PALETTE_DMG`).
+      0xFF47..=0xFF49 if !self.mem.cgb() => {
+        let old = self.mem.read(address);
+        self.mem.set_palette_glitch(address, old | value);
+        self.mem.write(address, value);
+      }
+
       // STAT: bits 2-0 are read-only. On DMG the write first sets every
       // interrupt source for a moment (see `PPU::tick`).
       0xFF41 => {
