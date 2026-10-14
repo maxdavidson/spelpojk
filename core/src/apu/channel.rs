@@ -114,12 +114,16 @@ impl APU {
           self.chan_on[ch] = false;
           return;
         }
+        let was_on = self.chan_on[ch];
         self.chan_on[ch] = true;
         // The frequency timer reloads, but the duty position carries on:
         // only powering the APU off resets it (Gambatte sound
         // ch1_duty*_pattern_pos*). The noise LFSR goes to all-ones.
         if ch < 2 {
-          self.sq_timer[ch] = self.square_period(ch);
+          // Starting a stopped channel delays its first step by 8 T more
+          // (SameBoy's `delay`; fitted to Gambatte sound ch1_duty*).
+          let start_delay = if was_on { 0 } else { 8 };
+          self.sq_timer[ch] = self.square_period(ch) + start_delay;
         } else {
           self.lfsr = 0x7FFF;
           self.noise_m_acc = 0;

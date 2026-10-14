@@ -10,7 +10,9 @@ impl APU {
       0 | 1 => {
         let nrx1 = if ch == 0 { 0xFF11 } else { 0xFF16 };
         let duty = usize::from((self.regs[Self::idx(nrx1)] >> 6) & 3);
-        let high = u32::from((Self::DUTY[duty] >> self.sq_step[ch]) & 1);
+        // Step 0 is the leftmost bit: duty 0 is high only on step 7 (Pan Docs
+        // "Square wave" waveforms; SameBoy `duties`).
+        let high = u32::from((Self::DUTY[duty] >> (7 - self.sq_step[ch])) & 1);
         high * u32::from(self.env_vol[ch])
       }
       2 => {
