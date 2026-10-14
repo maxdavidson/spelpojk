@@ -159,7 +159,7 @@ impl Bus<'_> {
 
   pub fn read(&self, address: u16) -> u8 {
     let value = self
-      .dma_conflict(address)
+      .dma_conflict(address, false)
       .unwrap_or_else(|| self.read_device(address));
     #[cfg(test)]
     self.record(false, address, value);
@@ -301,8 +301,8 @@ impl Bus<'_> {
   /// conflicts"). OAM reads give $FF. I/O, HRAM and IE are always reachable.
   /// On the same bus as the transfer's source, the CPU gets the byte being
   /// copied; on the other bus it reads normally. `None` means a normal read.
-  fn dma_conflict(&self, address: u16) -> Option<u8> {
-    if let Some(byte) = self.ppu_lock(address) {
+  fn dma_conflict(&self, address: u16, write: bool) -> Option<u8> {
+    if let Some(byte) = self.ppu_lock(address, write) {
       return Some(byte);
     }
     if !self.mem.oam_dma_active() || (0xFF00..=0xFFFF).contains(&address) {
@@ -322,17 +322,23 @@ impl Bus<'_> {
 
   /// The PPU's access locks: OAM reads give $FF in modes 2 and 3, and VRAM
   /// reads give $FF in mode 3 (Pan Docs "VRAM" and "OAM"). Writes are dropped
-  /// the same way (see `write_dropped`).
-  fn ppu_lock(&self, address: u16) -> Option<u8> {
-    let oam = (0xFE00..=0xFE9F).contains(&address) && self.mem.oam_locked();
-    let vram = (0x8000..=0x9FFF).contains(&address) && self.mem.vram_locked();
+  /// the same way (see `write_dropped`), over their own dots.
+  fn ppu_lock(&self, address: u16, write: bool) -> Option<u8> {
+    let locks = self.mem.ppu_locks();
+    let (oam_locked, vram_locked) = if write {
+      (locks.oam_write, locks.vram_write)
+    } else {
+      (locks.oam_read, locks.vram_read)
+    };
+    let oam = (0xFE00..=0xFE9F).contains(&address) && oam_locked;
+    let vram = (0x8000..=0x9FFF).contains(&address) && vram_locked;
     (oam || vram).then_some(0xFF)
   }
 
   /// Whether a CPU write is dropped during an OAM DMA. The same rule as reads,
   /// except that $FF46 stays writable so a write can restart the transfer.
   fn write_dropped(&self, address: u16) -> bool {
-    address != reg::OAM_DMA && self.dma_conflict(address).is_some()
+    address != reg::OAM_DMA && self.dma_conflict(address, true).is_some()
   }
 
   /// HDMA length/mode/start ($FF55). Lower seven bits set the transfer

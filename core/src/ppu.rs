@@ -21,7 +21,7 @@ use bitflags::bitflags;
 
 use crate::SystemMode;
 use crate::interrupts::Interrupts;
-use crate::memory::{Memory, reg};
+use crate::memory::{Memory, PpuLocks, reg};
 use crate::time::TCycles;
 
 /// One scanline in T-cycles at the master clock (4.194304 MHz): 114
@@ -240,7 +240,7 @@ impl PPU {
       self.win_line = 0;
       self.stat_irq_line = false;
       self.hdma_prev_hblank = false;
-      mem.set_ppu_locks(false, false);
+      mem.set_ppu_locks(PpuLocks::default());
       mem.set_oam_bug_row(None);
       self.first_line_after_on = true;
       mem.write(reg::LY, 0);
@@ -375,21 +375,27 @@ impl PPU {
       mem.request_interrupt(Interrupts::STAT);
     }
     self.stat_irq_line = cond;
-    // The bus locks: OAM in modes 2 and 3, VRAM in mode 3. They start with
-    // the internal modes but end with the visible mode 0, 4 dots after mode 3
-    // (Mooneye lcdon_timing). On the first line after the LCD turns on both
-    // start with the visible mode 3, at dot 84.
+    // The bus locks: OAM in modes 2 and 3, VRAM in mode 3. Reads lock with
+    // the internal modes but unlock with the visible mode 0, 4 dots after
+    // mode 3. Writes lock with the visible modes, except that OAM writes pass
+    // at dot 80, between modes 2 and 3. On the first line after the LCD turns
+    // on, everything locks with the visible mode 3, at dot 84. Mooneye
+    // lcdon_timing and lcdon_write_timing.
     let visible = !in_vbl;
     let lock_end = end + 4;
-    let lock_start = if first { 84 } else { 80 };
-    let vram_lock = visible && (lock_start..lock_end).contains(&dot);
-    let oam_lock = visible && dot < lock_end && (!first || dot >= lock_start);
-    mem.set_ppu_locks(oam_lock, vram_lock);
-    // The OAM bug corrupts the row mode 2 is scanning (row 0 has no row before it).
-    // Row r is scanned in dots 4r-4..4r-1 (row 1 starts at dot 0; dots 76 and up
-    // are past the last row).
-    let scanning = self.line < 144 && (4..80).contains(&dot) && !self.first_line_after_on;
-    mem.set_oam_bug_row(scanning.then(|| (dot / 4) as u8));
+    let mode3 = visible && (84..lock_end).contains(&dot);
+    let scan = visible && !first;
+    mem.set_ppu_locks(PpuLocks {
+      oam_read: mode3 || (scan && dot < 84),
+      oam_write: mode3 || (scan && (4..80).contains(&dot)),
+      vram_read: mode3 || (scan && dot == 80),
+      vram_write: mode3,
+    });
+    // The OAM bug corrupts the row mode 2 is scanning: row r in dots 4r..4r+3.
+    // Row 0 has no row before it, so nothing is corrupted in dots 0-3.
+    let scanning = self.line < 144 && (4..80).contains(&dot) && !first;
+    #[allow(clippy::cast_possible_truncation)] // dot < 80
+    mem.set_oam_bug_row(scanning.then_some((dot / 4) as u8));
 
     // HDMA HBlank pacing: one sixteen-byte block per visible-line HBlank
     // period. Detect the rising edge into the period (previous tick was

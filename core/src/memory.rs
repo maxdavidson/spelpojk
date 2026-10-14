@@ -166,9 +166,8 @@ pub(crate) struct Memory {
   /// ignores the registers entirely.
   hdma: Hdma,
   oam_dma: OamDma,
-  /// OAM and VRAM access locks, set by the PPU from its internal mode.
-  oam_locked: bool,
-  vram_locked: bool,
+  /// OAM and VRAM access locks, set by the PPU from its mode.
+  ppu_locks: PpuLocks,
   /// OAM row being scanned, while the OAM bug can corrupt it (mode 2, DMG).
   oam_bug_row: Option<u8>,
 }
@@ -221,8 +220,7 @@ impl Memory {
       ie: 0,
       hdma: Hdma::default(),
       oam_dma: OamDma::default(),
-      oam_locked: false,
-      vram_locked: false,
+      ppu_locks: PpuLocks::default(),
       oam_bug_row: None,
       mode,
     }
@@ -341,17 +339,12 @@ impl Memory {
   }
 
   /// The PPU's access locks: OAM during modes 2 and 3, VRAM during mode 3.
-  pub(crate) fn set_ppu_locks(&mut self, oam: bool, vram: bool) {
-    self.oam_locked = oam;
-    self.vram_locked = vram;
+  pub(crate) fn set_ppu_locks(&mut self, locks: PpuLocks) {
+    self.ppu_locks = locks;
   }
 
-  pub(crate) fn oam_locked(&self) -> bool {
-    self.oam_locked
-  }
-
-  pub(crate) fn vram_locked(&self) -> bool {
-    self.vram_locked
+  pub(crate) fn ppu_locks(&self) -> PpuLocks {
+    self.ppu_locks
   }
 
   /// Begin an OAM DMA transfer from `page << 8`. A transfer already running
@@ -960,8 +953,7 @@ impl Memory {
       ie: self.ie,
       hdma: self.hdma.snapshot(),
       oam_dma: self.oam_dma,
-      oam_locked: self.oam_locked,
-      vram_locked: self.vram_locked,
+      ppu_locks: self.ppu_locks,
       oam_bug_row: self.oam_bug_row,
     }
   }
@@ -1032,8 +1024,7 @@ impl Memory {
     self.ie = state.ie;
     self.hdma.restore(&state.hdma);
     self.oam_dma = state.oam_dma;
-    self.oam_locked = state.oam_locked;
-    self.vram_locked = state.vram_locked;
+    self.ppu_locks = state.ppu_locks;
     self.oam_bug_row = state.oam_bug_row;
   }
 }
@@ -1318,7 +1309,16 @@ pub struct MemorySaveState {
   ie: u8,
   hdma: HdmaSaveState,
   oam_dma: OamDma,
-  oam_locked: bool,
-  vram_locked: bool,
+  ppu_locks: PpuLocks,
   oam_bug_row: Option<u8>,
+}
+
+/// Which CPU accesses the PPU blocks. Reads and writes are locked over
+/// slightly different dots (Mooneye `lcdon_timing` and `lcdon_write_timing`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PpuLocks {
+  pub oam_read: bool,
+  pub oam_write: bool,
+  pub vram_read: bool,
+  pub vram_write: bool,
 }
