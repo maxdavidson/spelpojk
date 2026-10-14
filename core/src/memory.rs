@@ -653,6 +653,10 @@ impl Memory {
       // OAM (Object Attribute Memory)
       0xFE00..=0xFE9F => self.oam[(address & 0xFF) as usize],
 
+      // Not usable: reads $00 on DMG while OAM is reachable (Pan Docs
+      // "FEA0-FEFF range"; Gambatte oamdma busypushFEA1).
+      0xFEA0..=0xFEFF if self.mode == SystemMode::Dmg => 0x00,
+
       // KEY1 ($FF4D): Pan Docs $FF4D ("FF4D — KEY1/SPD: Prepare speed
       // switch"): bit 7 is the read-only current speed, bit 0 the
       // read/write armed flag, bits 1-6 read 1. Unmapped ($FF) on DMG.

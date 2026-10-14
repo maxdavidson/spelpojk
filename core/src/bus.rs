@@ -9,7 +9,7 @@
 //! 0xD000-0xDFFF: WRAM Bank 1 (4 KiB, fixed)
 //! 0xE000-0xFDFF: Echo RAM (mirror of 0xC000-0xDDFF)
 //! 0xFE00-0xFE9F: OAM (Object Attribute Memory, 160 bytes)
-//! 0xFEA0-0xFEFF: Not usable (returns 0xFF)
+//! 0xFEA0-0xFEFF: Not usable ($00 on DMG, $FF while OAM is locked)
 //! 0xFF00-0xFF7F: I/O Registers (128 bytes)
 //! 0xFF80-0xFFFE: HRAM (High RAM, 127 bytes)
 //! 0xFFFF: IE Register (Interrupt Enable)
@@ -375,7 +375,7 @@ impl Bus<'_> {
     } else {
       (locks.oam_read, locks.vram_read)
     };
-    let oam = (0xFE00..=0xFE9F).contains(&address) && oam_locked;
+    let oam = (0xFE00..=0xFEFF).contains(&address) && oam_locked;
     let vram = (0x8000..=0x9FFF).contains(&address) && vram_locked;
     (oam || vram).then_some(0xFF)
   }
