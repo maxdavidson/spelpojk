@@ -303,8 +303,10 @@ impl PPU {
     let ly = self.line;
     let in_vbl = self.line >= 144;
 
-    // Publish LY (0xFF44) so the ROM can poll it for VBL sync.
-    mem.write(reg::LY, ly);
+    // Publish LY (0xFF44) so the ROM can poll it for VBL sync. Line 153
+    // reads 0 after its first M-cycle (the LY=153 quirk).
+    let ly_reg = if ly == 153 && self.scanline_cycles >= 4 { 0 } else { ly };
+    mem.write(reg::LY, ly_reg);
 
     // STAT (0xFF41) mode machine: 1 T-cycle == 1 dot, 456 dots/line.
     // Visible lines: mode 2 (OAM scan, dots 0-79), mode 3 (drawing,
@@ -358,7 +360,16 @@ impl PPU {
       0
     };
     let lyc = mem.read(reg::LYC);
-    let lyc_eq = dot >= 4 && ly == lyc;
+    // The line LYC is compared with. Line 153 compares as 153, then as no
+    // line, then as 0 (SameBoy display.c, the LY=153 quirk). The flag sees
+    // the comparison 4 dots after the interrupt does.
+    let compared = |d: u32| match (ly, d) {
+      (153, 0..4) => Some(153),
+      (153, 4..8) => None,
+      (153, _) => Some(0),
+      _ => Some(ly),
+    };
+    let lyc_eq = dot >= 4 && compared(dot - 4) == Some(lyc);
     let mut stat = mem.read(reg::STAT) & 0b1111_1000;
     stat |= vis_mode & 0x03;
     if lyc_eq {
@@ -368,7 +379,7 @@ impl PPU {
 
     // STAT interrupt (IF bit 1): the level is latched on its rising edge.
     let raw_mode = if in_vbl { 1 } else if dot < 80 { 2 } else if dot < end { 3 } else { 0 };
-    let lyc_irq = ly == lyc;
+    let lyc_irq = compared(dot) == Some(lyc);
     let mode2_edge = dot < 80 && self.line <= 144 && !first;
     let cond = (lyc_irq && (stat & 0x40 != 0))
       || (mode2_edge && (stat & 0x20 != 0))
