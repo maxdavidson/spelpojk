@@ -241,6 +241,17 @@ impl Bus<'_> {
   pub fn write(&mut self, address: u16, value: u8) {
     #[cfg(test)]
     self.record(true, address, value);
+    // On CGB, while a DMA from the cartridge bus holds it, a write to WRAM
+    // bank 0 lands in the switchable bank (Gambatte oamdma busypushC001).
+    let address = if self.mem.cgb()
+      && self.mem.oam_dma_active()
+      && self.dma_bus() == 0
+      && (0xC000..=0xCFFF).contains(&address)
+    {
+      address + 0x1000
+    } else {
+      address
+    };
     if self.write_dropped(address) {
       // A write on the bus the DMA reads from puts its value on that bus,
       // and the DMA copies it instead (Gambatte oamdma busypush). Not on
@@ -348,9 +359,9 @@ impl Bus<'_> {
       // the bus at the same time, and the two AND together (Gambatte oamdma
       // srcC000 busypush).
       let byte = match self.mem.take_oam_dma_bus() {
-        Some(cpu) if source >= 0xC000 => cpu & self.read_device(source),
+        Some(cpu) if source >= 0xC000 && !self.mem.cgb() => cpu & self.read_device(source),
         Some(cpu) => cpu,
-        None => self.read_device(source),
+        None => self.dma_source_byte(source),
       };
       self.mem.set_oam(index, byte);
       self.mem.oam_dma_record(byte);
@@ -379,7 +390,7 @@ impl Bus<'_> {
         self
           .mem
           .oam_dma_reading()
-          .map_or(self.mem.oam_dma_last(), |source| self.read_device(source)),
+          .map_or(self.mem.oam_dma_last(), |source| self.dma_source_byte(source)),
       )
     } else {
       None
@@ -412,7 +423,22 @@ impl Bus<'_> {
       0xC000..=0xFDFF if cgb => 2,
       _ => 0,
     };
-    bus_of(address) == bus_of(u16::from(self.mem.oam_dma_page()) << 8)
+    bus_of(address) == self.dma_bus()
+  }
+
+  /// The bus the OAM DMA reads from. On CGB a source from $E000 up is on
+  /// the cartridge bus, not an echo of WRAM.
+  fn dma_bus(&self) -> u8 {
+    match self.mem.oam_dma_page() {
+      0x80..=0x9F => 1,
+      0xC0..=0xDF if self.mem.cgb() => 2,
+      _ => 0,
+    }
+  }
+
+  /// What the DMA reads at `source`: on CGB nothing answers from $E000 up.
+  fn dma_source_byte(&self, source: u16) -> u8 {
+    if self.mem.cgb() && source >= 0xE000 { 0xFF } else { self.read_device(source) }
   }
 
   fn write_dropped(&self, address: u16) -> bool {
