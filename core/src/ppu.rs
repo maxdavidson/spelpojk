@@ -236,6 +236,7 @@ impl PPU {
       self.win_line = 0;
       self.stat_irq_line = false;
       self.hdma_prev_hblank = false;
+      mem.set_ppu_locks(false, false);
       mem.write(reg::LY, 0);
       // The mode bits (STAT 1:0) read 0 while the PPU is disabled (Pan Docs
       // STAT: the mode "Reports 0 instead when the PPU is disabled"). Without
@@ -322,44 +323,51 @@ impl PPU {
     // land here and would be ignored on hardware, so mid-frame effects
     // that depend on the write being dropped differ. Follow-up, tracked on
     // the roadmap alongside the mode-3 length note above.
+    // Pan Docs and Mooneye ppu/intr_2 put the STAT bits one M-cycle (4 dots)
+    // behind the events that raise the STAT interrupt. `vis_*` is the state
+    // 4 dots earlier: the visible mode bits and the mode-0 and mode-1 edges
+    // use it. The mode-2 edge is at the line start, and the LYC flag is only
+    // compared from dot 4.
     let dot = self.scanline_cycles;
-    let mode = if in_vbl {
+    let (vis_dot, vis_vbl) = if dot >= 4 {
+      (dot - 4, in_vbl)
+    } else {
+      (dot + CYCLES_PER_SCANLINE - 4, self.line == 0)
+    };
+    let end = Self::mode3_end(ly, mem);
+    let vis_mode = if vis_vbl {
       1
-    } else if dot < 80 {
+    } else if vis_dot < 80 {
       2
-    } else if dot < 252 {
+    } else if vis_dot < end {
       3
     } else {
       0
     };
-
-    // STAT compose: ROM owns bits 3-6 (IRQ enables); hardware drives
-    // the mode bits and the LYC flag, and bit 7 is a hardwired 1 on
-    // read (Pan Docs $FF41 — forced in `Memory::read`, so the mask
-    // below keeps it in and the write-back preserves it).
     let lyc = mem.read(reg::LYC);
-    let lyc_eq = ly == lyc;
+    let lyc_eq = dot >= 4 && ly == lyc;
     let mut stat = mem.read(reg::STAT) & 0b1111_1000;
-    stat |= mode & 0x03;
+    stat |= vis_mode & 0x03;
     if lyc_eq {
       stat |= 0x04;
     }
     mem.write(reg::STAT, stat);
 
-    // STAT interrupt (IF bit 1): the level condition is latched on its
-    // rising edge. Sampling is instruction-granular (once per tick call),
-    // not per-dot; every mode window is far wider than one tick, so no
-    // window is missed entirely. The edge-triggering is Pan Docs "STAT
-    // Interrupt"; Mooneye acceptance/ppu/intr_2_0_timing and
-    // acceptance/ppu/intr_2_mode0_timing are the checks this serves.
-    let cond = (lyc_eq && (stat & 0x40 != 0))
-      || (mode == 0 && (stat & 0x08 != 0))
-      || (mode == 1 && (stat & 0x10 != 0))
-      || (mode == 2 && (stat & 0x20 != 0));
+    // STAT interrupt (IF bit 1): the level is latched on its rising edge.
+    let raw_mode = if in_vbl { 1 } else if dot < 80 { 2 } else if dot < end { 3 } else { 0 };
+    let lyc_irq = ly == lyc;
+    let mode2_edge = dot < 80 && self.line <= 144;
+    let cond = (lyc_irq && (stat & 0x40 != 0))
+      || (mode2_edge && (stat & 0x20 != 0))
+      || (raw_mode == 0 && (stat & 0x08 != 0))
+      || (raw_mode == 1 && (stat & 0x10 != 0));
     if cond && !self.stat_irq_line {
       mem.request_interrupt(Interrupts::STAT);
     }
     self.stat_irq_line = cond;
+    // Internal mode for the bus: OAM is locked in modes 2 and 3, VRAM in 3.
+    let internal = !in_vbl;
+    mem.set_ppu_locks(internal && dot < end && dot >= 0, internal && dot >= 80 && dot < end);
 
     // HDMA HBlank pacing: one sixteen-byte block per visible-line HBlank
     // period. Detect the rising edge into the period (previous tick was
@@ -368,11 +376,51 @@ impl PPU {
     // it (it alone can read the bus for ROM/SRAM sources). `line` here is
     // the line just finished, whose trailing HBlank this STAT mode 0
     // covers.
-    let now_hblank = mode == 0 && self.line < 144;
+    let now_hblank = vis_mode == 0 && self.line < 144;
     if now_hblank && !self.hdma_prev_hblank && mem.hdma_active() {
       mem.set_hdma_hblank_pending(true);
     }
     self.hdma_prev_hblank = now_hblank;
+  }
+
+  /// Dot at which mode 3 ends on visible line `ly`: 172 dots plus the
+  /// penalties of Pan Docs "Rendering": SCX mod 8, the window starting on the
+  /// line, and each sprite on the line (six dots, plus an alignment wait when
+  /// it is the first sprite on its tile).
+  fn mode3_end(ly: u8, mem: &Memory) -> u32 {
+    let lcdc = Lcdc::from_bits_truncate(mem.read(reg::LCDC));
+    let scx = u32::from(mem.read(reg::SCX) & 7);
+    let mut end = 252 + scx;
+    let wx = mem.read(reg::WX);
+    if lcdc.contains(Lcdc::WINDOW_ON) && mem.read(reg::WY) <= ly && wx <= 166 {
+      end += 6;
+    }
+    if !lcdc.contains(Lcdc::SPRITES_ON) {
+      return end;
+    }
+    let height: u8 = if lcdc.contains(Lcdc::TALL_SPRITES) { 16 } else { 8 };
+    let mut tile_seen = [false; 32];
+    let mut count = 0;
+    for i in 0..40usize {
+      if count == 10 {
+        break;
+      }
+      if ly.wrapping_sub(mem.sprite(i).0.wrapping_sub(16)) >= height {
+        continue;
+      }
+      count += 1;
+      let x = u32::from(mem.sprite(i).1);
+      if x == 0 || x >= 168 {
+        continue;
+      }
+      end += 6;
+      let tile = ((x + scx) / 8) as usize;
+      if !tile_seen[tile] {
+        tile_seen[tile] = true;
+        end += 5u32.saturating_sub((x + scx) % 8);
+      }
+    }
+    end
   }
 
   /// Snapshot the PPU's timing and line-buffer state.

@@ -166,6 +166,9 @@ pub(crate) struct Memory {
   /// ignores the registers entirely.
   hdma: Hdma,
   oam_dma: OamDma,
+  /// OAM and VRAM access locks, set by the PPU from its internal mode.
+  oam_locked: bool,
+  vram_locked: bool,
 }
 
 impl Memory {
@@ -216,6 +219,8 @@ impl Memory {
       ie: 0,
       hdma: Hdma::default(),
       oam_dma: OamDma::default(),
+      oam_locked: false,
+      vram_locked: false,
       mode,
     }
   }
@@ -260,6 +265,20 @@ impl Memory {
   /// Write one OAM byte, by absolute OAM offset. Only OAM DMA (which
   /// copies 160 bytes verbatim) and its tests need this; everything
   /// else reaches OAM through the memory map.
+  /// The PPU's access locks: OAM during modes 2 and 3, VRAM during mode 3.
+  pub(crate) fn set_ppu_locks(&mut self, oam: bool, vram: bool) {
+    self.oam_locked = oam;
+    self.vram_locked = vram;
+  }
+
+  pub(crate) fn oam_locked(&self) -> bool {
+    self.oam_locked
+  }
+
+  pub(crate) fn vram_locked(&self) -> bool {
+    self.vram_locked
+  }
+
   /// Begin an OAM DMA transfer from `page << 8`. A transfer already running
   /// is replaced, as a write to $FF46 restarts it.
   pub(crate) fn start_oam_dma(&mut self, page: u8) {
@@ -863,6 +882,8 @@ impl Memory {
       ie: self.ie,
       hdma: self.hdma.snapshot(),
       oam_dma: self.oam_dma,
+      oam_locked: self.oam_locked,
+      vram_locked: self.vram_locked,
     }
   }
 
@@ -932,6 +953,8 @@ impl Memory {
     self.ie = state.ie;
     self.hdma.restore(&state.hdma);
     self.oam_dma = state.oam_dma;
+    self.oam_locked = state.oam_locked;
+    self.vram_locked = state.vram_locked;
   }
 }
 
@@ -1215,4 +1238,6 @@ pub struct MemorySaveState {
   ie: u8,
   hdma: HdmaSaveState,
   oam_dma: OamDma,
+  oam_locked: bool,
+  vram_locked: bool,
 }

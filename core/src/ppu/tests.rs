@@ -186,12 +186,15 @@ fn ten_sprite_limit() {
 fn stat_modes_sequence() {
   let mut ppu = PPU::new();
   let mut mem = Memory::new();
-  // Line 0: mode 2 (dots 0-79), mode 3 (80-251), mode 0 (252-455).
-  ppu.tick(TCycles(1), &mut mem);
+  // Line 0: mode 2 (dots 0-79), mode 3 (80-251), mode 0 (252-455). The STAT
+  // mode bits show each mode one M-cycle (4 dots) after it starts.
+  ppu.tick(TCycles(4), &mut mem); // dot 4
   assert_eq!(mem.read(reg::STAT) & 0x03, 2);
-  ppu.tick(TCycles(79), &mut mem);
+  ppu.tick(TCycles(80), &mut mem); // dot 84
   assert_eq!(mem.read(reg::STAT) & 0x03, 3);
-  ppu.tick(TCycles(172), &mut mem);
+  ppu.tick(TCycles(168), &mut mem); // dot 252
+  assert_eq!(mem.read(reg::STAT) & 0x03, 3);
+  ppu.tick(TCycles(4), &mut mem); // dot 256
   assert_eq!(mem.read(reg::STAT) & 0x03, 0);
   ppu.tick(TCycles(204), &mut mem);
   assert_eq!(mem.read(reg::STAT) & 0x03, 2); // line 1, dot 0
@@ -223,6 +226,8 @@ fn lyc_flag_and_irq() {
   assert_eq!(mem.interrupt_flags() & 0x02, 0); // no IRQ yet
   run_lines(&mut ppu, &mut mem, 5);
   assert_eq!(mem.read(reg::LY), 10);
+  // The coincidence flag is compared from dot 4 of the line.
+  ppu.tick(TCycles(4), &mut mem);
   assert_eq!(mem.read(reg::STAT) & 0x04, 0x04); // coincidence flag
   assert_eq!(mem.interrupt_flags() & 0x02, 0x02); // rising edge requested IF
 }
@@ -233,14 +238,15 @@ fn hblank_irq_fires_once_per_line() {
   let mut mem = Memory::new();
   mem.write(reg::STAT, 0x08); // HBLANK IRQ enable only
   mem.clear_interrupts();
-  ppu.tick(TCycles(1), &mut mem);
+  ppu.tick(TCycles(4), &mut mem);
   assert_eq!(mem.interrupt_flags() & 0x02, 0); // mode 2: no HBLANK IRQ
-  ppu.tick(TCycles(251), &mut mem); // dot 252: mode 0
-  assert_eq!(mem.read(reg::STAT) & 0x03, 0);
+  ppu.tick(TCycles(248), &mut mem); // dot 252: mode 0 starts, IRQ edge
   assert_eq!(mem.interrupt_flags() & 0x02, 0x02); // edge fired
+  ppu.tick(TCycles(4), &mut mem); // dot 256: the STAT bits show mode 0
+  assert_eq!(mem.read(reg::STAT) & 0x03, 0);
   // Level held, no new edge: clear IF, tick within mode 0, stays clear.
   mem.clear_interrupts();
-  ppu.tick(TCycles(1), &mut mem);
+  ppu.tick(TCycles(4), &mut mem);
   assert_eq!(mem.interrupt_flags() & 0x02, 0);
 }
 
@@ -286,6 +292,7 @@ fn lcd_off_reads_stat_mode_zero() {
   let mut mem = Memory::new();
   mem.write(reg::LCDC, 0x91); // LCD on
   run_lines(&mut ppu, &mut mem, 60);
+  ppu.tick(TCycles(84), &mut mem); // dot 84: mode 3 shows
   assert_ne!(mem.read(reg::STAT) & 0b11, 0, "mid-frame mode is nonzero");
 
   mem.write(reg::LCDC, 0x11); // LCD off
@@ -318,9 +325,10 @@ fn oam_irq_at_line_start() {
   let mut mem = Memory::new();
   mem.write(reg::STAT, 0x20); // OAM IRQ enable only
   mem.clear_interrupts();
-  ppu.tick(TCycles(1), &mut mem); // dot 1: mode 2
-  assert_eq!(mem.read(reg::STAT) & 0x03, 2);
+  ppu.tick(TCycles(1), &mut mem); // dot 1: the edge fires at the line start
   assert_eq!(mem.interrupt_flags() & 0x02, 0x02);
+  ppu.tick(TCycles(4), &mut mem); // dot 5: the STAT bits show mode 2
+  assert_eq!(mem.read(reg::STAT) & 0x03, 2);
 }
 
 /// Distinct BGR555 per (palette, color id) so a rendered pixel

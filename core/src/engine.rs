@@ -268,6 +268,8 @@ impl Engine {
     self.cartridge.debug_state()
   }
 
+  /// Read memory as a host or debugger sees it: the bus map, without the CPU's
+  /// access locks (OAM DMA and the PPU's OAM and VRAM locks).
   pub fn read(&mut self, address: u16) -> u8 {
     let Self {
       joypad,
@@ -278,6 +280,6 @@ impl Engine {
       mem,
       ..
     } = self;
-    Bus::new(joypad, apu, timer, serial, cartridge, mem).read(address)
+    Bus::new(joypad, apu, timer, serial, cartridge, mem).read_unlocked(address)
   }
 }
