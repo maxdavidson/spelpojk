@@ -28,6 +28,8 @@ pub(crate) struct Timer {
   tma: u8,
   tac: u8,
   overflow: Overflow,
+  /// DMG's TAC write glitch on enable (see `write`); CGB lacks it.
+  dmg: bool,
 }
 
 /// Where TIMA is in an overflow.
@@ -52,10 +54,13 @@ const RELOAD_DELAY: u8 = 4;
 
 impl Timer {
   pub fn new_in_mode(mode: SystemMode) -> Self {
-    // DMG's counter is left at $ABCC after the boot ROM, so DIV reads $AB.
-    // The CGB value is not checked, so it starts at zero.
+    // DMG's counter is left at $ABCF after the boot ROM, so DIV reads $AB.
+    // The low bits put its steps one T-cycle into each M-cycle: Mooneye
+    // boot_div pins the M-cycle and boot_sclk_align the T-cycle (with the
+    // serial clock's offset). The CGB value is not checked, so it starts at
+    // zero.
     let counter = match mode {
-      SystemMode::Dmg => 0xABCC,
+      SystemMode::Dmg => 0xABCF,
       SystemMode::Cgb => 0,
     };
     Self {
@@ -64,6 +69,7 @@ impl Timer {
       tma: 0,
       tac: 0,
       overflow: Overflow::Idle,
+      dmg: mode == SystemMode::Dmg,
     }
   }
 
@@ -140,10 +146,11 @@ impl Timer {
         // The write shares a clock edge with the counter's last step, so the
         // detector pairs the new TAC with the bit as it was before that step:
         // enabling the timer just as the selected bit falls still counts the
-        // fall (Mooneye rapid_toggle).
+        // fall (Mooneye rapid_toggle). Not on CGB (Gambatte tima
+        // tc0x_1stopstart_offset2).
         let bit = self.selected_bit();
         let fell = self.counter.wrapping_sub(1) & bit != 0 && self.counter & bit == 0;
-        if !was_enabled && self.tac & 0x04 != 0 && fell {
+        if self.dmg && !was_enabled && self.tac & 0x04 != 0 && fell {
           self.increment_tima();
         }
       }

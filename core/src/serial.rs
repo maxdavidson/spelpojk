@@ -33,7 +33,7 @@ mod tests {
   /// Run the whole transfer in one step.
   /// A counter value just after a serial clock edge, so a transfer started
   /// there takes exactly `TRANSFER_T_CYCLES`.
-  const EDGE: u16 = 0u16.wrapping_sub(4);
+  const EDGE: u16 = 0u16.wrapping_sub(2);
 
   fn at(t: u32) -> u16 {
     EDGE.wrapping_add(t as u16)
@@ -233,10 +233,9 @@ impl Serial {
       return;
     }
     let shift = if mem.cgb() && self.sc & 0x02 != 0 { 4 } else { 9 };
-    // The edges land one M-cycle (4 T) before the counter's own bit 8 falls
-    // here: Mooneye boot_div pins the counter's phase, and
-    // boot_sclk_align-dmgABCmgb puts the transfer's end one M-cycle earlier.
-    let start = u32::from(counter) + 4;
+    // The edges land 2 T before the counter's own bit 8 falls (fitted:
+    // Mooneye boot_sclk_align-dmgABCmgb with boot_div, and Gambatte serial).
+    let start = u32::from(counter) + 2;
     let edges = ((start + cycles.0) >> shift) - (start >> shift);
     self.remaining = self.remaining.saturating_sub(edges);
     if self.remaining == 0 {
