@@ -236,11 +236,14 @@ impl Serial {
     // The edges land 2 T before the counter's own bit 8 falls (fitted:
     // Mooneye boot_sclk_align-dmgABCmgb with boot_div, and Gambatte serial).
     let start = u32::from(counter) + 2;
-    let edges = ((start + cycles.0) >> shift) - (start >> shift);
-    self.remaining = self.remaining.saturating_sub(edges);
+    let edges = (((start + cycles.0) >> shift) - (start >> shift)).min(self.remaining);
+    // Each edge shifts SB left, taking in a 1 from the line (no partner).
+    for _ in 0..edges {
+      self.sb = self.sb << 1 | 1;
+    }
+    self.remaining -= edges;
     if self.remaining == 0 {
       self.output.push(self.outgoing);
-      self.sb = 0xFF;
       self.sc &= !0x80;
       mem.request_interrupt(Interrupts::SERIAL);
     }
