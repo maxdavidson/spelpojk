@@ -303,6 +303,9 @@ impl CPU {
   /// What the next M-cycle starts with: the EI latch applies, a halted CPU
   /// idles until a request is pending, and a wake dispatches or resumes.
   fn start(&mut self, bus: &Bus) -> Start {
+    if self.locked {
+      return Start::Idle;
+    }
     if self.ime_pending {
       self.ime = true;
       self.ime_pending = false;
@@ -411,7 +414,8 @@ impl CPU {
       if r == Reg8::HL { read } else { cpu.read_reg(r) }
     };
     match instr {
-      Instruction::Nop | Instruction::Undefined(_) => {}
+      Instruction::Nop => {}
+      Instruction::Undefined(_) => self.locked = true,
       Instruction::Halt => {
         if bus.irq_pending_untraced() {
           if self.ime {

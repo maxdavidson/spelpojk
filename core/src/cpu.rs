@@ -66,6 +66,10 @@ pub struct CPU {
   /// Set when HALT executes with IME=0 and an interrupt pending: the
   /// next fetch doesn't advance PC (HALT bug).
   halt_bug: bool,
+  /// Set by an undefined opcode: the CPU has hung, and nothing but a reset
+  /// restarts it (Pan Docs "CPU Instruction Set": the undefined opcodes
+  /// "hard-lock the CPU").
+  locked: bool,
   /// An instruction part-way through its micro-op table, between M-cycles.
   in_flight: Option<step::InFlight>,
   /// Count of magic breakpoints executed. `ld b,b` is a no-op real code
@@ -262,6 +266,7 @@ impl CPU {
       ime_pending: false,
       halt: false,
       halt_bug: false,
+      locked: false,
       in_flight: None,
       magic: 0,
     }
@@ -412,6 +417,7 @@ impl CPU {
       ime_pending: self.ime_pending,
       halt: self.halt,
       halt_bug: self.halt_bug,
+      locked: self.locked,
       magic: self.magic,
     }
   }
@@ -435,6 +441,7 @@ impl CPU {
     self.ime_pending = state.ime_pending;
     self.halt = state.halt;
     self.halt_bug = state.halt_bug;
+    self.locked = state.locked;
     self.magic = state.magic;
   }
 }
@@ -456,5 +463,6 @@ pub struct CpuSaveState {
   ime_pending: bool,
   halt: bool,
   halt_bug: bool,
+  locked: bool,
   magic: u64,
 }
