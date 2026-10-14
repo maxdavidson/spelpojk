@@ -274,6 +274,16 @@ impl Bus<'_> {
       // LCDC: turning the LCD on can raise the LY=LYC interrupt at once.
       0xFF40 => self.lcdc_write(value),
 
+      // STAT: bits 2-0 are read-only. On DMG the write first sets every
+      // interrupt source for a moment (see `PPU::tick`).
+      0xFF41 => {
+        let old = self.mem.read(reg::STAT);
+        self.mem.write(reg::STAT, (value & 0x78) | (old & 0x07));
+        if !self.mem.cgb() {
+          self.mem.set_stat_write_glitch();
+        }
+      }
+
       // OAM DMA ($FF46): 160-byte transfer into OAM.
       0xFF46 => self.oam_dma(value),
 

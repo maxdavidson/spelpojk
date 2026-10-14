@@ -385,7 +385,11 @@ impl PPU {
       || (mode2_edge && (stat & 0x20 != 0))
       || (raw_mode == 0 && (stat & 0x08 != 0))
       || (raw_mode == 1 && (stat & 0x10 != 0));
-    if cond && !self.stat_irq_line {
+    // The DMG STAT write bug: a STAT write sets every source for a moment,
+    // so HBlank, VBlank or LY=LYC raise the interrupt whatever their enable
+    // bits (SameBoy `GB_CONFLICT_STAT_DMG`).
+    let glitch = mem.take_stat_write_glitch() && (lyc_irq || raw_mode == 0 || raw_mode == 1);
+    if (cond || glitch) && !self.stat_irq_line {
       mem.request_interrupt(Interrupts::STAT);
     }
     self.stat_irq_line = cond;

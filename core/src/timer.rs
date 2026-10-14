@@ -273,6 +273,7 @@ mod tests {
       tma: 0,
       tac,
       overflow: Overflow::Idle,
+      dmg: true,
     }
   }
 

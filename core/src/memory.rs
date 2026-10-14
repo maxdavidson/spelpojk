@@ -170,6 +170,8 @@ pub(crate) struct Memory {
   ppu_locks: PpuLocks,
   /// OAM row being scanned, while the OAM bug can corrupt it (mode 2, DMG).
   oam_bug_row: Option<u8>,
+  /// A STAT write on DMG, for the PPU's next tick (the STAT write bug).
+  stat_write_glitch: bool,
 }
 
 impl Memory {
@@ -222,6 +224,7 @@ impl Memory {
       oam_dma: OamDma::default(),
       ppu_locks: PpuLocks::default(),
       oam_bug_row: None,
+      stat_write_glitch: false,
       mode,
     }
   }
@@ -336,6 +339,14 @@ impl Memory {
       self.oam[cur + 2 * k] = hi;
       self.oam[cur + 2 * k + 1] = lo;
     }
+  }
+
+  pub(crate) fn set_stat_write_glitch(&mut self) {
+    self.stat_write_glitch = true;
+  }
+
+  pub(crate) fn take_stat_write_glitch(&mut self) -> bool {
+    std::mem::take(&mut self.stat_write_glitch)
   }
 
   /// The PPU's access locks: OAM during modes 2 and 3, VRAM during mode 3.
