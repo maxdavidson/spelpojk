@@ -147,7 +147,7 @@ impl CPU {
         // An instruction that ends with IME set and a request pending is
         // followed by dispatch, which starts only now. That is what gives EI
         // its one-instruction delay.
-        if !f.dispatching && self.ime && bus.irq_pending_untraced() {
+        if !f.dispatching && !self.locked && self.ime && bus.irq_pending_untraced() {
           f = table_frame(DISPATCH, true);
           continue;
         }
