@@ -238,7 +238,6 @@ impl PPU {
       self.line = 0;
       self.scanline_cycles = 4;
       self.win_line = 0;
-      self.stat_irq_line = false;
       self.hdma_prev_hblank = false;
       mem.set_ppu_locks(PpuLocks::default());
       mem.set_oam_bug_row(None);
@@ -251,6 +250,10 @@ impl PPU {
       // routine does exactly that with the LCD off.
       let stat = mem.read(reg::STAT) & !0b11;
       mem.write(reg::STAT, stat);
+      // The LY=LYC flag keeps its value while the LCD is off, and so does its
+      // part of the STAT interrupt line: turning the LCD on with the flag
+      // still set is no rising edge (Mooneye stat_lyc_onoff).
+      self.stat_irq_line = stat & 0x44 == 0x44;
       return;
     }
     let cycles_t = cycles.0;

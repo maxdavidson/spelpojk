@@ -15,6 +15,7 @@
 //! 0xFFFF: IE Register (Interrupt Enable)
 use crate::apu::APU;
 use crate::cartridge::Cartridge;
+use crate::interrupts::Interrupts;
 use crate::joypad::Joypad;
 use crate::memory::{Memory, reg};
 use crate::serial::Serial;
@@ -259,6 +260,9 @@ impl Bus<'_> {
       // APU registers and wave RAM
       0xFF10..=0xFF3F => self.apu.write(address, value),
 
+      // LCDC: turning the LCD on can raise the LY=LYC interrupt at once.
+      0xFF40 => self.lcdc_write(value),
+
       // OAM DMA ($FF46): 160-byte transfer into OAM.
       0xFF46 => self.oam_dma(value),
 
@@ -275,6 +279,23 @@ impl Bus<'_> {
 
       // Plain memory
       _ => self.mem.write(address, value),
+    }
+  }
+
+  /// LCDC ($FF40). Turning the LCD on restarts the LY=LYC comparison with
+  /// LY=0 within the write, earlier than the PPU's own STAT edges, so a
+  /// rising LY=LYC interrupt is requested here, in time for dispatch before
+  /// the next instruction (Mooneye stat_lyc_onoff). The PPU then sees the
+  /// line already high. The flag kept from LCD off decides whether it rises.
+  fn lcdc_write(&mut self, value: u8) {
+    let was_on = self.mem.read(reg::LCDC) & 0x80 != 0;
+    self.mem.write(reg::LCDC, value);
+    if !was_on && value & 0x80 != 0 {
+      let stat = self.mem.read(reg::STAT);
+      let rises = stat & 0x40 != 0 && stat & 0x04 == 0;
+      if rises && self.mem.read(reg::LYC) == 0 {
+        self.mem.request_interrupt(Interrupts::STAT);
+      }
     }
   }
 
