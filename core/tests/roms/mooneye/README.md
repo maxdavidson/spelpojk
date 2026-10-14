@@ -19,9 +19,13 @@ an official build. They are not byte-identical to the official release.
 
 ROMs missing from that mirror come from the official release
 `mts-20240926-1737-443f6e1` (https://gekkio.fi/files/mooneye-test-suite/):
-`boot_hwio-dmgABCmgb`, `serial/boot_sclk_align-dmgABCmgb`, `oam_dma_start`, `oam_dma/sources-GS`, `timer/rapid_toggle`, `ppu/hblank_ly_scx_timing-GS`, `ppu/lcdon_timing-GS`,
+`boot_div-dmgABCmgb`, `boot_hwio-dmgABCmgb`, `boot_regs-dmgABC`,
+`interrupts/ie_push`, `oam_dma_start`, `oam_dma/sources-GS`, `rapid_di_ei`,
+`serial/boot_sclk_align-dmgABCmgb`, `timer/rapid_toggle`,
+`ppu/hblank_ly_scx_timing-GS`, `ppu/lcdon_timing-GS`,
 `ppu/lcdon_write_timing-GS`, `ppu/stat_lyc_onoff` and
-`ppu/vblank_stat_intr-GS`.
+`ppu/vblank_stat_intr-GS`. Every DMG ABC acceptance test in that release is
+vendored; the boot tests for other models (dmg0, MGB, SGB, SGB2) are not.
 
 `acceptance/` holds the hardware-accurate subset. The `emulator-only/`
 (MBC banking) and `manual-only/` suites are not vendored: the first is
