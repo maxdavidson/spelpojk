@@ -70,6 +70,8 @@ pub struct CPU {
   /// restarts it (Pan Docs "CPU Instruction Set": the undefined opcodes
   /// "hard-lock the CPU").
   locked: bool,
+  /// M-cycles left in the HALT that follows a speed switch.
+  switch_halt: u32,
   /// An instruction part-way through its micro-op table, between M-cycles.
   in_flight: Option<step::InFlight>,
   /// Count of magic breakpoints executed. `ld b,b` is a no-op real code
@@ -267,6 +269,7 @@ impl CPU {
       halt: false,
       halt_bug: false,
       locked: false,
+      switch_halt: 0,
       in_flight: None,
       magic: 0,
     }
@@ -418,6 +421,7 @@ impl CPU {
       halt: self.halt,
       halt_bug: self.halt_bug,
       locked: self.locked,
+      switch_halt: self.switch_halt,
       magic: self.magic,
     }
   }
@@ -442,6 +446,7 @@ impl CPU {
     self.halt = state.halt;
     self.halt_bug = state.halt_bug;
     self.locked = state.locked;
+    self.switch_halt = state.switch_halt;
     self.magic = state.magic;
   }
 }
@@ -464,5 +469,6 @@ pub struct CpuSaveState {
   halt: bool,
   halt_bug: bool,
   locked: bool,
+  switch_halt: u32,
   magic: u64,
 }

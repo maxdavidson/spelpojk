@@ -72,24 +72,18 @@ const SWITCH_TO_DOUBLE: &[u8] = &[
 
 #[test]
 fn double_speed_doubles_execution_rate() {
-  // Prologue `LD HL,nn` costs 3 M-cycles and each loop iteration 6
-  // (`INC (HL)` + `JR -3`), so at normal speed a run spends 4*(3 + 6n)
-  // master clocks; in double speed 2*(9 + 3 + 6m), where the switch
-  // prologue is 2+3+1 = 6 M-cycles.
-  let budget = 1000u64;
+  // Each loop iteration is 6 M-cycles (`INC (HL)` + `JR -3`). The switch holds the CPU in HALT for 32769 M-cycles at double speed
+  // (65538 master clocks), so measure both loops over the same window after
+  // that.
   let mut normal = Engine::new(cgb_counter_rom(&[]));
   let mut double = Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE));
-
-  // tick_cycles runs whole instructions, so it may overshoot the budget
-  // by at most one instruction's worth of T-cycles.
-  assert!(normal.tick_cycles(budget) >= budget);
-  assert!(double.tick_cycles(budget) >= budget);
-
-  // Normal: 12 clocks of `LD HL`, then 24 per iteration, so iteration 42
-  // is the one that crosses 1000 (12 + 42*24 = 1020).
-  // Double: the switch prologue costs 6 M-cycles at normal speed (24
-  // clocks) and `LD HL` 3 at double speed (6 clocks), so each iteration
-  // is 12 clocks and iteration 81 crosses (30 + 81*12 = 1002).
+  normal.tick_cycles(70_000);
+  double.tick_cycles(70_000);
+  let (n0, d0) = (normal.read(0xFF80), double.read(0xFF80));
+  normal.tick_cycles(2400);
+  double.tick_cycles(2400);
+  let n_iters = normal.read(0xFF80).wrapping_sub(n0);
+  let d_iters = double.read(0xFF80).wrapping_sub(d0);
   // Timer is on the CPU clock, so it must run twice as fast too.
   let mut n2 = Engine::new(cgb_counter_rom(&[]));
   let mut d2 = Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE));
@@ -99,8 +93,9 @@ fn double_speed_doubles_execution_rate() {
   d2.tick_cycles(4096);
   println!("div normal={} double={}", n2.read(0xFF04), d2.read(0xFF04));
   println!("tima normal={} double={}", n2.read(0xFF05), d2.read(0xFF05));
-  assert_eq!(normal.read(0xFF80), 42, "normal-speed iterations");
-  assert_eq!(double.read(0xFF80), 81, "double-speed iterations");
+  // 24 master clocks an iteration at normal speed, 12 at double.
+  assert_eq!(n_iters, 100, "normal-speed iterations");
+  assert_eq!(d_iters, 200, "double-speed iterations");
   // KEY1 reports the hardware-owned speed bit: normal $7E, double $FE.
   assert_eq!(normal.read(0xFF4D), 0x7E);
   assert_eq!(double.read(0xFF4D), 0xFE);

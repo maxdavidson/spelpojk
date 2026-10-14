@@ -149,9 +149,12 @@ impl Bus<'_> {
   }
 
   /// KEY1 speed switch, applied at STOP (see `Memory::perform_speed_switch`).
-  pub(crate) fn perform_speed_switch(&mut self) {
-    self.mem.perform_speed_switch();
+  /// Returns whether the speed changed.
+  pub(crate) fn perform_speed_switch(&mut self) -> bool {
+    let before = self.mem.speed();
+    self.mem.perform_speed_switch() != before
   }
+
 
   /// DIV reset, applied at STOP (see `Timer::reset_div`).
   pub(crate) fn reset_div(&mut self) {

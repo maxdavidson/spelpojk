@@ -46,6 +46,10 @@ fn oam_touch_idu(bus: &mut Bus, addr: u16) {
   }
 }
 
+/// M-cycles a speed switch holds the CPU in HALT: SameBoy's $20008 T-cycles,
+/// less the M-cycle STOP spends itself (fitted to Gambatte's speedchange).
+const SPEED_SWITCH_HALT: u32 = 0x20008 / 4 - 1;
+
 /// Whether a micro-op takes an M-cycle. The others ride along in the M-cycle
 /// before them.
 fn costs_mcycle(micro: MicroOp) -> bool {
@@ -286,7 +290,13 @@ impl CPU {
           // (SameBoy `stop()`).
           if !bus.joypad_exits_stop() {
             bus.reset_div();
-            bus.perform_speed_switch();
+            // A speed switch holds the CPU in HALT for about $20008
+            // T-cycles at the new speed unless an interrupt is pending or
+            // arrives (SameBoy `stop()`).
+            if bus.perform_speed_switch() && !bus.irq_pending_untraced() {
+              self.halt = true;
+              self.switch_halt = SPEED_SWITCH_HALT;
+            }
           }
         }
         MicroOp::Commit => {
@@ -312,8 +322,15 @@ impl CPU {
     }
     if self.halt {
       if !bus.irq_pending_untraced() {
+        if self.switch_halt > 0 {
+          self.switch_halt -= 1;
+          if self.switch_halt == 0 {
+            self.halt = false;
+          }
+        }
         return Start::Idle;
       }
+      self.switch_halt = 0;
       self.halt = false;
       return Start::Wake;
     }
