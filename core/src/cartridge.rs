@@ -52,7 +52,7 @@ impl Cartridge {
       _ => RAM_BANK_SIZE * header.ram_banks()?,
     };
     let ram = vec![0u8; ram_len].into_boxed_slice();
-    let mapper = AnyMapper::try_new(mapper_type)?;
+    let mapper = AnyMapper::try_new(mapper_type, &rom)?;
 
     Ok(Self {
       rom,

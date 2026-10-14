@@ -170,10 +170,10 @@ impl AnyMapper {
   }
 
   /// Creates a mapper instance for the given mapper type.
-  pub fn try_new(mapper_type: MapperType) -> Result<AnyMapper, MapperError> {
+  pub fn try_new(mapper_type: MapperType, rom: &[u8]) -> Result<AnyMapper, MapperError> {
     match mapper_type {
       MapperType::None => Ok(NoneMapper.into()),
-      MapperType::MBC1 => Ok(Mbc1::default().into()),
+      MapperType::MBC1 => Ok(Mbc1::new(rom).into()),
       MapperType::MBC3 => Ok(Mbc3::default().into()),
       MapperType::MBC5 => Ok(Mbc5::default().into()),
       MapperType::MBC2 => Ok(Mbc2::default().into()),

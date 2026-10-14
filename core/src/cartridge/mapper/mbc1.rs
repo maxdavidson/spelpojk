@@ -17,9 +17,31 @@ pub struct Mbc1 {
   bank2: u8,
   ram_mode: bool,
   ram_enabled: bool,
+  /// An MBC1M multicart: BANK2 is wired one bit lower, and BANK1's bit 4
+  /// is not connected, so each 256 KiB game sees banks $00-$0F.
+  multicart: bool,
 }
 
 impl Mbc1 {
+  /// The mapper for `rom`. A 1 MiB image with the Nintendo logo at the
+  /// start of its second 256 KiB game is taken as an MBC1M multicart (the
+  /// heuristic other emulators use; the header cannot tell).
+  pub fn new(rom: &[u8]) -> Self {
+    const LOGO: std::ops::Range<usize> = 0x104..0x134;
+    let second = 0x10 * 0x4000;
+    let multicart = rom.len() == 0x10_0000
+      && rom.get(second + LOGO.start..second + LOGO.end) == rom.get(LOGO);
+    Self {
+      multicart,
+      ..Self::default()
+    }
+  }
+
+  /// Where BANK2 sits in the bank number: bit 5, or bit 4 on a multicart.
+  fn bank2_shift(&self) -> u32 {
+    if self.multicart { 4 } else { 5 }
+  }
+
   /// Low 5 bits with the unreachable-bank-0 quirk (0 behaves as 1).
   fn low(&self) -> u32 {
     let low = u32::from(self.low_bank);
@@ -32,14 +54,15 @@ impl Mbc1 {
   /// plus "From 2000–3FFF bank register"). Do not "fix" RAM mode to
   /// `low()` alone: that drops the high bits and breaks 1 MiB+ carts.
   fn upper_bank(&self) -> u32 {
-    (u32::from(self.bank2) << 5) | self.low()
+    let shift = self.bank2_shift();
+    (u32::from(self.bank2) << shift) | (self.low() & ((1 << shift) - 1))
   }
 
   /// Fixed-window bank: bank 0 in ROM mode, `bank2 << 5` in RAM mode
   /// (matters for 1 MiB+ ROMs).
   fn lower_bank(&self) -> u32 {
     if self.ram_mode {
-      u32::from(self.bank2) << 5
+      u32::from(self.bank2) << self.bank2_shift()
     } else {
       0
     }
