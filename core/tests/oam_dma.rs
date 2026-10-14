@@ -46,17 +46,18 @@ fn rom_to_oam() {
 }
 
 #[test]
-fn hram_to_oam_tail() {
+fn page_ff_reads_wram_on_dmg() {
   let mut emu = Engine::new(base_rom());
-  // DMA page $FF covers $FF00-$FF9F; the HRAM slice is $FF80-$FF9F.
-  for i in 0..0x20u8 {
-    emu.write(0xFF80 + u16::from(i), 0xE0 + i);
+  // On DMG, sources from $E000 up read WRAM $2000 lower: page $FF copies
+  // $DF00-$DF9F, not I/O and HRAM (Mooneye oam_dma/sources-GS).
+  for i in 0..0xA0u8 {
+    emu.write(0xDF00 + u16::from(i), i ^ 0x5A);
   }
   emu.write(0xFF46, 0xFF);
   // The transfer takes 162 M-cycles (648 T-cycles) to finish.
   emu.tick_cycles(648);
-  for i in 0..0x20u8 {
-    assert_eq!(emu.read(0xFE80 + u16::from(i)), 0xE0 + i, "oam tail[{i:#04X}]");
+  for i in 0..0xA0u8 {
+    assert_eq!(emu.read(0xFE00 + u16::from(i)), i ^ 0x5A, "oam[{i:#04X}]");
   }
 }
 

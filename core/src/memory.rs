@@ -394,7 +394,12 @@ impl Memory {
       return None;
     }
     let index = usize::from(self.oam_dma.next);
-    let source = (u16::from(self.oam_dma.page) << 8) | u16::from(self.oam_dma.next);
+    let mut source = (u16::from(self.oam_dma.page) << 8) | u16::from(self.oam_dma.next);
+    // On DMG the transfer reads $E000 and up from WRAM, $2000 lower, OAM and
+    // I/O included (Mooneye oam_dma/sources-GS).
+    if self.mode == SystemMode::Dmg && source >= 0xE000 {
+      source -= 0x2000;
+    }
     self.oam_dma.next += 1;
     if self.oam_dma.next == 160 {
       self.oam_dma.active = false;

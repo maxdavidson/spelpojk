@@ -4,12 +4,24 @@ use crate::engine::SaveStateError;
 /// One external RAM bank: 8 KiB.
 const RAM_BANK_LEN: usize = 0x2000;
 
-#[derive(Default)]
 pub struct Mbc5 {
   rom_low: u8,
   rom_high: bool,
   ram_bank: u8,
   ram_enabled: bool,
+}
+
+/// Power-on state: ROM bank 1 is selected (Pan Docs "MBC5": ROMB0's initial
+/// value is 1), so the switchable area starts past the fixed bank.
+impl Default for Mbc5 {
+  fn default() -> Self {
+    Self {
+      rom_low: 1,
+      rom_high: false,
+      ram_bank: 0,
+      ram_enabled: false,
+    }
+  }
 }
 
 impl Mbc5 {
