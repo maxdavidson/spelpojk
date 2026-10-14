@@ -127,8 +127,18 @@ impl Timer {
         // (see `read` above). Changing the enable or the selected bit can
         // drop the detector's input, which is a falling edge too.
         let before = self.signal();
+        let was_enabled = self.tac & 0x04 != 0;
         self.tac = value & 0x07;
         if before && !self.signal() {
+          self.increment_tima();
+        }
+        // The write shares a clock edge with the counter's last step, so the
+        // detector pairs the new TAC with the bit as it was before that step:
+        // enabling the timer just as the selected bit falls still counts the
+        // fall (Mooneye rapid_toggle).
+        let bit = self.selected_bit();
+        let fell = self.counter.wrapping_sub(1) & bit != 0 && self.counter & bit == 0;
+        if !was_enabled && self.tac & 0x04 != 0 && fell {
           self.increment_tima();
         }
       }
