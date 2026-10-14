@@ -526,26 +526,35 @@ fn check_snapshot_accepts_own_state_and_rejects_out_of_range_lines() {
 #[test]
 fn dmg_sprite_priority_uses_raw_oam_x() {
   // Both cover screen x=0. The X=1 sprite is partly off-screen but has the
-  // lower X, so it wins on DMG; a wrapped compare would pick X=8.
-  let mut mem = Memory::new();
-  mem.write(0xFE00, 16); // sprite 0: y
-  mem.write(0xFE01, 8); // sprite 0: x = 8
-  mem.write(0xFE04, 16); // sprite 1: y
-  mem.write(0xFE05, 1); // sprite 1: x = 1
-  let (ord, nord) = PPU::sprite_draw_order(&[0, 1, 0, 0, 0, 0, 0, 0, 0, 0], 2, 0, false, &mem);
-  assert_eq!(nord, 2);
-  assert_eq!(ord[0], 1, "lower raw OAM X must draw first on DMG");
+  // lower X, so it wins on DMG: its column 7 (tile 2, solid colour 3) shows,
+  // not the X=8 sprite's column 0 (tile 1, the checker's colour 3 too, so
+  // use OBP1 to tell them apart).
+  let mut mem = sprite_mem();
+  for row in 0..16 {
+    mem.poke_vram(0, 32 + row, 0xFF); // tile 2: solid colour 3
+  }
+  mem.write(reg::OBP1, 0x00); // OBP1 maps every colour to white
+  put_sprite(&mut mem, 0, 0, 0, 1, 0); // X=8 in OAM: OBP0, black at x=0
+  put_sprite(&mut mem, 1, 0u8.wrapping_sub(7), 0, 2, 0x10); // X=1: OBP1
+  let mut ppu = PPU::new();
+  run_lines(&mut ppu, &mut mem, 2);
+  assert_eq!(ppu.framebuffer.back[0], 0x7FFF, "lower raw OAM X must win on DMG");
 }
 
 #[test]
 fn dmg_window_is_blank_when_bg_enable_is_clear() {
   // LCDC: LCD on, window on, BG bit 0 clear. On DMG the window is blanked
-  // and the window-enable bit ignored, so no window line is drawn.
-  let mut mem = Memory::new();
-  mem.write(reg::LCDC, 0xA0);
+  // with the background: colour 0 everywhere.
+  let mut mem = checker_mem();
+  for i in 0..32 * 32 {
+    mem.poke_vram(0, 0x1C00 + i, 1);
+  }
+  mem.write(reg::LCDC, 0xF0);
+  mem.write(reg::WY, 0);
   mem.write(reg::WX, 7);
   let mut ppu = PPU::new();
-  assert!(!ppu.render_window_line(0, &mem));
+  run_lines(&mut ppu, &mut mem, 2);
+  assert!(ppu.framebuffer.back[..160].iter().all(|&px| px == 0x7FFF));
 }
 
 /// A snapshot taken partway through a frame carries the lines drawn so
@@ -565,4 +574,43 @@ fn a_mid_frame_snapshot_resumes_the_same_frame() {
   restored.restore(&state);
   run_lines(&mut restored, &mut mem, 74);
   assert!(restored.completed_frame() == uninterrupted.as_slice());
+}
+
+/// Mode 3's length with objects, against Mooneye
+/// intr_2_mode0_timing_sprites' cases: the extra M-cycles it measures are
+/// the extra dots over 4, rounded down (the STAT bits lag a dot on DMG).
+#[test]
+fn object_penalties_match_mooneye() {
+  let cases: &[(u32, &[u8])] = &[
+    (2, &[0]), (4, &[0, 0]), (5, &[0, 0, 0]), (7, &[0, 0, 0, 0]), (8, &[0; 5]), (10, &[0; 6]), (11, &[0; 7]), (13, &[0; 8]), (14, &[0; 9]), (16, &[0; 10]),
+    (16, &[1; 10]), (15, &[2; 10]), (15, &[3; 10]), (15, &[4; 10]), (15, &[5; 10]), (15, &[6; 10]), (15, &[7; 10]), (16, &[8; 10]), (16, &[9; 10]), (15, &[10; 10]),
+    (16, &[16; 10]), (16, &[17; 10]), (16, &[32; 10]), (16, &[160; 10]), (16, &[161; 10]), (15, &[162; 10]), (15, &[167; 10]), (0, &[168; 10]),
+    (17, &[0, 0, 0, 0, 0, 160, 160, 160, 160, 160]), (16, &[2, 2, 2, 2, 2, 162, 162, 162, 162, 162]), (15, &[4, 4, 4, 4, 4, 164, 164, 164, 164, 164]),
+    (17, &[64, 64, 64, 64, 64, 160, 160, 160, 160, 160]), (15, &[71, 71, 71, 71, 71, 167, 167, 167, 167, 167]),
+    (2, &[0]), (2, &[3]), (1, &[4]), (1, &[7]), (2, &[8]), (1, &[12]), (2, &[16]), (2, &[160]), (2, &[163]), (1, &[164]), (1, &[167]),
+    (5, &[0, 8]), (4, &[2, 10]), (3, &[4, 12]), (3, &[7, 15]), (5, &[16, 24]),
+    (27, &[0, 8, 16, 24, 32, 40, 48, 56, 64, 72]), (25, &[1, 9, 17, 25, 33, 41, 49, 57, 65, 73]), (22, &[2, 10, 18, 26, 34, 42, 50, 58, 66, 74]),
+    (20, &[3, 11, 19, 27, 35, 43, 51, 59, 67, 75]), (17, &[4, 12, 20, 28, 36, 44, 52, 60, 68, 76]), (15, &[5, 13, 21, 29, 37, 45, 53, 61, 69, 77]),
+    (27, &[72, 64, 56, 48, 40, 32, 24, 16, 8, 0]),
+  ];
+  let mut bad = 0;
+  for &(want, xs) in cases {
+    let mut mem = checker_mem();
+    mem.write(reg::LCDC, 0x93);
+    for (i, &x) in xs.iter().enumerate() {
+      let base = 0xFE00 + 4 * i as u16;
+      mem.write(base, 16 + 1); // covers line 1
+      mem.write(base + 1, x);
+    }
+    let mut ppu = PPU::new();
+    run_lines(&mut ppu, &mut mem, 1);
+    ppu.tick(TCycles(400), &mut mem);
+    let e = ppu.m3_end - 252;
+    let got = e / 4;
+    if got != want {
+      bad += 1;
+      println!("xs={xs:?} extra_dots={e} m={got} want={want}");
+    }
+  }
+  assert_eq!(bad, 0);
 }

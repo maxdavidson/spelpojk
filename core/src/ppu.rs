@@ -30,7 +30,7 @@ use crate::time::TCycles;
 /// "Clock speeds"). Read the 456 as dots, not as 114 — the mode timings
 /// in `tick` are counted in dots, so an M-cycle reading puts the whole
 /// STAT machine a factor of four early.
-mod render;
+mod fifo;
 #[cfg(test)]
 mod tests;
 
@@ -105,32 +105,17 @@ pub struct PPU {
   /// Current line within the frame (0-153).
   line: u8,
 
-  /// Window internal line counter: the vertical coordinate inside the
-  /// window's own tilemap. It advances only on lines where the window
-  /// actually drew (`render_window_line` returning true), so a line that
-  /// hid the window -- WX pushing it off-screen, or the enable bit clear
-  /// -- leaves the row it draws next unchanged. Pan Docs "Window"
-  /// ("Window rendering criteria"): "if the Window is hidden (by any
-  /// means) on a given scanline, the row of pixels rendered the next time
-  /// it's shown will be the same as if it had not been hidden in the
-  /// first place".
-  ///
-  /// Note the Y *condition* gating the window is a different thing from
-  /// this counter, and Pan Docs specifies it as a latched flag: "On each
-  /// `VBlank`, the Y condition is cleared... At the beginning of each
-  /// scanline, if the value of WY is equal to LY, the Y condition becomes
-  /// true (and remains so for subsequent scanlines)", and on CGB also
-  /// "clearing the Window enable bit in LCDC resets the Y condition".
-  /// Here it is instead re-derived from WY on every line
-  /// (`mem.read(reg::WY) <= ly` in `tick`). The two agree while WY holds
-  /// steady for the frame -- what Pan Docs recommends ("only write to WX,
-  /// WY, and LCDC during `VBlank`") and what the tests exercise -- and they
-  /// differ for a mid-frame WY write, where the latch would hold the
-  /// window on for the rest of the frame. Modelling the latch means
-  /// carrying one bool across lines instead of reading WY here; the
-  /// counter's own increment rule above is unaffected either way.
-  /// Deliberate divergence, left as a follow-up.
-  win_line: u8,
+  /// The window's line counter: the window row it fetches. It counts the
+  /// lines the window started on, from $FF at the start of each frame (Pan
+  /// Docs "Window": a line that hides the window leaves it alone).
+  window_y: u8,
+  /// The WY condition: latched once LY has matched WY with the window
+  /// enabled, until the next frame (Pan Docs "Window").
+  wy_triggered: bool,
+  /// Mode 3's pixel pipeline for the current line, from its start.
+  mode3: Option<fifo::Mode3>,
+  /// The dot mode 3 ended on this line, or `u32::MAX` while it runs.
+  m3_end: u32,
 
   /// T-cycles accumulated toward the next line.
   scanline_cycles: u32,
@@ -143,15 +128,6 @@ pub struct PPU {
   /// than counting its own ticks. Wrapping is fine: only the difference
   /// between two samples is ever used.
   vblanks: u64,
-
-  /// Background color IDs of the line being composed (window included).
-  /// Sprites with the behind-BG flag lose to nonzero IDs here.
-  line_ids: [u8; Framebuffer::WIDTH],
-
-  /// Background priority bits (tile-map attribute bit 7) of the line
-  /// being composed. Drives the CGB sprite-priority rule; always false
-  /// in DMG mode.
-  line_prio: [bool; Framebuffer::WIDTH],
 
   /// Whether the STAT interrupt line condition held at the last
   /// sample (for rising-edge IF requests).
@@ -192,12 +168,13 @@ impl PPU {
       scanline_cycles: 0,
       framebuffer: Framebuffer::new(),
       vblanks: 0,
-      line_ids: [0u8; Framebuffer::WIDTH],
-      line_prio: [false; Framebuffer::WIDTH],
       stat_irq_line: false,
       first_line_after_on: false,
       hdma_prev_hblank: false,
-      win_line: 0,
+      window_y: 0xFF,
+      wy_triggered: false,
+      mode3: None,
+      m3_end: u32::MAX,
     }
   }
 
@@ -237,7 +214,10 @@ impl PPU {
     if !Lcdc::from_bits_truncate(mem.read(reg::LCDC)).contains(Lcdc::LCD_ON) {
       self.line = 0;
       self.scanline_cycles = 4;
-      self.win_line = 0;
+      self.window_y = 0xFF;
+      self.wy_triggered = false;
+      self.mode3 = None;
+      self.m3_end = u32::MAX;
       self.hdma_prev_hblank = false;
       mem.set_ppu_locks(PpuLocks::default());
       mem.set_oam_bug_row(None);
@@ -256,48 +236,8 @@ impl PPU {
       self.stat_irq_line = stat & 0x44 == 0x44;
       return;
     }
-    let cycles_t = cycles.0;
-    self.scanline_cycles += cycles_t;
-    while self.scanline_cycles >= CYCLES_PER_SCANLINE {
-      self.scanline_cycles -= CYCLES_PER_SCANLINE;
-      self.line += 1;
-      self.first_line_after_on = false;
-      if self.line >= LINES_PER_FRAME {
-        self.line = 0;
-      }
-      // IF: VBLANK interrupt request on entry to VBL.
-      if self.line == 144 {
-        mem.request_interrupt(Interrupts::VBLANK);
-      }
-      // A completed visible line is rendered as it ends: background,
-      // then the window over it, then sprites over both.
-      if (1..=144).contains(&self.line) {
-        let ly = self.line - 1;
-        self.render_background_line(ly, mem);
-        // WY is readable here; WX is read per-pixel below via mem.
-        if mem.read(reg::WY) <= ly {
-          // The counter advances only if a pixel was actually drawn.
-          if self.render_window_line(ly, mem) {
-            self.win_line = self.win_line.wrapping_add(1);
-          }
-        }
-        self.render_sprites_line(ly, mem);
-      }
-      // All 144 visible lines are now drawn (ly 143 has just been rendered,
-      // because `self.line` has reached 144). Publish the frame: the
-      // just-written buffer becomes the one hosts read, and the previously
-      // published one becomes the next frame's render target.
-      //
-      // Publishing here rather than at the VBLANK request above is what makes
-      // it correct — at that point line 143 is still undrawn, so a host
-      // reading the buffer would see the last line of the previous frame.
-      if self.line == 144 {
-        self.vblanks = self.vblanks.wrapping_add(1);
-        self.framebuffer.swap();
-      }
-      if self.line == 0 {
-        self.win_line = 0;
-      }
+    for _ in 0..cycles.0 {
+      self.dot(mem);
     }
 
     let ly = self.line;
@@ -308,45 +248,25 @@ impl PPU {
     let ly_reg = if ly == 153 && self.scanline_cycles >= 4 { 0 } else { ly };
     mem.write(reg::LY, ly_reg);
 
-    // STAT (0xFF41) mode machine: 1 T-cycle == 1 dot, 456 dots/line.
-    // Visible lines: mode 2 (OAM scan, dots 0-79), mode 3 (drawing,
-    // dots 80-251), mode 0 (HBlank, dots 252-455). VBL lines: mode 1.
-    // Mode 3 length is fixed at 172 dots (hardware varies it with
-    // sprites/scroll; follow-up).
-    // Pan Docs $FF41 is the source for the dot ranges and the
-    // mode-2/mode-3/mode-0 order. The fixed 172-dot mode 3 is ours
-    // alone; the Mooneye checks that measure the hardware's variable
-    // length - acceptance/ppu/intr_2_mode3_timing and
-    // intr_2_mode0_timing_sprites - fail on it today.
-    //
-    // *** NOT MODELLED ***
-    //
-    // Mode 3's access blocking is not modelled: this PPU never refuses
-    // anything, so VRAM and OAM stay readable and writable during modes 2
-    // and 3. Hardware blocks the CPU from VRAM in mode 3 and from OAM in
-    // modes 2 and 3 -- "the DISPLAY is unable to access either OAM or
-    // VRAM", and "the CPU cannot access OAM" during those modes (Pan Docs
-    // "VRAM" / "OAM"). The blocking lives in the bus (`Memory::*`), not in
-    // `ppu.rs`, and this file owns only the mode the bus would consult;
-    // there is no such hook here yet, so writes in those modes are applied
-    // and read 0xFF-style failovers do not happen. Consequence: a ROM
-    // that writes VRAM or OAM during mode 2/3 without polling for a gap
-    // (e.g. via a STAT interrupt chosen to land in HBlank) sees its data
-    // land here and would be ignored on hardware, so mid-frame effects
-    // that depend on the write being dropped differ. Follow-up, tracked on
-    // the roadmap alongside the mode-3 length note above.
-    // Pan Docs and Mooneye ppu/intr_2 put the STAT bits one M-cycle (4 dots)
-    // behind the events that raise the STAT interrupt. `vis_*` is the state
-    // 4 dots earlier: the visible mode bits and the mode-0 and mode-1 edges
-    // use it. The mode-2 edge is at the line start, and the LYC flag is only
-    // compared from dot 4.
+    // STAT (0xFF41) mode machine: 456 dots a line. Visible lines: mode 2
+    // (OAM scan, dots 0-79), mode 3 (drawing, from dot 80 until the pixel
+    // pipeline is done, see `fifo`), mode 0 (HBlank). VBlank lines: mode 1.
+    // The bits software reads lag the internal mode, which raises the STAT
+    // interrupt's mode-0 and mode-1 edges. The mode-2 edge is at the line
+    // start, and the LYC flag is compared from dot 4.
     let dot = self.scanline_cycles;
-    let (vis_dot, vis_vbl) = if dot >= 4 {
-      (dot - 4, in_vbl)
+    // The STAT mode bits lag the internal mode by a dot on DMG and two on
+    // CGB (fitted: Mooneye intr_2_mode0_timing_sprites and the ppu/intr_2
+    // set on DMG, Gambatte's sprite tests on CGB).
+    let vlag = if mem.cgb() { 2 } else { 1 };
+    let (vis_dot, vis_vbl) = if dot >= vlag {
+      (dot - vlag, in_vbl)
     } else {
-      (dot + CYCLES_PER_SCANLINE - 4, self.line == 0)
+      (dot + CYCLES_PER_SCANLINE - vlag, self.line == 0)
     };
-    let end = Self::mode3_end(ly, mem);
+    // Mode 3 ends when its 160th pixel is out (see `fifo`); until then the
+    // line is still in mode 3.
+    let end = self.m3_end;
     // The first line after the LCD turns on has no OAM scan: it reads mode 0
     // until mode 3 (Mooneye lcdon_timing).
     let first = self.first_line_after_on;
@@ -400,7 +320,7 @@ impl PPU {
     // on, everything locks with the visible mode 3, at dot 84. Mooneye
     // lcdon_timing and lcdon_write_timing.
     let visible = !in_vbl;
-    let lock_end = end + 4;
+    let lock_end = end.saturating_add(4);
     let mode3 = visible && (84..lock_end).contains(&dot);
     let scan = visible && !first;
     mem.set_ppu_locks(PpuLocks {
@@ -429,49 +349,66 @@ impl PPU {
     self.hdma_prev_hblank = now_hblank;
   }
 
-  /// Dot at which mode 3 ends on visible line `ly`: 172 dots plus the
-  /// penalties of Pan Docs "Rendering": SCX mod 8, the window starting on the
-  /// line, and each sprite on the line (six dots, plus an alignment wait when
-  /// it is the first sprite on its tile).
-  fn mode3_end(ly: u8, mem: &Memory) -> u32 {
-    let lcdc = Lcdc::from_bits_truncate(mem.read(reg::LCDC));
-    let scx = u32::from(mem.read(reg::SCX) & 7);
-    let mut end = 252 + scx;
-    let wx = mem.read(reg::WX);
-    if lcdc.contains(Lcdc::WINDOW_ON) && mem.read(reg::WY) <= ly && wx <= 166 {
-      end += 6;
+  /// One dot of the line: the WY check at the line start, mode 3's pixel
+  /// pipeline from dot 84, and the move to the next line.
+  fn dot(&mut self, mem: &mut Memory) {
+    let dot = self.scanline_cycles;
+    if self.line < 144 {
+      let lcdc = Lcdc::from_bits_truncate(mem.read(reg::LCDC));
+      if dot == 0 {
+        self.m3_end = u32::MAX;
+        // The WY condition latches once LY has matched WY in the frame
+        // (Pan Docs "Window").
+        if lcdc.contains(Lcdc::WINDOW_ON) && mem.read(reg::WY) == self.line {
+          self.wy_triggered = true;
+        }
+      }
+      if dot == 84 {
+        self.mode3 = Some(fifo::Mode3::new(&self.line_objects(lcdc, mem), mem));
+      }
+      let Self { mode3, framebuffer, window_y, wy_triggered, line, .. } = self;
+      if let Some(m3) = mode3 {
+        if !m3.done {
+          let row = usize::from(*line) * Framebuffer::WIDTH;
+          let pixels = &mut framebuffer.back[row..row + Framebuffer::WIDTH];
+          m3.dot(*line, window_y, *wy_triggered, pixels, mem);
+          if m3.done {
+            self.m3_end = dot + 1;
+          }
+        }
+      }
     }
-    if !lcdc.contains(Lcdc::SPRITES_ON) {
-      return end;
+    self.scanline_cycles += 1;
+    if self.scanline_cycles < CYCLES_PER_SCANLINE {
+      return;
     }
+    self.scanline_cycles = 0;
+    self.mode3 = None;
+    self.line += 1;
+    self.first_line_after_on = false;
+    if self.line >= LINES_PER_FRAME {
+      self.line = 0;
+    }
+    // IF: VBLANK interrupt request on entry to VBL. All 144 lines are drawn,
+    // so the frame is published: the just-written buffer becomes the one
+    // hosts read.
+    if self.line == 144 {
+      mem.request_interrupt(Interrupts::VBLANK);
+      self.vblanks = self.vblanks.wrapping_add(1);
+      self.framebuffer.swap();
+      // The window's line counter and the WY condition reset for the frame.
+      self.window_y = 0xFF;
+      self.wy_triggered = false;
+    }
+  }
+
+  /// The OAM scan's result: up to ten objects on this line, in OAM order.
+  fn line_objects(&self, lcdc: Lcdc, mem: &Memory) -> Vec<u8> {
     let height: u8 = if lcdc.contains(Lcdc::TALL_SPRITES) { 16 } else { 8 };
-    let mut tile_seen = [false; 32];
-    let mut count = 0;
-    let mut penalty = 0;
-    for i in 0..40usize {
-      if count == 10 {
-        break;
-      }
-      if ly.wrapping_sub(mem.sprite(i).0.wrapping_sub(16)) >= height {
-        continue;
-      }
-      count += 1;
-      let x = u32::from(mem.sprite(i).1);
-      // X=0 is off screen to the left but still fetched, and still costs.
-      if x >= 168 {
-        continue;
-      }
-      penalty += 6;
-      let tile = ((x + scx) / 8) as usize;
-      if !tile_seen[tile] {
-        tile_seen[tile] = true;
-        penalty += 5u32.saturating_sub((x + scx) % 8);
-      }
-    }
-    // Mooneye intr_2_mode0_timing_sprites puts the sprites' end of mode 3
-    // 3 dots before the Pan Docs penalty would here: they cost floor(P/4)
-    // M-cycles, where SCX costs ceil(SCX/4).
-    end + penalty.saturating_sub(3)
+    (0..40u8)
+      .filter(|&i| self.line.wrapping_sub(mem.sprite(usize::from(i)).0.wrapping_sub(16)) < height)
+      .take(10)
+      .collect()
   }
 
   /// Snapshot the PPU's timing and line-buffer state.
@@ -483,15 +420,16 @@ impl PPU {
   pub(crate) fn snapshot(&self) -> PpuSaveState {
     PpuSaveState {
       line: self.line,
-      win_line: self.win_line,
+      window_y: self.window_y,
+      wy_triggered: self.wy_triggered,
+      mode3: self.mode3.clone(),
+      m3_end: self.m3_end,
       scanline_cycles: self.scanline_cycles,
       // Both buffers: the published frame, and the frame being drawn into.
       // A snapshot taken mid-frame needs the lines drawn so far, or the
       // frame published after the restore would show stale lines at the top.
       framebuffer: self.framebuffer.front.clone(),
       back: self.framebuffer.back.clone(),
-      line_ids: self.line_ids.into(),
-      line_prio: self.line_prio.into(),
       stat_irq_line: self.stat_irq_line,
       first_line_after_on: self.first_line_after_on,
       hdma_prev_hblank: self.hdma_prev_hblank,
@@ -511,9 +449,6 @@ impl PPU {
     if state.line >= LINES_PER_FRAME {
       return Err(SaveStateError::Invalid { field: "ppu.line" });
     }
-    if state.win_line >= LINES_PER_FRAME {
-      return Err(SaveStateError::Invalid { field: "ppu.win_line" });
-    }
     if state.scanline_cycles >= CYCLES_PER_SCANLINE {
       return Err(SaveStateError::Invalid { field: "ppu.scanline_cycles" });
     }
@@ -523,19 +458,16 @@ impl PPU {
     if state.back.len() != self.framebuffer.back.len() {
       return Err(SaveStateError::Invalid { field: "ppu.back" });
     }
-    if state.line_ids.len() != self.line_ids.len() {
-      return Err(SaveStateError::Invalid { field: "ppu.line_ids" });
-    }
-    if state.line_prio.len() != self.line_prio.len() {
-      return Err(SaveStateError::Invalid { field: "ppu.line_prio" });
-    }
     Ok(())
   }
 
   /// Restore the PPU. [`PPU::check_snapshot`] must have passed for `state`.
   pub(crate) fn restore(&mut self, state: &PpuSaveState) {
     self.line = state.line;
-    self.win_line = state.win_line;
+    self.window_y = state.window_y;
+    self.wy_triggered = state.wy_triggered;
+    self.mode3.clone_from(&state.mode3);
+    self.m3_end = state.m3_end;
     self.scanline_cycles = state.scanline_cycles;
     assert_eq!(
       self.framebuffer.back.len(),
@@ -544,8 +476,6 @@ impl PPU {
     );
     self.framebuffer.front.copy_from_slice(&state.framebuffer);
     self.framebuffer.back.copy_from_slice(&state.back);
-    self.line_ids.copy_from_slice(&state.line_ids);
-    self.line_prio.copy_from_slice(&state.line_prio);
     self.stat_irq_line = state.stat_irq_line;
     self.first_line_after_on = state.first_line_after_on;
     self.hdma_prev_hblank = state.hdma_prev_hblank;
@@ -556,12 +486,13 @@ impl PPU {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct PpuSaveState {
   line: u8,
-  win_line: u8,
+  window_y: u8,
+  wy_triggered: bool,
+  mode3: Option<fifo::Mode3>,
+  m3_end: u32,
   scanline_cycles: u32,
   framebuffer: Box<[u16]>,
   back: Box<[u16]>,
-  line_ids: Box<[u8]>,
-  line_prio: Box<[bool]>,
   stat_irq_line: bool,
   first_line_after_on: bool,
   hdma_prev_hblank: bool,
