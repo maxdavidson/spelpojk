@@ -14,7 +14,7 @@
 //! GPLv3+ (Joonas Javanainen) — see `tests/roms/mooneye/README.md`, which
 //! flags that this is copyleft unlike the Blargg set.
 //!
-//! Current state: all 57 pass.
+//! Current state: all 58 pass.
 
 use spelpojk::{Engine, SystemMode};
 
@@ -105,6 +105,7 @@ mooneye_tests! {
   oam_dma_basic: "tests/roms/mooneye/acceptance/oam_dma/basic.gb",
   oam_dma_reg_read: "tests/roms/mooneye/acceptance/oam_dma/reg_read.gb",
   oam_dma_restart: "tests/roms/mooneye/acceptance/oam_dma_restart.gb",
+  oam_dma_start: "tests/roms/mooneye/acceptance/oam_dma_start.gb",
   oam_dma_timing: "tests/roms/mooneye/acceptance/oam_dma_timing.gb",
   add_sp_e_timing: "tests/roms/mooneye/acceptance/add_sp_e_timing.gb",
   call_cc_timing: "tests/roms/mooneye/acceptance/call_cc_timing.gb",

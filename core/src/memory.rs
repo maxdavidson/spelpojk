@@ -275,7 +275,7 @@ impl Memory {
   /// before the ordinary read corruption (`SameBoy`). Rows 4 to 18 only.
   pub(crate) fn oam_bug_read_idu(&mut self) {
     let Some(row) = self.oam_bug_row else { return };
-    if self.mode != SystemMode::Dmg || self.oam_dma.active {
+    if self.mode != SystemMode::Dmg || self.oam_dma.blocks_bus() {
       return;
     }
     // Rows 0-3 and 19 get the ordinary read corruption only.
@@ -311,7 +311,7 @@ impl Memory {
   /// Reads mix word 0 and copy words 1-3.
   pub(crate) fn oam_bug_access(&mut self, write: bool) {
     let Some(row) = self.oam_bug_row else { return };
-    if self.mode != SystemMode::Dmg || self.oam_dma.active || row == 0 {
+    if self.mode != SystemMode::Dmg || self.oam_dma.blocks_bus() || row == 0 {
       return;
     }
     let cur = usize::from(row) * 8;
@@ -356,13 +356,17 @@ impl Memory {
       active: true,
       delay: DMA_DELAY,
       last: 0,
+      restarted: self.oam_dma.blocks_bus(),
     };
   }
 
-  /// Whether an OAM DMA transfer is running. While it is, the CPU reaches
-  /// only HRAM (Pan Docs "OAM DMA bus conflicts").
+  /// Whether an OAM DMA transfer holds the bus. While it does, the CPU
+  /// reaches only HRAM (Pan Docs "OAM DMA bus conflicts"). A fresh transfer
+  /// takes the bus once its start delay is over; a restarted one keeps the
+  /// bus through it, as the transfer it replaces runs on until then
+  /// (Mooneye oam_dma_start).
   pub(crate) fn oam_dma_active(&self) -> bool {
-    self.oam_dma.active
+    self.oam_dma.blocks_bus()
   }
 
   /// The page the running transfer reads from.
@@ -1286,6 +1290,14 @@ pub struct OamDma {
   /// The byte the transfer copied last. A CPU read on the same bus as the
   /// transfer's source gets this value (the bus conflict).
   last: u8,
+  /// Whether this transfer replaced one that held the bus.
+  restarted: bool,
+}
+
+impl OamDma {
+  fn blocks_bus(&self) -> bool {
+    self.active && (self.delay == 0 || self.restarted)
+  }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
