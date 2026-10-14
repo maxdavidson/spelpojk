@@ -432,6 +432,7 @@ impl PPU {
     let height: u8 = if lcdc.contains(Lcdc::TALL_SPRITES) { 16 } else { 8 };
     let mut tile_seen = [false; 32];
     let mut count = 0;
+    let mut penalty = 0;
     for i in 0..40usize {
       if count == 10 {
         break;
@@ -441,17 +442,21 @@ impl PPU {
       }
       count += 1;
       let x = u32::from(mem.sprite(i).1);
-      if x == 0 || x >= 168 {
+      // X=0 is off screen to the left but still fetched, and still costs.
+      if x >= 168 {
         continue;
       }
-      end += 6;
+      penalty += 6;
       let tile = ((x + scx) / 8) as usize;
       if !tile_seen[tile] {
         tile_seen[tile] = true;
-        end += 5u32.saturating_sub((x + scx) % 8);
+        penalty += 5u32.saturating_sub((x + scx) % 8);
       }
     }
-    end
+    // Mooneye intr_2_mode0_timing_sprites puts the sprites' end of mode 3
+    // 3 dots before the Pan Docs penalty would here: they cost floor(P/4)
+    // M-cycles, where SCX costs ceil(SCX/4).
+    end + penalty.saturating_sub(3)
   }
 
   /// Snapshot the PPU's timing and line-buffer state.

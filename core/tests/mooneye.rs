@@ -14,7 +14,7 @@
 //! GPLv3+ (Joonas Javanainen) — see `tests/roms/mooneye/README.md`, which
 //! flags that this is copyleft unlike the Blargg set.
 //!
-//! Current state: 56 of 57 pass. Failing: `ppu_intr_2_mode0_timing_sprites`.
+//! Current state: all 57 pass.
 
 use spelpojk::{Engine, SystemMode};
 
