@@ -67,6 +67,11 @@ impl Timer {
     }
   }
 
+  /// The internal counter, which also clocks the serial port.
+  pub(crate) fn counter(&self) -> u16 {
+    self.counter
+  }
+
   pub fn read(&self, address: u16) -> u8 {
     debug_assert_matches!(
       address,

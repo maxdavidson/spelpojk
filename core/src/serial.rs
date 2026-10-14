@@ -31,8 +31,16 @@ mod tests {
   use crate::time::TCycles;
 
   /// Run the whole transfer in one step.
+  /// A counter value just after a serial clock edge, so a transfer started
+  /// there takes exactly `TRANSFER_T_CYCLES`.
+  const EDGE: u16 = 0u16.wrapping_sub(4);
+
+  fn at(t: u32) -> u16 {
+    EDGE.wrapping_add(t as u16)
+  }
+
   fn finish(s: &mut Serial, mem: &mut crate::memory::Memory) {
-    s.tick(TCycles(TRANSFER_T_CYCLES), mem);
+    s.tick(TCycles(TRANSFER_T_CYCLES), EDGE, mem);
   }
 
   /// A transfer in flight survives a snapshot: the restored serial finishes
@@ -43,12 +51,12 @@ mod tests {
     let mut s = Serial::new_in_mode(crate::SystemMode::Dmg);
     s.write(0xFF01, 0x5A, &mut mem);
     s.write(0xFF02, 0x81, &mut mem);
-    s.tick(TCycles(1000), &mut mem);
+    s.tick(TCycles(1000), EDGE, &mut mem);
     let mut restored = Serial::new_in_mode(crate::SystemMode::Dmg);
     restored.restore(s.snapshot());
-    restored.tick(TCycles(TRANSFER_T_CYCLES - 1001), &mut mem);
+    restored.tick(TCycles(TRANSFER_T_CYCLES - 1001), at(1000), &mut mem);
     assert_eq!(mem.interrupt_flags() & 0x08, 0, "one T-cycle still to go");
-    restored.tick(TCycles(1), &mut mem);
+    restored.tick(TCycles(1), at(TRANSFER_T_CYCLES - 1), &mut mem);
     assert_eq!(mem.interrupt_flags() & 0x08, 0x08);
     let mut out = Vec::new();
     restored.take_output_into(&mut out);
@@ -95,7 +103,7 @@ mod tests {
     let mut s = Serial::new_in_mode(crate::SystemMode::Dmg);
     s.write(0xFF01, 0x55, &mut mem);
     s.write(0xFF02, 0x80, &mut mem);
-    s.tick(TCycles(10 * TRANSFER_T_CYCLES), &mut mem);
+    s.tick(TCycles(10 * TRANSFER_T_CYCLES), EDGE, &mut mem);
     assert_eq!(s.read(0xFF02) & 0x80, 0x80, "still pending");
     assert_eq!(s.read(0xFF01), 0x55, "SB untouched");
     assert_eq!(mem.interrupt_flags() & 0x08, 0, "no serial IRQ");
@@ -137,9 +145,9 @@ mod tests {
       0,
       "no interrupt while the transfer is in flight"
     );
-    s.tick(TCycles(TRANSFER_T_CYCLES - 1), &mut mem);
+    s.tick(TCycles(TRANSFER_T_CYCLES - 1), EDGE, &mut mem);
     assert_eq!(mem.interrupt_flags() & 0x08, 0, "one cycle short");
-    s.tick(TCycles(1), &mut mem);
+    s.tick(TCycles(1), at(TRANSFER_T_CYCLES - 1), &mut mem);
     assert_eq!(
       mem.interrupt_flags() & 0x08,
       0x08,
@@ -180,13 +188,14 @@ pub(crate) struct Serial {
   output: Vec<u8>,
   /// Byte being sent by the transfer in flight.
   outgoing: u8,
-  /// CPU T-cycles until the in-flight transfer completes; 0 when idle.
+  /// Bits the in-flight transfer still has to shift; 0 when idle.
   remaining: u32,
 }
 
-/// One transfer: 8 bits at the 8192 Hz internal clock, which is 1 ms or
-/// 4096 T-cycles at normal speed (Pan Docs, "Serial Data Transfer (Link
-/// Cable)").
+/// One transfer from counter zero: 8 bits at the 8192 Hz internal clock,
+/// 1 ms or 4096 T-cycles at normal speed (Pan Docs, "Serial Data Transfer
+/// (Link Cable)").
+#[cfg(test)]
 const TRANSFER_T_CYCLES: u32 = 4096;
 
 impl Serial {
@@ -206,19 +215,30 @@ impl Serial {
     }
   }
 
-  /// Advance an in-flight transfer by `cycles` CPU T-cycles. On completion
-  /// the outgoing byte is queued for test-ROM output, SB reads $FF (no
-  /// partner, Pan Docs: "a master will start to receive $FF bytes"), SC bit
-  /// 7 clears, and the serial interrupt is requested.
+  /// Advance an in-flight transfer by `cycles` CPU T-cycles, from the
+  /// system counter (DIV's internal counter) at `counter`. The internal clock
+  /// is divided from that counter, so a bit shifts on each falling edge of
+  /// its bit 8 (bit 3 with the CGB fast clock), aligned to reset rather than
+  /// to the SC write (Mooneye serial/boot_sclk_align-dmgABCmgb). On
+  /// completion the outgoing byte is queued for test-ROM output, SB reads
+  /// $FF (no partner, Pan Docs: "a master will start to receive $FF bytes"),
+  /// SC bit 7 clears, and the serial interrupt is requested.
   pub(crate) fn tick(
     &mut self,
     cycles: crate::time::TCycles,
+    counter: u16,
     mem: &mut crate::memory::Memory,
   ) {
     if self.remaining == 0 {
       return;
     }
-    self.remaining = self.remaining.saturating_sub(cycles.0);
+    let shift = if mem.cgb() && self.sc & 0x02 != 0 { 4 } else { 9 };
+    // The edges land one M-cycle (4 T) before the counter's own bit 8 falls
+    // here: Mooneye boot_div pins the counter's phase, and
+    // boot_sclk_align-dmgABCmgb puts the transfer's end one M-cycle earlier.
+    let start = u32::from(counter) + 4;
+    let edges = ((start + cycles.0) >> shift) - (start >> shift);
+    self.remaining = self.remaining.saturating_sub(edges);
     if self.remaining == 0 {
       self.output.push(self.outgoing);
       self.sb = 0xFF;
@@ -259,7 +279,7 @@ impl Serial {
       }
       0xFF02 => {
         // Serial control (SC): writing bit 7 starts a transfer of the byte
-        // in SB ($FF01). The transfer runs for TRANSFER_T_CYCLES and is
+        // in SB ($FF01). The transfer runs for eight serial clocks and is
         // completed by `tick`, which raises the serial interrupt. Raising
         // it here, before the transfer could finish, sends ROMs down the
         // wrong path (Tetris's menu reads its link-state flag in the
@@ -276,7 +296,7 @@ impl Serial {
         // (see `tick`).
         if value & 0x81 == 0x81 && self.remaining == 0 {
           self.outgoing = self.sb;
-          self.remaining = TRANSFER_T_CYCLES;
+          self.remaining = 8;
         }
         // SC bits 6-2 are unused and read 1: SameBoy stores
         // `value | (~0x83)` on an SC write, and Pan Docs $FF02 marks

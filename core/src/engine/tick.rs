@@ -28,8 +28,9 @@ fn run_instruction(
       let speed = mem.speed();
       let t = MCycles(m).as_t(speed);
       apu.tick(t);
+      let counter = timer.counter();
       timer.tick(t.cpu_scaled(speed), mem);
-      serial.tick(t.cpu_scaled(speed), mem);
+      serial.tick(t.cpu_scaled(speed), counter, mem);
       ppu.tick(t, mem);
       // OAM DMA moves one byte per M-cycle, through the bus for its source.
       for _ in 0..m {
