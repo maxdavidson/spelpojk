@@ -323,7 +323,14 @@ impl Bus<'_> {
   /// with `read_device`, which the transfer's own bus lockout does not apply to.
   pub(crate) fn oam_dma_tick(&mut self) {
     if let Some((source, index)) = self.mem.oam_dma_next() {
-      let byte = self.mem.take_oam_dma_bus().unwrap_or_else(|| self.read_device(source));
+      // A CPU write on the source bus replaces the source byte. WRAM drives
+      // the bus at the same time, and the two AND together (Gambatte oamdma
+      // srcC000 busypush).
+      let byte = match self.mem.take_oam_dma_bus() {
+        Some(cpu) if source >= 0xC000 => cpu & self.read_device(source),
+        Some(cpu) => cpu,
+        None => self.read_device(source),
+      };
       self.mem.set_oam(index, byte);
       self.mem.oam_dma_record(byte);
     }
