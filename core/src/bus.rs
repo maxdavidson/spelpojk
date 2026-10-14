@@ -332,9 +332,16 @@ impl Bus<'_> {
     if (0xFE00..=0xFEFF).contains(&address) {
       return Some(0xFF);
     }
-    let video = |a: u16| (0x8000..=0x9FFF).contains(&a);
-    let source_video = (0x80..=0x9F).contains(&self.mem.oam_dma_page());
-    if video(address) == source_video {
+    // The buses: video RAM, and the cartridge with WRAM. On CGB WRAM has a
+    // bus of its own.
+    let cgb = self.mem.cgb();
+    let bus_of = |a: u16| match a {
+      0x8000..=0x9FFF => 1,
+      0xC000..=0xFDFF if cgb => 2,
+      _ => 0,
+    };
+    let source = u16::from(self.mem.oam_dma_page()) << 8;
+    if bus_of(address) == bus_of(source) {
       // The CPU gets the byte the transfer reads in this M-cycle (Gambatte
       // oamdma busypop/busyread), or the last one while a restarted
       // transfer waits out its start delay.
