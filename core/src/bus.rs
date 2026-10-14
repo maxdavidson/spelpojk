@@ -162,6 +162,7 @@ impl Bus<'_> {
   }
 
   pub fn read(&self, address: u16) -> u8 {
+    let address = self.dma_wram_address(address, false);
     let value = self
       .dma_conflict(address, false)
       .unwrap_or_else(|| self.read_device(address));
@@ -241,17 +242,7 @@ impl Bus<'_> {
   pub fn write(&mut self, address: u16, value: u8) {
     #[cfg(test)]
     self.record(true, address, value);
-    // On CGB, while a DMA from the cartridge bus holds it, a write to WRAM
-    // bank 0 lands in the switchable bank (Gambatte oamdma busypushC001).
-    let address = if self.mem.cgb()
-      && self.mem.oam_dma_active()
-      && self.dma_bus() == 0
-      && (0xC000..=0xCFFF).contains(&address)
-    {
-      address + 0x1000
-    } else {
-      address
-    };
+    let address = self.dma_wram_address(address, true);
     if self.write_dropped(address) {
       // A write on the bus the DMA reads from puts its value on that bus,
       // and the DMA copies it instead (Gambatte oamdma busypush). Not on
@@ -424,6 +415,18 @@ impl Bus<'_> {
       _ => 0,
     };
     bus_of(address) == self.dma_bus()
+  }
+
+  /// On CGB, while a DMA from the cartridge bus holds it, WRAM reads at
+  /// $D000-$DFFF come from bank 0 and writes at $C000-$CFFF land in the
+  /// switchable bank (Gambatte oamdma busypopDFFF, busypushC001).
+  fn dma_wram_address(&self, address: u16, write: bool) -> u16 {
+    let range = if write { 0xC000..=0xCFFF } else { 0xD000..=0xDFFF };
+    if self.mem.cgb() && self.mem.oam_dma_active() && self.dma_bus() == 0 && range.contains(&address) {
+      address ^ 0x1000
+    } else {
+      address
+    }
   }
 
   /// The bus the OAM DMA reads from. On CGB a source from $E000 up is on
