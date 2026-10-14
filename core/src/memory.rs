@@ -172,6 +172,8 @@ pub(crate) struct Memory {
   oam_bug_row: Option<u8>,
   /// A STAT write on DMG, for the PPU's next tick (the STAT write bug).
   stat_write_glitch: bool,
+  /// M-cycles the CPU is still held by a VRAM DMA.
+  dma_stall: u32,
   /// A DMG palette write's first dot: the register reads old OR new
   /// (address, value) until the PPU's next dot.
   palette_glitch: Option<(u16, u8)>,
@@ -228,6 +230,7 @@ impl Memory {
       ppu_locks: PpuLocks::default(),
       oam_bug_row: None,
       stat_write_glitch: false,
+      dma_stall: 0,
       palette_glitch: None,
       mode,
     }
@@ -395,6 +398,18 @@ impl Memory {
       Some((at, value)) if at == address => value,
       _ => self.read(address),
     }
+  }
+
+  /// Hold the CPU for `blocks` VRAM DMA blocks of 16 bytes: 8 M-cycles
+  /// each, 16 in double speed (the same time either way), plus two.
+  pub(crate) fn add_dma_stall(&mut self, blocks: u32) {
+    let per_block = if self.speed == Speed::Double { 16 } else { 8 };
+    // Two M-cycles to start and stop (fitted to Gambatte's dma cycle tests).
+    self.dma_stall += blocks * per_block + 2;
+  }
+
+  pub(crate) fn take_dma_stall(&mut self) -> u32 {
+    std::mem::take(&mut self.dma_stall)
   }
 
   pub(crate) fn set_stat_write_glitch(&mut self) {

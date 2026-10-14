@@ -443,6 +443,7 @@ impl Bus<'_> {
     let src = self.mem.hdma_src();
     let dst = self.mem.hdma_dst();
     let len = (u16::from(value & 0x7F) + 1).wrapping_mul(16);
+    self.mem.add_dma_stall(u32::from(value & 0x7F) + 1);
     for j in 0..len {
       // Overflow past VRAM stops the transfer early (Pan Docs).
       if dst.wrapping_add(j) >= 0xA000 {

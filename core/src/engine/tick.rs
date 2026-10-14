@@ -18,6 +18,24 @@ fn run_instruction(
 ) -> (u32, u32) {
   let mut m_total = 0;
   let mut t_total = 0;
+  // A GDMA or HDMA block holds the CPU while the devices run on (Pan Docs
+  // "VRAM DMA": 8 M-cycles a block, 16 in double speed).
+  let stall = mem.take_dma_stall();
+  for _ in 0..stall {
+    let speed = mem.speed();
+    let t = MCycles(1).as_t(speed);
+    apu.tick(t);
+    timer.tick(t.cpu_scaled(speed), mem);
+    let counter = timer.counter();
+    serial.tick(t.cpu_scaled(speed), counter, mem);
+    ppu.tick(t, mem);
+    Bus::new(joypad, apu, timer, serial, cartridge, mem).oam_dma_tick();
+    m_total += 1;
+    t_total += t.0;
+  }
+  if stall > 0 {
+    return (m_total, t_total);
+  }
   loop {
     let (m, done) = cpu.step_mcycle(&mut Bus::new(
       joypad, apu, timer, serial, cartridge, mem,
@@ -268,5 +286,6 @@ fn drain_hdma_block(
       Bus::new(joypad, apu, timer, serial, cartridge, mem).read(src.wrapping_add(j));
     mem.write(dst.wrapping_add(j), byte);
   }
+  mem.add_dma_stall(1);
   mem.advance_hdma_block();
 }
