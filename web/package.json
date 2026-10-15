@@ -5,13 +5,12 @@
   "type": "module",
   "description": "Browser frontend for the spelpojk Game Boy core",
   "scripts": {
-    "predev": "npm run build:debug --workspace spelpojk-wasm",
+    "predev": "npm run build --workspace spelpojk-wasm",
     "dev": "vite",
     "prebuild": "npm run build --workspace spelpojk-wasm",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit",
-    "bench:wasm": "npm run build:node --workspace spelpojk-wasm && node scripts/bench-frames.mjs"
+    "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
     "react": "^19.3.0",

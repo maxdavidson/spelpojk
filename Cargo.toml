@@ -58,8 +58,8 @@ opt-level = "s"
 # the debuginfo being discarded even though it was generated.
 #
 # The artefact is about 7.5 MB, against about 515 KB for release, so it is for
-# local debugging and is never shipped. `build` and `build:debug` both
-# write to `wasm/`, so running one replaces the other's output.
+# local debugging and is never shipped. It is written to `wasm/debug/`, next to
+# the release glue in `wasm/release/`.
 [profile.wasm-debug]
 inherits = "release"
 debug = 2

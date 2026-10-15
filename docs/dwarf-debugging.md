@@ -33,14 +33,16 @@ So Chrome only has to be *allowed* to read those folders.
 
 ```sh
 # in web/
-npm run dev                  # predev builds the ~3 MB debug wasm, then serves it
+npm run dev                  # predev builds both glue profiles, then serves
 ```
 
-`npm run dev` runs a `predev` hook that builds the **debug** wasm, which is
-what you want while debugging. `npm run build` runs `prebuild` and ships the
-**release** wasm: the 83 KB one is what ships, and the 3 MB debug one is
-~37x bigger and must not end up in a release bundle. Running `npx vite`
-directly skips both hooks and serves whatever the glue build (`wasm/package.json`) left last.
+`npm run dev` serves the **debug** glue in `wasm/debug/`, which is what you
+want while debugging: the `development` export condition picks it under
+Vite. `npm run build` ships the **release** glue in `wasm/release/`, since
+the production build takes the default export. The debug `.wasm` is about
+4.7 MB against about 100 KB for release, so it must not end up in a release
+bundle. Running `npx vite` directly skips the `predev` and `prebuild` hooks,
+so it serves whatever was built last.
 
 ## In Chrome
 
@@ -62,7 +64,7 @@ directly skips both hooks and serves whatever the glue build (`wasm/package.json
   read and edit it. Do not enable it on the open internet.
 - Paths are machine-specific (they contain the home directory and the
   cargo registry hash), so a debug `.wasm` is not portable and is never
-  committed. `wasm/spelpojk_wasm*` is gitignored.
+  committed. `wasm/debug/` is gitignored.
 - Optimised code is still optimised. Line stepping can jump around or appear
   to run backwards because of inlining and scheduling. Use `--profile
   dev`-style builds if you need faithful stepping, at some speed cost.

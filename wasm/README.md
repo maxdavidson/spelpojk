@@ -6,13 +6,15 @@ it by hand. The generated glue is the
 `spelpojk-wasm` npm package in this directory.
 
 ```sh
-cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --profile wasm-release
-wasm-bindgen --target bundler --out-dir wasm \
-  target/wasm32-unknown-unknown/wasm-release/spelpojk_wasm.wasm
+npm run build   # in this directory: release/ and debug/
 ```
 
-The `wasm-bindgen` CLI must match the crate's `wasm-bindgen` version
-exactly; `npm run build` in this directory checks this.
+That runs `cargo build` for the `wasm-release` and `wasm-debug` profiles,
+then `wasm-bindgen` on each. The `wasm-bindgen` CLI must match the crate's
+`wasm-bindgen` version exactly; the build checks this first.
+
+The package's `exports` map picks `debug/` under `vite` (the `development`
+condition) and `release/` otherwise.
 
 ## API
 
