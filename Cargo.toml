@@ -49,8 +49,8 @@ opt-level = "s"
 # 60), which made it useless for watching the game run.
 #
 # `wasm-bindgen` strips debug sections unless told not to, so this profile is
-# only useful together with its `--keep-debug` flag -- see the `build:wasm:debug`
-# script in the root `package.json`.
+# only useful together with its `--keep-debug` flag -- see `web`'s
+# `build:wasm:debug` script.
 #
 # `split-debuginfo = "off"` is the load-bearing line: on wasm32 the only
 # supported mode is "off", and anything else errors or moves the DWARF out of

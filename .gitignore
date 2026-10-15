@@ -4,13 +4,13 @@
 /roms-local/
 /screenshots/
 
-# Browser player (root npm project)
+# Browser player (npm workspaces: web/ and wasm/)
 /node_modules/
-/dist/
-/.vite/
-# Node-target glue for the frame-time benchmark (`npm run bench:wasm`).
-/.bench/
+/web/node_modules/
+/web/dist/
+/web/.vite/
+/web/.bench/
 # wasm-bindgen output, written by `npm run build:wasm` into the glue package.
 /wasm/spelpojk_wasm*
-.claude/settings.local.json
 *.tsbuildinfo
+.claude/settings.local.json

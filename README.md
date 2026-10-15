@@ -13,7 +13,7 @@ server that lets an AI agent play and debug games.
 | [`core/`](core/README.md) | `spelpojk`: the emulator. CPU, PPU, APU, timer, serial, DMA, mappers. No platform I/O. |
 | [`play/`](play/README.md) | `spelpojk-play`: desktop player (winit, pixels, cpal). |
 | [`wasm/`](wasm/README.md) | `spelpojk-wasm`: wasm-bindgen bridge over the core for browsers, and its generated glue (`spelpojk-wasm-glue`, an npm package). |
-| `src/`, `index.html` (repo root) | Browser player (React, Vite, AudioWorklet), the root npm project. See [`docs/web-player.md`](docs/web-player.md). |
+| [`web/`](web/README.md) | Browser player (React, Vite, AudioWorklet), an npm workspace. |
 | [`mcp/`](mcp/README.md) | `spelpojk-mcp`: headless MCP server for agents. |
 | [`docs/`](docs/) | Architecture, accuracy, and design history. |
 
@@ -26,7 +26,8 @@ The toolchain is pinned in `rust-toolchain.toml`.
 cargo run --release -p spelpojk-play -- path/to/game.gb
 
 # Run the browser player (needs wasm-bindgen-cli at the crate's version).
-npm install && npm run dev
+npm install
+npm run dev --workspace web
 
 # Run the core's test suite (unit tests and the vendored test ROMs).
 cargo test --release -p spelpojk
@@ -62,8 +63,6 @@ these suites rather than derived, are listed in
   fitted constants, known gaps.
 - [`docs/decisions.md`](docs/decisions.md): design decisions and the
   evidence behind them.
-- [`docs/web-player.md`](docs/web-player.md): the browser player: running
-  it, controls, pacing and saves.
 - [`docs/dwarf-debugging.md`](docs/dwarf-debugging.md): stepping through
   the Rust core in Chrome's debugger via the web player.
 - [`docs/history/`](docs/history/): plans and audits from earlier phases,

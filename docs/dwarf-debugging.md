@@ -32,6 +32,7 @@ So Chrome only has to be *allowed* to read those folders.
 ## Setup
 
 ```sh
+# in web/
 npm run dev                  # predev builds the ~3 MB debug wasm, then serves it
 ```
 

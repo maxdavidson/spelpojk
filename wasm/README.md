@@ -1,8 +1,8 @@
 # spelpojk-wasm
 
 A `wasm-bindgen` bridge over the core for browser frontends. The browser
-player builds it (see [`docs/web-player.md`](../docs/web-player.md)); you
-normally do not build it by hand. The generated glue is the
+player builds it (see [`web/`](../web/README.md)); you normally do not build
+it by hand. The generated glue is the
 `spelpojk-wasm-glue` npm package in this directory.
 
 ```sh
@@ -12,7 +12,7 @@ wasm-bindgen --target bundler --out-dir wasm \
 ```
 
 The `wasm-bindgen` CLI must match the crate's `wasm-bindgen` version
-exactly; `npm run build:wasm` checks this.
+exactly; `npm run build:wasm` in `web/` checks this.
 
 ## API
 
