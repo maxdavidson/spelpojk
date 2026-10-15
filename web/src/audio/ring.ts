@@ -42,19 +42,22 @@ export class AudioRing {
   }
 
   /**
-   * Producer: copy the first `frames` interleaved stereo frames of `samples`.
-   * What does not fit is dropped from the end and counted, so the producer
-   * never waits.
+   * Producer: copy the first `frames` interleaved stereo frames of `samples`
+   * (`frames` must not exceed `samples.length / 2`). What does not fit is
+   * dropped from the end and counted, so the producer never waits.
+   *
+   * The copy is `set`, one call per contiguous run. The ring wraps at most once
+   * per push, so there are at most two calls.
    */
   push(samples: Float32Array, frames: number): number {
     const write = Atomics.load(this.head, WRITE);
     const read = Atomics.load(this.head, READ);
-    const free = RING_FRAMES - ((write - read) >>> 0);
-    const n = Math.min(frames, free);
-    for (let i = 0; i < n; i += 1) {
-      const at = ((write + i) & (RING_FRAMES - 1)) * 2;
-      this.data[at] = samples[i * 2] ?? 0;
-      this.data[at + 1] = samples[i * 2 + 1] ?? 0;
+    const n = Math.min(frames, RING_FRAMES - ((write - read) >>> 0));
+    const slot = write & (RING_FRAMES - 1);
+    const untilWrap = Math.min(n, RING_FRAMES - slot);
+    this.data.set(samples.subarray(0, untilWrap * 2), slot * 2);
+    if (n > untilWrap) {
+      this.data.set(samples.subarray(untilWrap * 2, n * 2), 0);
     }
     if (n < frames) Atomics.add(this.head, OVERFLOW_FRAMES, frames - n);
     Atomics.store(this.head, WRITE, (write + n) >>> 0);
@@ -64,6 +67,10 @@ export class AudioRing {
   /**
    * Consumer: fill `left` and `right` from the ring. Returns how many frames
    * were copied; the caller fills the rest with silence.
+   *
+   * This is a loop rather than `set`. It runs on the audio thread, where
+   * `subarray` would allocate a view per call, and for a render quantum of 128
+   * frames the loop is as fast.
    */
   pull(left: Float32Array, right: Float32Array): number {
     const read = Atomics.load(this.head, READ);

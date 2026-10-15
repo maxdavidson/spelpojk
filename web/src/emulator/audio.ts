@@ -26,12 +26,15 @@ import {
 import { createAudioRing } from "../audio/ring";
 import type { AudioEndpoint } from "./protocol";
 
-/** Whether the page can share memory with a worker and the worklet. */
+/**
+ * Whether the worker and the worklet can share memory. SharedArrayBuffer needs
+ * a secure context, and the browser exposes it only when the page is also
+ * cross-origin isolated, so the constructor's presence is the test that
+ * matters. Insecure pages take the port path, though AudioWorklet itself needs
+ * a secure context; see `resume`.
+ */
 function canShareMemory(): boolean {
-  return (
-    self.crossOriginIsolated === true &&
-    typeof SharedArrayBuffer !== "undefined"
-  );
+  return window.isSecureContext && typeof SharedArrayBuffer !== "undefined";
 }
 
 export class AudioController {
@@ -58,7 +61,11 @@ export class AudioController {
     if (!Ctor) throw new Error("This browser has no Web Audio support");
     const context = new Ctor({ sampleRate: SAMPLE_RATE });
     if (!context.audioWorklet) {
-      throw new Error("This browser has no AudioWorklet support");
+      throw new Error(
+        window.isSecureContext
+          ? "This browser has no AudioWorklet support"
+          : "Audio needs a secure context: serve the page over HTTPS or from localhost",
+      );
     }
     const gain = context.createGain();
     gain.gain.value = this.mutedValue ? 0 : 1;
