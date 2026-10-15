@@ -10,7 +10,6 @@
 /web/dist/
 /web/.vite/
 # wasm-bindgen output, written by `npm run build` in the glue package (wasm/).
-/wasm/debug/
-/wasm/release/
+/wasm/dist/
 *.tsbuildinfo
 .claude/settings.local.json

@@ -6,15 +6,18 @@ it by hand. The generated glue is the
 `spelpojk-wasm` npm package in this directory.
 
 ```sh
-npm run build   # in this directory: release/ and debug/
+npm run build   # in this directory: dist/release, dist/debug and dist/node
 ```
 
-That runs `cargo build` for the `wasm-release` and `wasm-debug` profiles,
-then `wasm-bindgen` on each. The `wasm-bindgen` CLI must match the crate's
-`wasm-bindgen` version exactly; the build checks this first.
+| Folder | Profile | `wasm-bindgen` target | Used by |
+|---|---|---|---|
+| `dist/release/` | `wasm-release` | `bundler` | the browser build (default export) |
+| `dist/debug/` | `wasm-debug`, DWARF kept | `bundler` | `vite` dev (`development` condition) |
+| `dist/node/` | `wasm-release` | `experimental-nodejs-module` | Node (`node` condition) |
 
-The package's `exports` map picks `debug/` under `vite` (the `development`
-condition) and `release/` otherwise.
+The `wasm-bindgen` CLI must match the crate's `wasm-bindgen` version exactly;
+the build checks this first. The `node` condition comes before `development`,
+so Node never gets the bundler glue.
 
 ## API
 

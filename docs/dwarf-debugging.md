@@ -36,9 +36,9 @@ So Chrome only has to be *allowed* to read those folders.
 npm run dev                  # predev builds both glue profiles, then serves
 ```
 
-`npm run dev` serves the **debug** glue in `wasm/debug/`, which is what you
+`npm run dev` serves the **debug** glue in `wasm/dist/debug/`, which is what you
 want while debugging: the `development` export condition picks it under
-Vite. `npm run build` ships the **release** glue in `wasm/release/`, since
+Vite. `npm run build` ships the **release** glue in `wasm/dist/release/`, since
 the production build takes the default export. The debug `.wasm` is about
 4.7 MB against about 100 KB for release, so it must not end up in a release
 bundle. Running `npx vite` directly skips the `predev` and `prebuild` hooks,
@@ -64,7 +64,7 @@ so it serves whatever was built last.
   read and edit it. Do not enable it on the open internet.
 - Paths are machine-specific (they contain the home directory and the
   cargo registry hash), so a debug `.wasm` is not portable and is never
-  committed. `wasm/debug/` is gitignored.
+  committed. `wasm/dist/` is gitignored.
 - Optimised code is still optimised. Line stepping can jump around or appear
   to run backwards because of inlining and scheduling. Use `--profile
   dev`-style builds if you need faithful stepping, at some speed cost.

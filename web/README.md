@@ -19,8 +19,8 @@ npm run dev        # debug wasm build, then the Vite dev server
 npm run build      # release wasm build, typecheck, production bundle in dist/
 ```
 
-The glue for `spelpojk-wasm` is generated into `../wasm/debug/` and
-`../wasm/release/` by the build, and is not committed. The package's
+The glue for `spelpojk-wasm` is generated into `../wasm/dist/debug/` and
+`../wasm/dist/release/` by the build, and is not committed. The package's
 `development` export picks the debug build under `vite dev`; everything else
 gets the release build.
 
