@@ -9,9 +9,13 @@
 //! and object fetches that wait for the fetcher's high-byte step.
 
 // Positions are small signed numbers converted to bytes and back on purpose.
-#![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
+#![allow(
+  clippy::cast_possible_truncation,
+  clippy::cast_sign_loss,
+  clippy::cast_possible_wrap
+)]
 
-use super::{Lcdc, Memory, SystemMode, DMG_GRAY, reg};
+use super::{DMG_GRAY, Lcdc, Memory, SystemMode, reg};
 
 /// One background or window pixel in the FIFO.
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -194,7 +198,10 @@ impl Mode3 {
       self.next_obj += 1;
     }
     let objs_on = lcdc.contains(Lcdc::SPRITES_ON) || cgb;
-    if objs_on && self.next_obj < self.n_objs && self.objs[self.next_obj].1 == match_x {
+    if objs_on
+      && self.next_obj < self.n_objs
+      && self.objs[self.next_obj].1 == match_x
+    {
       // Set from the wait to the low-byte read (SameBoy
       // `during_object_fetch`): the CGB fetcher's X differs meanwhile.
       self.during_obj_fetch = true;
@@ -202,7 +209,10 @@ impl Mode3 {
         self.advance_fetcher(ly, *window_y, cgb, mem);
         return;
       }
-      let f = ObjFetch { dot: 0, obj: self.next_obj };
+      let f = ObjFetch {
+        dot: 0,
+        obj: self.next_obj,
+      };
       self.object_fetch_dot(f, ly, *window_y, mem);
       return;
     }
@@ -216,7 +226,13 @@ impl Mode3 {
 
   /// One dot of an object fetch: six dots, the fetcher still running on
   /// the first two, the row overlaid on the object FIFO at the end.
-  fn object_fetch_dot(&mut self, mut f: ObjFetch, ly: u8, window_y: u8, mem: &Memory) {
+  fn object_fetch_dot(
+    &mut self,
+    mut f: ObjFetch,
+    ly: u8,
+    window_y: u8,
+    mem: &Memory,
+  ) {
     let (index, _) = self.objs[f.obj];
     let cgb = mem.mode() == SystemMode::Cgb;
     match f.dot {
@@ -230,11 +246,13 @@ impl Mode3 {
       3 => {
         self.during_obj_fetch = false;
         let addr = self.object_row_address(index, ly, mem);
-        self.obj_lo = mem.vram_at(usize::from(addr >> 13) as u8, usize::from(addr & 0x1FFF));
+        self.obj_lo = mem
+          .vram_at(usize::from(addr >> 13) as u8, usize::from(addr & 0x1FFF));
       }
       5 => {
         let addr = self.object_row_address(index, ly, mem) + 1;
-        let hi = mem.vram_at(usize::from(addr >> 13) as u8, usize::from(addr & 0x1FFF));
+        let hi = mem
+          .vram_at(usize::from(addr >> 13) as u8, usize::from(addr & 0x1FFF));
         self.overlay_object(self.obj_lo, hi, index, cgb);
         self.next_obj += 1;
         self.obj_fetch = None;
@@ -250,7 +268,8 @@ impl Mode3 {
   fn object_row_address(&self, index: u8, ly: u8, mem: &Memory) -> u16 {
     let (y, _, tile, _) = mem.sprite(usize::from(index));
     let flags = self.obj_flags;
-    let tall = Lcdc::from_bits_truncate(mem.read(reg::LCDC)).contains(Lcdc::TALL_SPRITES);
+    let tall = Lcdc::from_bits_truncate(mem.read(reg::LCDC))
+      .contains(Lcdc::TALL_SPRITES);
     let mask = if tall { 0x0F } else { 0x07 };
     let mut row = ly.wrapping_sub(y.wrapping_sub(16)) & mask;
     if flags & 0x40 != 0 {
@@ -282,7 +301,12 @@ impl Mode3 {
       let slot = 7 - slot;
       let target = &mut self.obj[usize::from((self.obj_head + slot) & 7)];
       if id != 0 && (target.id == 0 || target.oam > priority) {
-        *target = ObjPx { id, pal, behind: flags & 0x80 != 0, oam: priority };
+        *target = ObjPx {
+          id,
+          pal,
+          behind: flags & 0x80 != 0,
+          oam: priority,
+        };
       }
       lo <<= 1;
       hi <<= 1;
@@ -290,7 +314,14 @@ impl Mode3 {
   }
 
   /// Start the window when WX matches the next pixel.
-  fn check_window(&mut self, lcdc: Lcdc, window_y: &mut u8, wy_triggered: bool, cgb: bool, mem: &Memory) {
+  fn check_window(
+    &mut self,
+    lcdc: Lcdc,
+    window_y: &mut u8,
+    wy_triggered: bool,
+    cgb: bool,
+    mem: &Memory,
+  ) {
     if self.wx_triggered || !wy_triggered || !lcdc.contains(Lcdc::WINDOW_ON) {
       return;
     }
@@ -298,7 +329,9 @@ impl Mode3 {
     let pos8 = self.pos as u8;
     let activate = if wx == 0 {
       // WX=0 starts the window at once, with SCX's fine scroll in play.
-      self.pos == -7 || (self.pos == -16 && mem.read(reg::SCX) & 7 != 0) || (-15..=-8).contains(&self.pos)
+      self.pos == -7
+        || (self.pos == -16 && mem.read(reg::SCX) & 7 != 0)
+        || (-15..=-8).contains(&self.pos)
     } else {
       wx < 166 + u8::from(cgb) && wx == pos8.wrapping_add(7)
     };
@@ -321,7 +354,8 @@ impl Mode3 {
   fn render_pixel(&mut self, lcdc: Lcdc, cgb: bool, mem: &Memory) {
     // Nothing renders while an object at X=0 is still to be fetched.
     let objs_on = lcdc.contains(Lcdc::SPRITES_ON) || cgb;
-    if objs_on && self.next_obj < self.n_objs && self.objs[self.next_obj].1 == 0 {
+    if objs_on && self.next_obj < self.n_objs && self.objs[self.next_obj].1 == 0
+    {
       return;
     }
     if self.bg_len == 0 {
@@ -369,7 +403,13 @@ impl Mode3 {
     }
     let draw_obj = obj.filter(|o| o.id != 0 && lcdc.contains(Lcdc::SPRITES_ON));
     let draw_obj = draw_obj.filter(|o| !(bg_id != 0 && (bg_prio || o.behind)));
-    self.pending.push(Pending { x: self.lcd_x, bg, bg_id, obj: draw_obj, age: 0 });
+    self.pending.push(Pending {
+      x: self.lcd_x,
+      bg,
+      bg_id,
+      obj: draw_obj,
+      age: 0,
+    });
     self.pos += 1;
     self.lcd_x += 1;
   }
@@ -398,7 +438,13 @@ impl Mode3 {
   }
 
   fn colour(&self, p: Pending, cgb: bool, line: &mut [u16], mem: &Memory) {
-    let Pending { x, bg, bg_id, obj: draw_obj, .. } = p;
+    let Pending {
+      x,
+      bg,
+      bg_id,
+      obj: draw_obj,
+      ..
+    } = p;
     let color = match draw_obj {
       Some(o) if cgb => mem.obj_palette_color(o.pal, o.id),
       Some(o) => {
@@ -423,7 +469,11 @@ impl Mode3 {
           self.window = false;
         }
         let map = if self.window {
-          if lcdc.contains(Lcdc::WINDOW_MAP) { 0x1C00 } else { 0x1800 }
+          if lcdc.contains(Lcdc::WINDOW_MAP) {
+            0x1C00
+          } else {
+            0x1800
+          }
         } else if lcdc.contains(Lcdc::BG_MAP) {
           0x1C00
         } else {
@@ -444,17 +494,35 @@ impl Mode3 {
       }
       1 => {
         self.tile = mem.vram_at(0, self.map_addr);
-        self.attr = if cgb { mem.vram_at(1, self.map_addr) } else { 0 };
+        self.attr = if cgb {
+          mem.vram_at(1, self.map_addr)
+        } else {
+          0
+        };
         self.fetch += 1;
       }
       2 | 4 => self.fetch += 1,
       3 => {
-        self.lo = mem_tile_byte(self.tile, self.attr, self.fetcher_y(ly, window_y, mem), 0, lcdc, mem);
+        self.lo = mem_tile_byte(
+          self.tile,
+          self.attr,
+          self.fetcher_y(ly, window_y, mem),
+          0,
+          lcdc,
+          mem,
+        );
         self.fetch += 1;
       }
       _ => {
         if self.fetch == HIGH_T2 {
-          self.hi = mem_tile_byte(self.tile, self.attr, self.fetcher_y(ly, window_y, mem), 1, lcdc, mem);
+          self.hi = mem_tile_byte(
+            self.tile,
+            self.attr,
+            self.fetcher_y(ly, window_y, mem),
+            1,
+            lcdc,
+            mem,
+          );
           if self.window {
             self.window_tile_x = (self.window_tile_x + 1) & 0x1F;
           }
@@ -467,7 +535,11 @@ impl Mode3 {
         for i in 0..8u8 {
           let bit = if flip { i } else { 7 - i };
           let id = ((self.hi >> bit) & 1) << 1 | ((self.lo >> bit) & 1);
-          self.bg[usize::from(i)] = BgPx { id, pal: self.attr & 7, prio: self.attr & 0x80 != 0 };
+          self.bg[usize::from(i)] = BgPx {
+            id,
+            pal: self.attr & 7,
+            prio: self.attr & 0x80 != 0,
+          };
         }
         self.bg_head = 0;
         self.bg_len = 8;
@@ -488,7 +560,14 @@ impl Mode3 {
 
 /// A tile's bit-plane byte (`plane` 0 or 1) for row `y`, with the CGB
 /// attribute's bank and Y flip.
-fn mem_tile_byte(tile: u8, attr: u8, y: u8, plane: usize, lcdc: Lcdc, mem: &Memory) -> u8 {
+fn mem_tile_byte(
+  tile: u8,
+  attr: u8,
+  y: u8,
+  plane: usize,
+  lcdc: Lcdc,
+  mem: &Memory,
+) -> u8 {
   let base = if lcdc.contains(Lcdc::TILE_DATA) {
     usize::from(tile) * 16
   } else {

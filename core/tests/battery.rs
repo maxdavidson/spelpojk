@@ -11,7 +11,7 @@ fn battery_rom() -> Vec<u8> {
   rom[0x0147] = 0x03; // MBC1 + RAM + battery
   rom[0x0148] = 0x00; // 2 banks (32 KiB)
   rom[0x0149] = 0x02; // 1 RAM bank (8 KiB)
-    support::fix_header_checksum(&mut rom);
+  support::fix_header_checksum(&mut rom);
   rom
 }
 
@@ -51,7 +51,7 @@ fn no_battery_is_empty_and_ignores_loads() {
   let mut rom = vec![0u8; 32 * 1024];
   rom[0x0147] = 0x00;
   rom[0x0148] = 0x00;
-    support::fix_header_checksum(&mut rom);
+  support::fix_header_checksum(&mut rom);
   let mut emu = Engine::new(rom).expect("valid ROM");
   assert_eq!(emu.save_battery_bytes().len(), 0);
   emu.load_battery_bytes(&[0xFF; 16]); // no-op, must not panic

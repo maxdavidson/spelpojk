@@ -1,4 +1,4 @@
-use super::{CPU, Bus};
+use super::{Bus, CPU};
 
 impl CPU {
   pub(super) fn jump(&mut self, addr: u16) {

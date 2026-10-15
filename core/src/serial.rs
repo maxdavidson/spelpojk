@@ -65,7 +65,10 @@ mod tests {
 
   #[test]
   fn power_up_sc_has_unused_bits_set() {
-    assert_eq!(Serial::new_in_mode(crate::SystemMode::Dmg).read(0xFF02), 0x7E);
+    assert_eq!(
+      Serial::new_in_mode(crate::SystemMode::Dmg).read(0xFF02),
+      0x7E
+    );
     assert_eq!(
       Serial::new_in_mode(crate::SystemMode::Cgb).read(0xFF02),
       0x7F
@@ -232,11 +235,16 @@ impl Serial {
     if self.remaining == 0 {
       return;
     }
-    let shift = if mem.cgb() && self.sc & 0x02 != 0 { 4 } else { 9 };
+    let shift = if mem.cgb() && self.sc & 0x02 != 0 {
+      4
+    } else {
+      9
+    };
     // The edges land 2 T before the counter's own bit 8 falls (fitted:
     // Mooneye boot_sclk_align-dmgABCmgb with boot_div, and Gambatte serial).
     let start = u32::from(counter) + 2;
-    let edges = (((start + cycles.0) >> shift) - (start >> shift)).min(self.remaining);
+    let edges =
+      (((start + cycles.0) >> shift) - (start >> shift)).min(self.remaining);
     // Each edge shifts SB left, taking in a 1 from the line (no partner).
     for _ in 0..edges {
       self.sb = self.sb << 1 | 1;

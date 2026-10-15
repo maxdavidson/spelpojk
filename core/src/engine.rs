@@ -31,9 +31,9 @@ use crate::timer::Timer;
 use std::borrow::Cow;
 
 mod save;
-mod tick;
 #[cfg(test)]
 mod tests;
+mod tick;
 
 pub use save::{SaveState, SaveStateError};
 
@@ -143,8 +143,6 @@ impl Engine {
     self.cartridge.set_clock(clock);
   }
 
-
-
   pub fn take_serial(&mut self) -> Box<[u8]> {
     let mut out = Vec::new();
     self.serial.take_output_into(&mut out);
@@ -199,7 +197,6 @@ impl Engine {
   pub fn frames_completed(&self) -> u64 {
     self.ppu.vblanks()
   }
-
 
   /// Host input: press or release a joypad button.
   pub fn set_button_pressed(&mut self, button: Button, pressed: bool) {
@@ -274,7 +271,15 @@ impl Engine {
 /// at the same time.
 impl<'a> From<&'a mut Engine> for Bus<'a> {
   fn from(engine: &'a mut Engine) -> Self {
-    let Engine { joypad, apu, timer, serial, cartridge, mem, .. } = engine;
+    let Engine {
+      joypad,
+      apu,
+      timer,
+      serial,
+      cartridge,
+      mem,
+      ..
+    } = engine;
     Bus::new(joypad, apu, timer, serial, cartridge, mem)
   }
 }

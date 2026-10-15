@@ -54,5 +54,8 @@ pub const DMG_GRAY: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000];
 /// Returns `None` for a colour outside the ladder, which is itself a
 /// finding: the framebuffer should only ever hold one of the four.
 pub fn dmg_shade(pixel: u16) -> Option<u8> {
-  DMG_GRAY.iter().position(|&g| g == pixel).and_then(|i| u8::try_from(i).ok())
+  DMG_GRAY
+    .iter()
+    .position(|&g| g == pixel)
+    .and_then(|i| u8::try_from(i).ok())
 }

@@ -1,4 +1,4 @@
-use super::{CPU, Bus, Instruction, MCycles, Flags, Reg8, RotDir, CbOp};
+use super::{Bus, CPU, CbOp, Flags, Instruction, MCycles, Reg8, RotDir};
 
 impl CPU {
   // One arm per instruction. Kept as one table: the micro-op rewrite replaces it.

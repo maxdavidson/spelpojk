@@ -178,13 +178,20 @@ impl Mapper for Mbc1 {
     })
   }
 
-  fn check_state(&self, state: &super::MapperSaveState) -> Result<(), SaveStateError> {
+  fn check_state(
+    &self,
+    state: &super::MapperSaveState,
+  ) -> Result<(), SaveStateError> {
     if let super::MapperSaveState::Mbc1(s) = state {
       if s.low_bank > 0x1F {
-        return Err(SaveStateError::Invalid { field: "mbc1.low_bank" });
+        return Err(SaveStateError::Invalid {
+          field: "mbc1.low_bank",
+        });
       }
       if s.bank2 > 0x03 {
-        return Err(SaveStateError::Invalid { field: "mbc1.bank2" });
+        return Err(SaveStateError::Invalid {
+          field: "mbc1.bank2",
+        });
       }
     }
     Ok(())
@@ -395,7 +402,9 @@ mod tests {
     }
     assert!(matches!(
       Mbc1::default().check_state(&state),
-      Err(SaveStateError::Invalid { field: "mbc1.low_bank" })
+      Err(SaveStateError::Invalid {
+        field: "mbc1.low_bank"
+      })
     ));
   }
 }

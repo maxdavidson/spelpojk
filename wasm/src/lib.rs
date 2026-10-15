@@ -116,7 +116,8 @@ impl Engine {
   /// is off — the PPU neither renders nor publishes — so waiting for a frame
   /// would never return.
   pub fn tick_to_vblank(&mut self, max_cycles: u32) -> u32 {
-    u32::try_from(self.inner.tick_to_vblank(u64::from(max_cycles))).unwrap_or(u32::MAX)
+    u32::try_from(self.inner.tick_to_vblank(u64::from(max_cycles)))
+      .unwrap_or(u32::MAX)
   }
 
   /// Completed frames since power-on. Advancing by one means a whole new

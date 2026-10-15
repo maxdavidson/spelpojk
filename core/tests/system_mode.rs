@@ -10,27 +10,38 @@ fn mode_rom(cgb_flag: u8) -> Vec<u8> {
   rom[0x0143] = cgb_flag;
   rom[0x0147] = 0x00; // Mapper None
   rom[0x0148] = 0x00; // 2 banks (32 KiB)
-    support::fix_header_checksum(&mut rom);
+  support::fix_header_checksum(&mut rom);
   rom
 }
 
 #[test]
 fn auto_detects_mode_from_header() {
-  assert_eq!(Engine::new(mode_rom(0x00)).expect("valid ROM").mode(), SystemMode::Dmg);
-  assert_eq!(Engine::new(mode_rom(0x80)).expect("valid ROM").mode(), SystemMode::Cgb);
-  assert_eq!(Engine::new(mode_rom(0xC0)).expect("valid ROM").mode(), SystemMode::Cgb);
+  assert_eq!(
+    Engine::new(mode_rom(0x00)).expect("valid ROM").mode(),
+    SystemMode::Dmg
+  );
+  assert_eq!(
+    Engine::new(mode_rom(0x80)).expect("valid ROM").mode(),
+    SystemMode::Cgb
+  );
+  assert_eq!(
+    Engine::new(mode_rom(0xC0)).expect("valid ROM").mode(),
+    SystemMode::Cgb
+  );
 }
 
 #[test]
 fn override_selects_either_mode() {
   assert_eq!(
-    Engine::new_in_mode(mode_rom(0x00), SystemMode::Cgb).expect("valid ROM")
-    .mode(),
+    Engine::new_in_mode(mode_rom(0x00), SystemMode::Cgb)
+      .expect("valid ROM")
+      .mode(),
     SystemMode::Cgb
   );
   assert_eq!(
-    Engine::new_in_mode(mode_rom(0xC0), SystemMode::Dmg).expect("valid ROM")
-    .mode(),
+    Engine::new_in_mode(mode_rom(0xC0), SystemMode::Dmg)
+      .expect("valid ROM")
+      .mode(),
     SystemMode::Dmg
   );
 }
@@ -64,7 +75,8 @@ fn double_speed_doubles_execution_rate() {
   // (65538 master clocks), so measure both loops over the same window after
   // that.
   let mut normal = Engine::new(cgb_counter_rom(&[])).expect("valid ROM");
-  let mut double = Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE)).expect("valid ROM");
+  let mut double =
+    Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE)).expect("valid ROM");
   normal.tick_cycles(70_000);
   double.tick_cycles(70_000);
   let (n0, d0) = (normal.read(0xFF80), double.read(0xFF80));
@@ -74,7 +86,8 @@ fn double_speed_doubles_execution_rate() {
   let d_iters = double.read(0xFF80).wrapping_sub(d0);
   // Timer is on the CPU clock, so it must run twice as fast too.
   let mut n2 = Engine::new(cgb_counter_rom(&[])).expect("valid ROM");
-  let mut d2 = Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE)).expect("valid ROM");
+  let mut d2 =
+    Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE)).expect("valid ROM");
   n2.write(0xFF07, 0x04);
   d2.write(0xFF07, 0x04);
   n2.tick_cycles(4096);
@@ -97,7 +110,8 @@ fn double_speed_doubles_the_timer_rate() {
   const NO_SWITCH: &[u8] = &[];
 
   let mut normal = Engine::new(cgb_counter_rom(NO_SWITCH)).expect("valid ROM");
-  let mut double = Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE)).expect("valid ROM");
+  let mut double =
+    Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE)).expect("valid ROM");
   normal.tick_cycles(4096);
   double.tick_cycles(4096);
 

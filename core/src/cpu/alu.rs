@@ -1,4 +1,4 @@
-use super::{CPU, Flags, Alu, RotDir};
+use super::{Alu, CPU, Flags, RotDir};
 
 impl CPU {
   pub(super) fn alu_add(&mut self, v: u8) {

@@ -25,7 +25,7 @@ fn base_rom() -> Vec<u8> {
   let mut rom = vec![0u8; 32 * 1024];
   rom[0x0147] = 0x00; // Mapper None
   rom[0x0148] = 0x00; // 2 banks (32 KiB)
-    fix_header_checksum(&mut rom);
+  fix_header_checksum(&mut rom);
 
   // $91 = LCD on, unsigned tiles, BG map $9800, BG enabled. Everything else is
   // what a blank screen needs: no window, no sprites.

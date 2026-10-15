@@ -89,7 +89,9 @@ impl Cartridge {
 
   /// Whether the header declares battery-backed RAM.
   pub fn has_battery(&self) -> bool {
-    self.features().is_some_and(|f| f.contains(Features::BATTERY))
+    self
+      .features()
+      .is_some_and(|f| f.contains(Features::BATTERY))
   }
 
   pub fn read_rom(&self, address: u16) -> u8 {
@@ -183,7 +185,9 @@ impl Cartridge {
   /// Rumble motor state: true only on RUMBLE-header carts whose mapper
   /// currently drives the motor bit. Frontends decide what to do with it.
   pub fn rumble(&self) -> bool {
-    self.features().is_some_and(|f| f.contains(Features::RUMBLE))
+    self
+      .features()
+      .is_some_and(|f| f.contains(Features::RUMBLE))
       && self.mapper.rumble()
   }
 

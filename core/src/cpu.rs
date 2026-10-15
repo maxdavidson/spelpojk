@@ -28,10 +28,10 @@ mod flow;
 #[cfg(test)]
 mod interrupts;
 mod micro;
+mod regs;
 mod step;
 #[cfg(test)]
 mod step_tests;
-mod regs;
 #[cfg(test)]
 mod tests;
 

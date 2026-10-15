@@ -1,6 +1,6 @@
-use crate::engine::SaveStateError;
 use super::Mapper;
 use crate::cartridge::{FrozenClock, RealTimeClock};
+use crate::engine::SaveStateError;
 
 /// RTC register indices: seconds, minutes, hours, day-low, day-high.
 const RTC_SIZE: usize = 5;
@@ -263,7 +263,9 @@ impl Mapper for Mbc3 {
   fn rtc_footer(&self) -> Option<[u8; super::RTC_FOOTER_LEN]> {
     // The live registers are current as of `rtc_base_secs`, so that is the
     // timestamp: a load adds the time that passed since then.
-    let stamp = self.rtc_base_secs.unwrap_or_else(|| self.clock.current_seconds());
+    let stamp = self
+      .rtc_base_secs
+      .unwrap_or_else(|| self.clock.current_seconds());
     let mut out = [0u8; super::RTC_FOOTER_LEN];
     for (i, reg) in self.rtc.iter().chain(self.rtc_latched.iter()).enumerate() {
       out[i * 4..i * 4 + 4].copy_from_slice(&u32::from(*reg).to_le_bytes());
@@ -289,16 +291,24 @@ impl Mapper for Mbc3 {
     let stamp: [u8; 8] = footer[40..48].try_into().expect("8-byte stamp");
     // A stamp past u32 range (a corrupt or far-future file) is clamped; the
     // tick then sees the clock behind it and rebases.
-    self.rtc_base_secs = Some(u32::try_from(u64::from_le_bytes(stamp)).unwrap_or(u32::MAX));
+    self.rtc_base_secs =
+      Some(u32::try_from(u64::from_le_bytes(stamp)).unwrap_or(u32::MAX));
   }
 
-  fn check_state(&self, state: &super::MapperSaveState) -> Result<(), SaveStateError> {
+  fn check_state(
+    &self,
+    state: &super::MapperSaveState,
+  ) -> Result<(), SaveStateError> {
     // The RTC select indexes the latched registers as `reg - 0x08`, so
     // anything outside 0x08-0x0C would underflow or index out of bounds.
     if let super::MapperSaveState::Mbc3(s) = state
-      && s.rtc_select.is_some_and(|reg| !(0x08..=0x0C).contains(&reg))
+      && s
+        .rtc_select
+        .is_some_and(|reg| !(0x08..=0x0C).contains(&reg))
     {
-      return Err(SaveStateError::Invalid { field: "mbc3.rtc_select" });
+      return Err(SaveStateError::Invalid {
+        field: "mbc3.rtc_select",
+      });
     }
     Ok(())
   }
@@ -346,7 +356,12 @@ mod tests {
       panic!("MBC3 snapshot expected");
     };
     inner.rtc_select = Some(0x07);
-    assert!(matches!(m.check_state(&s), Err(SaveStateError::Invalid { field: "mbc3.rtc_select" })));
+    assert!(matches!(
+      m.check_state(&s),
+      Err(SaveStateError::Invalid {
+        field: "mbc3.rtc_select"
+      })
+    ));
   }
 
   /// A clock the test moves by hand, to drive the RTC through host time.

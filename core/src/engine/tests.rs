@@ -1,5 +1,5 @@
-use crate::test_support::fix_header_checksum;
 use super::*;
+use crate::test_support::fix_header_checksum;
 
 /// A ROM the header validator accepts: mapper None, 32 KiB, no battery,
 /// header checksum fixed up. Same shape the opcode-flag tests use.
@@ -9,7 +9,7 @@ fn test_rom() -> Vec<u8> {
   rom[0x0147] = 0x00; // Mapper None
   rom[0x0148] = 0x00; // 32 KiB
   rom[0x0149] = 0x00; // no cartridge RAM
-    fix_header_checksum(&mut rom);
+  fix_header_checksum(&mut rom);
   rom
 }
 
@@ -71,7 +71,11 @@ fn save_into_reuses_the_callers_capacity() {
   // shrinks.)
   emu.save_state().save_into(&mut buf).expect("encode");
   assert_eq!(buf.len(), len);
-  assert_eq!(buf.as_ptr(), ptr, "save_into reallocated the caller's buffer");
+  assert_eq!(
+    buf.as_ptr(),
+    ptr,
+    "save_into reallocated the caller's buffer"
+  );
 }
 
 /// The envelope is what stops a buffer from some other source (or a
@@ -125,7 +129,7 @@ fn the_hardware_mode_is_checked_on_restore() {
 
   let mut dmg_rom = test_rom();
   dmg_rom[0x0143] = 0x00; // DMG
-    fix_header_checksum(&mut dmg_rom);
+  fix_header_checksum(&mut dmg_rom);
   let mut dmg = Engine::new(dmg_rom).expect("valid ROM");
   assert_eq!(dmg.mode(), SystemMode::Dmg);
 

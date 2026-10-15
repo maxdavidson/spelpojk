@@ -26,5 +26,9 @@ fn undefined_opcode_hangs_the_cpu_through_interrupts() {
   emu.tick_cycles(3 * 70224);
   let r = emu.cpu_regs();
   assert_eq!(r.pc(), 0x106, "stopped just past the undefined opcode");
-  assert_eq!((r.b(), r.c()), (b, c), "neither the loop nor the handler ran");
+  assert_eq!(
+    (r.b(), r.c()),
+    (b, c),
+    "neither the loop nor the handler ran"
+  );
 }

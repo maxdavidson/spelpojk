@@ -149,7 +149,8 @@ impl Timer {
         // fall (Mooneye rapid_toggle). Not on CGB (Gambatte tima
         // tc0x_1stopstart_offset2).
         let bit = self.selected_bit();
-        let fell = self.counter.wrapping_sub(1) & bit != 0 && self.counter & bit == 0;
+        let fell =
+          self.counter.wrapping_sub(1) & bit != 0 && self.counter & bit == 0;
         if self.dmg && !was_enabled && self.tac & 0x04 != 0 && fell {
           self.increment_tima();
         }

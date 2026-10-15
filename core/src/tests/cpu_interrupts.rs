@@ -12,7 +12,11 @@ use crate::instr::{Alu, Cond, Instruction, Reg8, Reg16};
 
 /// Assemble a program into bytes.
 fn asm(program: &[Instruction]) -> Vec<u8> {
-  program.iter().copied().flat_map(Instruction::encoding).collect()
+  program
+    .iter()
+    .copied()
+    .flat_map(Instruction::encoding)
+    .collect()
 }
 
 /// 32 KiB zeroed ROM with a valid header (mapper None, matching size,
@@ -21,7 +25,7 @@ fn base_rom() -> Vec<u8> {
   let mut rom = vec![0u8; 32 * 1024];
   rom[0x0147] = 0x00; // Mapper None
   rom[0x0148] = 0x00; // 2 banks (32 KiB)
-    fix_header_checksum(&mut rom);
+  fix_header_checksum(&mut rom);
   rom
 }
 
@@ -201,7 +205,11 @@ fn halt_with_pending_ime1_dispatches_and_returns_to_halt() {
   let regs = emu.cpu_regs();
   assert!(regs.halt(), "HALT did not run again after the handler");
   assert_eq!(regs.pc(), 0x010B, "dispatch must return to HALT");
-  assert_eq!(emu.read(0xC001), 0x00, "nothing past HALT ran without a request");
+  assert_eq!(
+    emu.read(0xC001),
+    0x00,
+    "nothing past HALT ran without a request"
+  );
 }
 
 /// HALT with IME=0 wakes on (IE & IF) but must not service. The handler

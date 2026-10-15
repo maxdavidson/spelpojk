@@ -37,9 +37,8 @@ fn run_instruction(
     return (m_total, t_total);
   }
   loop {
-    let (m, done) = cpu.step_mcycle(&mut Bus::new(
-      joypad, apu, timer, serial, cartridge, mem,
-    ));
+    let (m, done) = cpu
+      .step_mcycle(&mut Bus::new(joypad, apu, timer, serial, cartridge, mem));
     if m > 0 {
       // Double speed halves the master clocks an M-cycle spans. The timer
       // and serial run on the CPU clock, which is what `cpu_scaled` gives.
@@ -80,9 +79,8 @@ impl Engine {
     let mut cycles_advanced = 0;
 
     while cycles_advanced < cycles_to_run {
-      let (_, t) = run_instruction(
-        cpu, joypad, apu, timer, serial, cartridge, mem, ppu,
-      );
+      let (_, t) =
+        run_instruction(cpu, joypad, apu, timer, serial, cartridge, mem, ppu);
       // HDMA HBlank pacing: drain one sixteen-byte block the PPU entered.
       // The engine does it, not the PPU, so the source may be ROM/SRAM
       // (the bus, which the PPU lacks). One block per detected HBlank.
@@ -122,7 +120,6 @@ impl Engine {
       ..
     } = self;
 
-
     let mut out = String::new();
 
     // Track (PC, SP) states to detect infinite loops.
@@ -160,9 +157,8 @@ impl Engine {
       }
 
       let ime_before = cpu.regs().ime();
-      let (m, _) = run_instruction(
-        cpu, joypad, apu, timer, serial, cartridge, mem, ppu,
-      );
+      let (m, _) =
+        run_instruction(cpu, joypad, apu, timer, serial, cartridge, mem, ppu);
 
       let after = cpu.regs();
       let pc_end = after.pc();
@@ -241,9 +237,8 @@ impl Engine {
     let target = ppu.vblanks().wrapping_add(1);
     let mut run = 0u64;
     while run < max_cycles {
-      let (_, t) = run_instruction(
-        cpu, joypad, apu, timer, serial, cartridge, mem, ppu,
-      );
+      let (_, t) =
+        run_instruction(cpu, joypad, apu, timer, serial, cartridge, mem, ppu);
       // Every CPU step costs at least one M-cycle, so `run` always grows and
       // the `max_cycles` bound terminates the loop, LCD on or off.
       debug_assert!(t > 0, "a CPU step must advance time");
@@ -282,8 +277,8 @@ fn drain_hdma_block(
     return;
   }
   for j in 0..16u16 {
-    let byte =
-      Bus::new(joypad, apu, timer, serial, cartridge, mem).read(src.wrapping_add(j));
+    let byte = Bus::new(joypad, apu, timer, serial, cartridge, mem)
+      .read(src.wrapping_add(j));
     mem.write(dst.wrapping_add(j), byte);
   }
   mem.add_dma_stall(1);

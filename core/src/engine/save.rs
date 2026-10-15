@@ -1,6 +1,5 @@
 use super::*;
 
-
 // ---------------------------------------------------------------------------
 // Save states
 // ---------------------------------------------------------------------------
@@ -94,7 +93,9 @@ pub enum SaveStateError {
     expected: SystemMode,
   },
   /// A field decoded but holds a value this engine cannot restore safely.
-  #[error("save state field `{field}` holds a value this engine cannot restore")]
+  #[error(
+    "save state field `{field}` holds a value this engine cannot restore"
+  )]
   Invalid {
     /// Name of the offending field, for diagnostics.
     field: &'static str,
@@ -199,7 +200,8 @@ impl SaveState {
     if declared != len {
       return Err(SaveStateError::LengthMismatch { declared, len });
     }
-    let (state, rest) = postcard::take_from_bytes::<Self>(&buf[ENVELOPE_LEN..])?;
+    let (state, rest) =
+      postcard::take_from_bytes::<Self>(&buf[ENVELOPE_LEN..])?;
     if !rest.is_empty() {
       return Err(SaveStateError::TrailingBytes { extra: rest.len() });
     }

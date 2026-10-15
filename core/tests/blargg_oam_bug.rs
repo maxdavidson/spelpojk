@@ -39,7 +39,8 @@ fn oam_bug_7_timing_effect() {
     include_bytes!("roms/blargg/oam_bug_singles/7-timing_effect.gb").to_vec();
   assert_eq!(&rom[TEXT_OUT..TEXT_OUT + 4], &[0xE5, 0xF5, 0xFA, 0x83]);
   rom[TEXT_OUT] = 0xC9; // RET
-  let mut emu = spelpojk::Engine::new_in_mode(rom, spelpojk::SystemMode::Dmg).unwrap();
+  let mut emu =
+    spelpojk::Engine::new_in_mode(rom, spelpojk::SystemMode::Dmg).unwrap();
   for _ in 0..common::ROM_BUDGET_CHUNKS {
     emu.tick_cycles(100_000);
     let signed = [emu.read(0xA001), emu.read(0xA002), emu.read(0xA003)];

@@ -13,7 +13,7 @@ fn rom(cgb_flag: u8) -> Vec<u8> {
   rom[0x0143] = cgb_flag; // 0x80 = CGB+DMG, 0x00 = DMG-only
   rom[0x0147] = 0x00; // Mapper None
   rom[0x0148] = 0x00; // 2 banks (32 KiB)
-    support::fix_header_checksum(&mut rom);
+  support::fix_header_checksum(&mut rom);
   rom
 }
 

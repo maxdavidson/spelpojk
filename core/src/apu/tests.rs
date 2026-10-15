@@ -1,11 +1,11 @@
-use crate::test_support::fix_header_checksum;
 use super::*;
-use crate::engine::SaveStateError;
 use crate::bus::Bus;
 use crate::cartridge::Cartridge;
+use crate::engine::SaveStateError;
 use crate::joypad::Joypad;
 use crate::memory::Memory;
 use crate::serial::Serial;
+use crate::test_support::fix_header_checksum;
 use crate::timer::Timer;
 
 fn test_cartridge() -> Cartridge {
@@ -13,7 +13,7 @@ fn test_cartridge() -> Cartridge {
   rom[0x0147] = 0x00;
   rom[0x0148] = 0x01;
   rom[0x0149] = 0x00;
-    fix_header_checksum(&mut rom);
+  fix_header_checksum(&mut rom);
   let static_rom: &'static [u8] = Box::leak(rom.into_boxed_slice());
   Cartridge::new(static_rom).expect("valid test ROM")
 }
@@ -328,15 +328,30 @@ fn check_snapshot_accepts_own_state_and_rejects_out_of_range_steps() {
 
   let mut bad = apu.snapshot();
   bad.sq_step = vec![9, 0].into_boxed_slice();
-  assert!(matches!(apu.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "apu.sq_step" })));
+  assert!(matches!(
+    apu.check_snapshot(&bad),
+    Err(SaveStateError::Invalid {
+      field: "apu.sq_step"
+    })
+  ));
 
   let mut bad = apu.snapshot();
   bad.wave_pos = 32;
-  assert!(matches!(apu.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "apu.wave_pos" })));
+  assert!(matches!(
+    apu.check_snapshot(&bad),
+    Err(SaveStateError::Invalid {
+      field: "apu.wave_pos"
+    })
+  ));
 
   let mut bad = apu.snapshot();
   bad.frame_step = 8;
-  assert!(matches!(apu.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "apu.frame_step" })));
+  assert!(matches!(
+    apu.check_snapshot(&bad),
+    Err(SaveStateError::Invalid {
+      field: "apu.frame_step"
+    })
+  ));
 }
 
 fn xorshift(state: &mut u64) -> u64 {
@@ -397,7 +412,11 @@ fn batched_synthesis_matches_per_cycle_reference() {
       assert_eq!(batched.res_acc, reference.res_acc);
       assert_eq!(
         (batched.mix_sum_l, batched.mix_sum_r, batched.mix_count),
-        (reference.mix_sum_l, reference.mix_sum_r, reference.mix_count),
+        (
+          reference.mix_sum_l,
+          reference.mix_sum_r,
+          reference.mix_count
+        ),
       );
       assert_eq!(batched.samples, reference.samples);
     }

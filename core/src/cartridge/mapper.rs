@@ -22,9 +22,9 @@ use none::NoneMapper;
 
 pub use mbc1::Mbc1SaveState;
 pub use mbc2::Mbc2SaveState;
+pub use mbc2::RAM_LEN as MBC2_RAM_LEN;
 pub use mbc3::Mbc3SaveState;
 pub use mbc5::Mbc5SaveState;
-pub use mbc2::RAM_LEN as MBC2_RAM_LEN;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapperType {
@@ -135,7 +135,10 @@ pub trait Mapper {
   /// Check a save state's registers before any are applied. Returns the
   /// offending field's name. Mappers whose registers index something must
   /// override this; the default accepts every value.
-  fn check_state(&self, _state: &MapperSaveState) -> Result<(), SaveStateError> {
+  fn check_state(
+    &self,
+    _state: &MapperSaveState,
+  ) -> Result<(), SaveStateError> {
     Ok(())
   }
 }
@@ -170,7 +173,10 @@ impl AnyMapper {
   }
 
   /// Creates a mapper instance for the given mapper type.
-  pub fn new(mapper_type: MapperType, rom: &[u8]) -> Result<AnyMapper, MapperError> {
+  pub fn new(
+    mapper_type: MapperType,
+    rom: &[u8],
+  ) -> Result<AnyMapper, MapperError> {
     match mapper_type {
       MapperType::None => Ok(NoneMapper.into()),
       MapperType::MBC1 => Ok(Mbc1::new(rom).into()),

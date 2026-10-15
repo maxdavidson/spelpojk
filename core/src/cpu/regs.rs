@@ -1,6 +1,6 @@
 #[cfg(test)]
 use super::Bus;
-use super::{CPU, Reg8, Reg16, Flags};
+use super::{CPU, Flags, Reg8, Reg16};
 
 impl CPU {
   /// 16-bit pair views. Byte order is explicit, not host-dependent:

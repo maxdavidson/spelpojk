@@ -40,7 +40,8 @@ fn cgb_acid2_matches_reference() {
 
   // CGB-only ROM; be explicit so a future auto-detect change cannot
   // silently boot it as DMG.
-  let mut emu = spelpojk::Engine::new_in_mode(rom, SystemMode::Cgb).expect("cgb-acid2 must build");
+  let mut emu = spelpojk::Engine::new_in_mode(rom, SystemMode::Cgb)
+    .expect("cgb-acid2 must build");
 
   for _ in 0..WARMUP_FRAMES {
     emu.tick_cycles(FRAME_CYCLES);
@@ -51,7 +52,9 @@ fn cgb_acid2_matches_reference() {
   assert_eq!(fb.len(), expected.len() / 2, "framebuffer size");
 
   let want: Vec<u16> = expected
-    .as_chunks::<2>().0.iter()
+    .as_chunks::<2>()
+    .0
+    .iter()
     .map(|c| u16::from_le_bytes([c[0], c[1]]))
     .collect();
 

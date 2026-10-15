@@ -151,7 +151,11 @@ impl CPU {
         // An instruction that ends with IME set and a request pending is
         // followed by dispatch, which starts only now. That is what gives EI
         // its one-instruction delay.
-        if !f.dispatching && !self.locked && self.ime && bus.irq_pending_untraced() {
+        if !f.dispatching
+          && !self.locked
+          && self.ime
+          && bus.irq_pending_untraced()
+        {
           f = table_frame(DISPATCH, true);
           continue;
         }
@@ -174,9 +178,8 @@ impl CPU {
         MicroOp::Internal => {
           // INC rr and DEC rr put the register on the address bus during their
           // idle M-cycle (the IDU). That is an OAM bug trigger (Pan Docs).
-          let inc_dec_rr = f.cb.is_none()
-            && f.op < 0x40
-            && matches!(f.op & 0x0F, 0x03 | 0x0B);
+          let inc_dec_rr =
+            f.cb.is_none() && f.op < 0x40 && matches!(f.op & 0x0F, 0x03 | 0x0B);
           if inc_dec_rr {
             let rr = match f.op >> 4 {
               0 => self.bc(),
@@ -189,7 +192,9 @@ impl CPU {
           // PUSH, CALL and RST spend an idle M-cycle with SP on the bus, before
           // their pushes.
           let stack_idle = f.cb.is_none()
-            && (f.op & 0xCF == 0xC5 || f.op & 0xC7 == 0xC7 || matches!(f.op, 0xC4 | 0xCC | 0xCD | 0xD4 | 0xDC));
+            && (f.op & 0xCF == 0xC5
+              || f.op & 0xC7 == 0xC7
+              || matches!(f.op, 0xC4 | 0xCC | 0xCD | 0xD4 | 0xDC));
           if stack_idle {
             oam_touch(bus, self.sp, true);
           }

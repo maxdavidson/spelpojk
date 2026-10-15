@@ -132,11 +132,16 @@ impl Mapper for Mbc5 {
     })
   }
 
-  fn check_state(&self, state: &super::MapperSaveState) -> Result<(), SaveStateError> {
+  fn check_state(
+    &self,
+    state: &super::MapperSaveState,
+  ) -> Result<(), SaveStateError> {
     if let super::MapperSaveState::Mbc5(s) = state
       && s.ram_bank > 0x0F
     {
-      return Err(SaveStateError::Invalid { field: "mbc5.ram_bank" });
+      return Err(SaveStateError::Invalid {
+        field: "mbc5.ram_bank",
+      });
     }
     Ok(())
   }
@@ -253,7 +258,9 @@ mod tests {
     }
     assert!(matches!(
       Mbc5::default().check_state(&state),
-      Err(SaveStateError::Invalid { field: "mbc5.ram_bank" })
+      Err(SaveStateError::Invalid {
+        field: "mbc5.ram_bank"
+      })
     ));
   }
 }

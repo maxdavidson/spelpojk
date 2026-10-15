@@ -32,7 +32,8 @@ fn dmg_acid2_matches_reference() {
 
   // DMG-only ROM (header says so); run it in DMG mode whatever the
   // auto-detect decides.
-  let mut emu = spelpojk::Engine::new_in_mode(rom, spelpojk::SystemMode::Dmg).expect("dmg-acid2 must build");
+  let mut emu = spelpojk::Engine::new_in_mode(rom, spelpojk::SystemMode::Dmg)
+    .expect("dmg-acid2 must build");
 
   for _ in 0..WARMUP_FRAMES {
     emu.tick_cycles(FRAME_CYCLES);
@@ -46,9 +47,11 @@ fn dmg_acid2_matches_reference() {
     .iter()
     .enumerate()
     .filter_map(|(i, &px)| {
-      let want =
-        u8::try_from(u16::from_le_bytes([expected[i * 2], expected[i * 2 + 1]]))
-          .expect("expected shade index fits a byte");
+      let want = u8::try_from(u16::from_le_bytes([
+        expected[i * 2],
+        expected[i * 2 + 1],
+      ]))
+      .expect("expected shade index fits a byte");
       match dmg_shade(px) {
         Some(got) if got == want => None,
         Some(got) => Some((

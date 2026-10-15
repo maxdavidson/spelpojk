@@ -547,14 +547,23 @@ impl APU {
   /// per-channel arrays must match this APU's sizes, and the step counters
   /// must be in range: the channel code adds to them as `u8`s and indexes
   /// with them. Returns the offending field's name.
-  pub(crate) fn check_snapshot(&self, state: &ApuSaveState) -> Result<(), SaveStateError> {
+  pub(crate) fn check_snapshot(
+    &self,
+    state: &ApuSaveState,
+  ) -> Result<(), SaveStateError> {
     let sizes = [
       ("apu.regs", state.regs.len() == self.regs.len()),
       ("apu.len", state.len.len() == self.len.len()),
-      ("apu.len_enabled", state.len_enabled.len() == self.len_enabled.len()),
+      (
+        "apu.len_enabled",
+        state.len_enabled.len() == self.len_enabled.len(),
+      ),
       ("apu.chan_on", state.chan_on.len() == self.chan_on.len()),
       ("apu.env_vol", state.env_vol.len() == self.env_vol.len()),
-      ("apu.env_timer", state.env_timer.len() == self.env_timer.len()),
+      (
+        "apu.env_timer",
+        state.env_timer.len() == self.env_timer.len(),
+      ),
       ("apu.sq_step", state.sq_step.len() == self.sq_step.len()),
       ("apu.sq_timer", state.sq_timer.len() == self.sq_timer.len()),
     ];
@@ -562,13 +571,19 @@ impl APU {
       return Err(SaveStateError::Invalid { field });
     }
     if state.frame_step >= 8 {
-      return Err(SaveStateError::Invalid { field: "apu.frame_step" });
+      return Err(SaveStateError::Invalid {
+        field: "apu.frame_step",
+      });
     }
     if state.wave_pos >= 32 {
-      return Err(SaveStateError::Invalid { field: "apu.wave_pos" });
+      return Err(SaveStateError::Invalid {
+        field: "apu.wave_pos",
+      });
     }
     if state.sq_step.iter().any(|&step| step >= 8) {
-      return Err(SaveStateError::Invalid { field: "apu.sq_step" });
+      return Err(SaveStateError::Invalid {
+        field: "apu.sq_step",
+      });
     }
     Ok(())
   }

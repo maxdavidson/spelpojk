@@ -155,7 +155,6 @@ impl Bus<'_> {
     self.mem.perform_speed_switch() != before
   }
 
-
   /// DIV reset, applied at STOP (see `Timer::reset_div`).
   pub(crate) fn reset_div(&mut self) {
     self.timer.reset_div();
@@ -350,7 +349,9 @@ impl Bus<'_> {
       // the bus at the same time, and the two AND together (Gambatte oamdma
       // srcC000 busypush).
       let byte = match self.mem.take_oam_dma_bus() {
-        Some(cpu) if source >= 0xC000 && !self.mem.cgb() => cpu & self.read_device(source),
+        Some(cpu) if source >= 0xC000 && !self.mem.cgb() => {
+          cpu & self.read_device(source)
+        }
         Some(cpu) => cpu,
         None => self.dma_source_byte(source),
       };
@@ -381,7 +382,9 @@ impl Bus<'_> {
         self
           .mem
           .oam_dma_reading()
-          .map_or(self.mem.oam_dma_last(), |source| self.dma_source_byte(source)),
+          .map_or(self.mem.oam_dma_last(), |source| {
+            self.dma_source_byte(source)
+          }),
       )
     } else {
       None
@@ -421,8 +424,16 @@ impl Bus<'_> {
   /// $D000-$DFFF come from bank 0 and writes at $C000-$CFFF land in the
   /// switchable bank (Gambatte oamdma busypopDFFF, busypushC001).
   fn dma_wram_address(&self, address: u16, write: bool) -> u16 {
-    let range = if write { 0xC000..=0xCFFF } else { 0xD000..=0xDFFF };
-    if self.mem.cgb() && self.mem.oam_dma_active() && self.dma_bus() == 0 && range.contains(&address) {
+    let range = if write {
+      0xC000..=0xCFFF
+    } else {
+      0xD000..=0xDFFF
+    };
+    if self.mem.cgb()
+      && self.mem.oam_dma_active()
+      && self.dma_bus() == 0
+      && range.contains(&address)
+    {
       address ^ 0x1000
     } else {
       address
@@ -441,7 +452,11 @@ impl Bus<'_> {
 
   /// What the DMA reads at `source`: on CGB nothing answers from $E000 up.
   fn dma_source_byte(&self, source: u16) -> u8 {
-    if self.mem.cgb() && source >= 0xE000 { 0xFF } else { self.read_device(source) }
+    if self.mem.cgb() && source >= 0xE000 {
+      0xFF
+    } else {
+      self.read_device(source)
+    }
   }
 
   fn write_dropped(&self, address: u16) -> bool {

@@ -1,5 +1,5 @@
-use crate::engine::SaveStateError;
 use crate::SystemMode;
+use crate::engine::SaveStateError;
 /// Plain memory: VRAM, WRAM, OAM, HRAM, miscellaneous I/O, and the
 /// interrupt registers.
 ///
@@ -296,13 +296,15 @@ impl Memory {
     let cur = usize::from(row) * 8;
     let prev = cur - 8;
     let pp = cur - 16;
-    let word = |oam: &[u8; 160], at: usize| u16::from_be_bytes([oam[at], oam[at + 1]]);
+    let word =
+      |oam: &[u8; 160], at: usize| u16::from_be_bytes([oam[at], oam[at + 1]]);
     let x = word(&self.oam, pp);
     let a = word(&self.oam, cur);
     let b = word(&self.oam, prev);
     let d = word(&self.oam, prev + 4);
     let new_prev0 = (b & (x | a | d)) | (x & a & d);
-    let mut row_prev: [u16; 4] = std::array::from_fn(|k| word(&self.oam, prev + 2 * k));
+    let mut row_prev: [u16; 4] =
+      std::array::from_fn(|k| word(&self.oam, prev + 2 * k));
     row_prev[0] = new_prev0;
     for base in [pp, cur] {
       for (k, value) in row_prev.iter().enumerate() {
@@ -326,7 +328,8 @@ impl Memory {
     }
     let cur = usize::from(row) * 8;
     let prev = cur - 8;
-    let word = |oam: &[u8; 160], at: usize| u16::from_be_bytes([oam[at], oam[at + 1]]);
+    let word =
+      |oam: &[u8; 160], at: usize| u16::from_be_bytes([oam[at], oam[at + 1]]);
     let p: [u16; 4] = std::array::from_fn(|k| word(&self.oam, prev + 2 * k));
     let c: [u16; 4] = std::array::from_fn(|k| word(&self.oam, cur + 2 * k));
     let w0 = if write {
@@ -372,7 +375,8 @@ impl Memory {
         at += 4;
       }
     }
-    const REGISTERED: [u8; 8] = [0x3C, 0x42, 0xB9, 0xA5, 0xB9, 0xA5, 0x42, 0x3C];
+    const REGISTERED: [u8; 8] =
+      [0x3C, 0x42, 0xB9, 0xA5, 0xB9, 0xA5, 0x42, 0x3C];
     for (row, &bits) in REGISTERED.iter().enumerate() {
       vram[0x0190 + row * 2] = bits;
     }
@@ -466,7 +470,8 @@ impl Memory {
   /// $E000 and up from WRAM, $2000 lower, OAM and I/O included (Mooneye
   /// oam_dma/sources-GS).
   fn oam_dma_source(&self) -> u16 {
-    let source = (u16::from(self.oam_dma.page) << 8) | u16::from(self.oam_dma.next);
+    let source =
+      (u16::from(self.oam_dma.page) << 8) | u16::from(self.oam_dma.next);
     if self.mode == SystemMode::Dmg && source >= 0xE000 {
       source - 0x2000
     } else {
@@ -485,7 +490,8 @@ impl Memory {
   /// The address the transfer reads in the current M-cycle, if it copies a
   /// byte in it.
   pub(crate) fn oam_dma_reading(&self) -> Option<u16> {
-    (self.oam_dma.active && self.oam_dma.delay == 0).then(|| self.oam_dma_source())
+    (self.oam_dma.active && self.oam_dma.delay == 0)
+      .then(|| self.oam_dma_source())
   }
 
   pub(crate) fn oam_dma_record(&mut self, byte: u8) {
@@ -1078,35 +1084,54 @@ impl Memory {
   /// Check a snapshot against this memory before any of it is applied:
   /// every block must be the size this memory allocates, and the bank
   /// selects must be in range. Returns the offending field's name.
-  pub(crate) fn check_snapshot(&self, state: &MemorySaveState) -> Result<(), SaveStateError> {
+  pub(crate) fn check_snapshot(
+    &self,
+    state: &MemorySaveState,
+  ) -> Result<(), SaveStateError> {
     if state.vram.len() != 2 * 0x2000 {
-      return Err(SaveStateError::Invalid { field: "memory.vram" });
+      return Err(SaveStateError::Invalid {
+        field: "memory.vram",
+      });
     }
     if state.wram.len() != 8 * 0x1000 {
-      return Err(SaveStateError::Invalid { field: "memory.wram" });
+      return Err(SaveStateError::Invalid {
+        field: "memory.wram",
+      });
     }
     if state.pal_bg.len() != self.pal_bg.len() {
-      return Err(SaveStateError::Invalid { field: "memory.pal_bg" });
+      return Err(SaveStateError::Invalid {
+        field: "memory.pal_bg",
+      });
     }
     if state.pal_obj.len() != self.pal_obj.len() {
-      return Err(SaveStateError::Invalid { field: "memory.pal_obj" });
+      return Err(SaveStateError::Invalid {
+        field: "memory.pal_obj",
+      });
     }
     if state.oam.len() != self.oam.len() {
-      return Err(SaveStateError::Invalid { field: "memory.oam" });
+      return Err(SaveStateError::Invalid {
+        field: "memory.oam",
+      });
     }
     if state.io.len() != self.io.len() {
       return Err(SaveStateError::Invalid { field: "memory.io" });
     }
     if state.hram.len() != self.hram.len() {
-      return Err(SaveStateError::Invalid { field: "memory.hram" });
+      return Err(SaveStateError::Invalid {
+        field: "memory.hram",
+      });
     }
     if state.oam_dma.next > 160 {
-      return Err(SaveStateError::Invalid { field: "memory.oam_dma" });
+      return Err(SaveStateError::Invalid {
+        field: "memory.oam_dma",
+      });
     }
     // SVBK selects WRAM banks 1-7 (`value & 0x07`), so 0 is the only other
     // legal value below 8.
     if state.svbk > 7 {
-      return Err(SaveStateError::Invalid { field: "memory.svbk" });
+      return Err(SaveStateError::Invalid {
+        field: "memory.svbk",
+      });
     }
     Ok(())
   }
@@ -1188,11 +1213,21 @@ mod tests {
 
     let mut bad = mem.snapshot();
     bad.svbk = 8;
-    assert!(matches!(mem.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "memory.svbk" })));
+    assert!(matches!(
+      mem.check_snapshot(&bad),
+      Err(SaveStateError::Invalid {
+        field: "memory.svbk"
+      })
+    ));
 
     let mut bad = mem.snapshot();
     bad.pal_bg = vec![0; 3].into_boxed_slice();
-    assert!(matches!(mem.check_snapshot(&bad), Err(SaveStateError::Invalid { field: "memory.pal_bg" })));
+    assert!(matches!(
+      mem.check_snapshot(&bad),
+      Err(SaveStateError::Invalid {
+        field: "memory.pal_bg"
+      })
+    ));
   }
 
   #[test]
@@ -1443,7 +1478,16 @@ pub struct MemorySaveState {
 
 /// Which CPU accesses the PPU blocks. Reads and writes are locked over
 /// slightly different dots (Mooneye `lcdon_timing` and `lcdon_write_timing`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+  Clone,
+  Copy,
+  Debug,
+  Default,
+  PartialEq,
+  Eq,
+  serde::Serialize,
+  serde::Deserialize,
+)]
 pub(crate) struct PpuLocks {
   pub oam_read: bool,
   pub oam_write: bool,

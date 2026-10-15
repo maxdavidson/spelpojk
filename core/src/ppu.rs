@@ -245,7 +245,11 @@ impl PPU {
 
     // Publish LY (0xFF44) so the ROM can poll it for VBL sync. Line 153
     // reads 0 after its first M-cycle (the LY=153 quirk).
-    let ly_reg = if ly == 153 && self.scanline_cycles >= 4 { 0 } else { ly };
+    let ly_reg = if ly == 153 && self.scanline_cycles >= 4 {
+      0
+    } else {
+      ly
+    };
     mem.write(reg::LY, ly_reg);
 
     // STAT (0xFF41) mode machine: 456 dots a line. Visible lines: mode 2
@@ -301,12 +305,23 @@ impl PPU {
     // The STAT mode-1 source starts 4 dots into line 144, after the VBlank
     // interrupt (Mooneye intr_1_2_timing with line 0's late mode-2 edge).
     let vbl_irq = in_vbl && !(self.line == 144 && dot < 4);
-    let raw_mode = if vbl_irq { 1 } else if in_vbl { 0 } else if dot < 80 { 2 } else if dot < end { 3 } else { 0 };
+    let raw_mode = if vbl_irq {
+      1
+    } else if in_vbl {
+      0
+    } else if dot < 80 {
+      2
+    } else if dot < end {
+      3
+    } else {
+      0
+    };
     let lyc_irq = compared(dot) == Some(lyc);
     // Line 0's mode-2 interrupt comes 4 dots late (SameBoy display.c: the
     // OAM interrupt is early on every line but 0).
     let mode2_start = if self.line == 0 { 4 } else { 0 };
-    let mode2_edge = (mode2_start..80).contains(&dot) && self.line <= 144 && !first;
+    let mode2_edge =
+      (mode2_start..80).contains(&dot) && self.line <= 144 && !first;
     let cond = (lyc_irq && (stat & 0x40 != 0))
       || (mode2_edge && (stat & 0x20 != 0))
       || (raw_mode == 0 && (stat & 0x08 != 0))
@@ -314,7 +329,8 @@ impl PPU {
     // The DMG STAT write bug: a STAT write sets every source for a moment,
     // so HBlank, VBlank or LY=LYC raise the interrupt whatever their enable
     // bits (SameBoy `GB_CONFLICT_STAT_DMG`).
-    let glitch = mem.take_stat_write_glitch() && (lyc_irq || raw_mode == 0 || raw_mode == 1);
+    let glitch = mem.take_stat_write_glitch()
+      && (lyc_irq || raw_mode == 0 || raw_mode == 1);
     if (cond || glitch) && !self.stat_irq_line {
       mem.request_interrupt(Interrupts::STAT);
     }
@@ -373,7 +389,14 @@ impl PPU {
       if dot == 84 {
         self.mode3 = Some(fifo::Mode3::new(&self.line_objects(lcdc, mem), mem));
       }
-      let Self { mode3, framebuffer, window_y, wy_triggered, line, .. } = self;
+      let Self {
+        mode3,
+        framebuffer,
+        window_y,
+        wy_triggered,
+        line,
+        ..
+      } = self;
       if let Some(m3) = mode3 {
         if !m3.done || m3.colouring() {
           let row = usize::from(*line) * Framebuffer::WIDTH;
@@ -412,9 +435,18 @@ impl PPU {
 
   /// The OAM scan's result: up to ten objects on this line, in OAM order.
   fn line_objects(&self, lcdc: Lcdc, mem: &Memory) -> Vec<u8> {
-    let height: u8 = if lcdc.contains(Lcdc::TALL_SPRITES) { 16 } else { 8 };
+    let height: u8 = if lcdc.contains(Lcdc::TALL_SPRITES) {
+      16
+    } else {
+      8
+    };
     (0..40u8)
-      .filter(|&i| self.line.wrapping_sub(mem.sprite(usize::from(i)).0.wrapping_sub(16)) < height)
+      .filter(|&i| {
+        self
+          .line
+          .wrapping_sub(mem.sprite(usize::from(i)).0.wrapping_sub(16))
+          < height
+      })
       .take(10)
       .collect()
   }
@@ -453,15 +485,22 @@ impl PPU {
   /// Check a snapshot against this PPU before any of it is applied: the
   /// line counters must be in range, and the buffers must be the sizes this
   /// PPU allocates. Returns the offending field's name.
-  pub(crate) fn check_snapshot(&self, state: &PpuSaveState) -> Result<(), SaveStateError> {
+  pub(crate) fn check_snapshot(
+    &self,
+    state: &PpuSaveState,
+  ) -> Result<(), SaveStateError> {
     if state.line >= LINES_PER_FRAME {
       return Err(SaveStateError::Invalid { field: "ppu.line" });
     }
     if state.scanline_cycles >= CYCLES_PER_SCANLINE {
-      return Err(SaveStateError::Invalid { field: "ppu.scanline_cycles" });
+      return Err(SaveStateError::Invalid {
+        field: "ppu.scanline_cycles",
+      });
     }
     if state.framebuffer.len() != self.framebuffer.front.len() {
-      return Err(SaveStateError::Invalid { field: "ppu.framebuffer" });
+      return Err(SaveStateError::Invalid {
+        field: "ppu.framebuffer",
+      });
     }
     if state.back.len() != self.framebuffer.back.len() {
       return Err(SaveStateError::Invalid { field: "ppu.back" });
