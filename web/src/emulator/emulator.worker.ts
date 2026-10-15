@@ -37,6 +37,8 @@ let engine: Engine | null = null;
 let renderer: FrameRenderer | null = null;
 let ring: AudioRing | null = null;
 let port: MessagePort | null = null;
+/** No worklet on the page: samples are posted to it instead. */
+let pageAudio = false;
 const pacer = new Pacer();
 const pixels = new Uint16Array(SCREEN_WIDTH * SCREEN_HEIGHT);
 /** Scratch for the core's samples: at most one ring's worth per call. */
@@ -74,6 +76,13 @@ function present(): void {
   renderer.draw(pixels);
 }
 
+/** Convert the core's interleaved i16 samples to f32 into `samplesF32`. */
+function convertInterleaved(frames: number): void {
+  for (let i = 0; i < frames * 2; i += 1) {
+    samplesF32[i] = (samplesI16[i] ?? 0) * I16_TO_F32;
+  }
+}
+
 /** Move what the core has mixed since the last call to the audio transport. */
 function pumpAudio(): void {
   if (!engine || engine.audio_frames_available() === 0) return;
@@ -81,9 +90,7 @@ function pumpAudio(): void {
   if (written === 0) return;
   engine.consume_audio(written);
   if (ring) {
-    for (let i = 0; i < written * 2; i += 1) {
-      samplesF32[i] = (samplesI16[i] ?? 0) * I16_TO_F32;
-    }
+    convertInterleaved(written);
     ring.push(samplesF32, written);
   } else if (port) {
     // A fresh packet each time: the port takes it by transfer, so nothing is
@@ -93,6 +100,10 @@ function pumpAudio(): void {
       packet[i] = (samplesI16[i] ?? 0) * I16_TO_F32;
     }
     port.postMessage({ samples: packet }, [packet.buffer]);
+  } else if (pageAudio) {
+    convertInterleaved(written);
+    const packet = samplesF32.slice(0, written * 2);
+    post({ type: "audio", samples: packet }, [packet.buffer]);
   }
 }
 
@@ -164,8 +175,10 @@ function init(canvas: OffscreenCanvas, audio: AudioEndpoint): void {
   renderer = new FrameRenderer(canvas);
   if (audio.kind === "sab") {
     ring = new AudioRing(audio.ring);
-  } else {
+  } else if (audio.kind === "port") {
     port = audio.port;
+  } else {
+    pageAudio = true;
   }
 }
 

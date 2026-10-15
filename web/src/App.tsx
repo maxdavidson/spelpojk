@@ -169,10 +169,13 @@ export function App() {
             setTitle(null);
             return;
           }
-          host = Emulator.connect(canvas, endpoint, (message) => {
-            setError(message);
-            setStatus("error");
-            setTitle(null);
+          host = Emulator.connect(canvas, endpoint, {
+            onError: (message) => {
+              setError(message);
+              setStatus("error");
+              setTitle(null);
+            },
+            onAudio: (samples) => audio.feed(samples),
           });
           hostRef.current = host;
         }

@@ -1,37 +1,42 @@
 /**
- * Audio output: one AudioContext and one AudioWorkletNode, fed by the emulator
- * worker.
+ * Audio output: one AudioContext, fed by the emulator worker.
  *
- * The worker needs a way to reach the worklet, and the controller picks one
- * once per context:
- *  - a SharedArrayBuffer ring, when the page is cross-origin isolated. Nothing
- *    on the main thread is in the path, so a long task cannot starve the speaker.
- *  - the node's own MessagePort, when SharedArrayBuffer is not available. The
- *    worker takes the port by transfer and posts packets to it. The browser
- *    routes those messages through the audio stack, which a main-thread stall
- *    delays, so this path needs the longer prebuffer.
- *
- * There is no ScriptProcessorNode fallback: it runs on the main thread, so the
- * worker could not feed it. AudioWorklet is required.
+ * There are three routes from the worker to the speaker. The controller picks
+ * one once per context:
+ *  - a SharedArrayBuffer ring read by an AudioWorklet, on a secure page that can
+ *    share memory. Nothing on the main thread is in the path, so a long task
+ *    cannot starve the speaker.
+ *  - the AudioWorklet node's own MessagePort, on a secure page without shared
+ *    memory. The worker takes the port by transfer and posts packets to it. The
+ *    browser routes those messages through the audio stack, which a main-thread
+ *    stall delays, so this route needs the longer prebuffer.
+ *  - a ScriptProcessorNode, when there is no AudioWorklet: an insecure origin,
+ *    or a browser without one. The worker posts packets to the page, which
+ *    feeds the node. The node runs on the main thread, so it stutters under
+ *    load, and it is deprecated. It is the only route an insecure origin has.
  *
  * On iOS the context must start inside a user gesture, and an `await` ends the
  * gesture, so `resume` starts the context before its first await.
  */
 import workletUrl from "../audio/worklet.ts?worker&url";
 import {
+  PAGE_BUFFER_FRAMES,
   PORT_PREBUFFER_FRAMES,
   RING_PREBUFFER_FRAMES,
   SAMPLE_RATE,
 } from "../audio/constants";
-import { createAudioRing } from "../audio/ring";
+import {
+  AudioRing,
+  createPageAudioRing,
+  createSharedAudioRing,
+} from "../audio/ring";
 import type { AudioEndpoint } from "./protocol";
 
 /**
  * Whether the worker and the worklet can share memory. SharedArrayBuffer needs
  * a secure context, and the browser exposes it only when the page is also
  * cross-origin isolated, so the constructor's presence is the test that
- * matters. Insecure pages take the port path, though AudioWorklet itself needs
- * a secure context; see `resume`.
+ * matters.
  */
 function canShareMemory(): boolean {
   return window.isSecureContext && typeof SharedArrayBuffer !== "undefined";
@@ -41,6 +46,9 @@ export class AudioController {
   private context: AudioContext | null = null;
   private gain: GainNode | null = null;
   private node: AudioWorkletNode | null = null;
+  private script: ScriptProcessorNode | null = null;
+  /** The ring the ScriptProcessor route drains. */
+  private pageRing: AudioRing | null = null;
   private endpoint: AudioEndpoint | null = null;
   private mutedValue = false;
 
@@ -60,13 +68,6 @@ export class AudioController {
         .webkitAudioContext;
     if (!Ctor) throw new Error("This browser has no Web Audio support");
     const context = new Ctor({ sampleRate: SAMPLE_RATE });
-    if (!context.audioWorklet) {
-      throw new Error(
-        window.isSecureContext
-          ? "This browser has no AudioWorklet support"
-          : "Audio needs a secure context: serve the page over HTTPS or from localhost",
-      );
-    }
     const gain = context.createGain();
     gain.gain.value = this.mutedValue ? 0 : 1;
     gain.connect(context.destination);
@@ -76,11 +77,33 @@ export class AudioController {
     // Started before the first await: iOS honours the start only inside the
     // gesture's own handler.
     const starting = context.resume();
-    await context.audioWorklet.addModule(workletUrl);
+
+    // AudioWorklet exists only in a secure context. A worklet that is present
+    // but cannot load (a blocked module URL, say) falls back the same way, with
+    // a warning, rather than stopping the game.
+    const worklet = window.isSecureContext ? context.audioWorklet : undefined;
+    let loaded = false;
+    if (worklet) {
+      try {
+        await worklet.addModule(workletUrl);
+        loaded = true;
+      } catch (error) {
+        console.warn("audio worklet unavailable, using ScriptProcessor", error);
+      }
+    }
     // dispose() may have run while the module was loading.
     if (this.context !== context) return;
 
-    const ring = canShareMemory() ? createAudioRing() : null;
+    if (loaded) {
+      this.startWorklet(context, gain);
+    } else {
+      this.startScriptProcessor(context, gain);
+    }
+    await starting;
+  }
+
+  private startWorklet(context: AudioContext, gain: GainNode): void {
+    const ring = canShareMemory() ? createSharedAudioRing() : null;
     const node = new AudioWorkletNode(context, "emulator-audio", {
       outputChannelCount: [2],
       processorOptions: {
@@ -93,7 +116,34 @@ export class AudioController {
     this.endpoint = ring
       ? { kind: "sab", ring }
       : { kind: "port", port: node.port };
-    await starting;
+  }
+
+  private startScriptProcessor(context: AudioContext, gain: GainNode): void {
+    const ring = new AudioRing(createPageAudioRing());
+    const script = context.createScriptProcessor(PAGE_BUFFER_FRAMES, 0, 2);
+    script.onaudioprocess = (event) => {
+      const out = event.outputBuffer;
+      const left = out.getChannelData(0);
+      const right = out.getChannelData(1);
+      const got = ring.pull(left, right);
+      if (got < left.length) {
+        left.fill(0, got);
+        right.fill(0, got);
+        ring.reportUnderrun(left.length - got);
+      }
+    };
+    script.connect(gain);
+    this.script = script;
+    this.pageRing = ring;
+    this.endpoint = { kind: "page" };
+  }
+
+  /**
+   * Samples from the worker, on the `page` route. Interleaved stereo. Ignored
+   * on the other routes, which have no page ring.
+   */
+  feed(samples: Float32Array): void {
+    this.pageRing?.push(samples, samples.length / 2);
   }
 
   /**
@@ -136,6 +186,12 @@ export class AudioController {
     this.endpoint = null;
     this.node?.disconnect();
     this.node = null;
+    if (this.script) {
+      this.script.onaudioprocess = null;
+      this.script.disconnect();
+      this.script = null;
+    }
+    this.pageRing = null;
     this.gain?.disconnect();
     this.gain = null;
     await context?.close();

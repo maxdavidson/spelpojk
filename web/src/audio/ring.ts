@@ -20,16 +20,26 @@ const UNDERRUN_BLOCKS = 2;
 const SILENT_FRAMES = 3;
 const OVERFLOW_FRAMES = 4;
 
-/** A ring sized for `RING_FRAMES` stereo frames. */
-export function createAudioRing(): SharedArrayBuffer {
-  return new SharedArrayBuffer(HEADER_WORDS * 4 + RING_FRAMES * 2 * 4);
+const RING_BYTES = HEADER_WORDS * 4 + RING_FRAMES * 2 * 4;
+
+/** A ring in shared memory, for the worker and the worklet. */
+export function createSharedAudioRing(): SharedArrayBuffer {
+  return new SharedArrayBuffer(RING_BYTES);
+}
+
+/**
+ * A ring on the page, for the ScriptProcessor route. Nothing else reads it, so
+ * it needs no shared memory.
+ */
+export function createPageAudioRing(): ArrayBuffer {
+  return new ArrayBuffer(RING_BYTES);
 }
 
 export class AudioRing {
   private readonly head: Uint32Array;
   private readonly data: Float32Array;
 
-  constructor(buffer: SharedArrayBuffer) {
+  constructor(buffer: ArrayBufferLike) {
     this.head = new Uint32Array(buffer, 0, HEADER_WORDS);
     this.data = new Float32Array(buffer, HEADER_WORDS * 4, RING_FRAMES * 2);
   }

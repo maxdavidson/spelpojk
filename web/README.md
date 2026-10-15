@@ -60,13 +60,15 @@ a second) and runs exactly that many, carrying the remainder forward. Speed
 is then right at any refresh rate. The loop runs in the emulator worker, on
 its own `requestAnimationFrame`.
 
-**Audio transport.** The worker hands samples to the AudioWorklet over a
-SharedArrayBuffer ring when the page is cross-origin isolated, which the
-Vite dev and preview servers and the deployment must provide with
-`Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: require-corp`. Without isolation, the worker
-posts packets to the worklet's own MessagePort instead. That path runs
-through the browser's audio stack, so it needs a longer prebuffer.
+**Audio routes.** The worker hands samples to the AudioWorklet over a
+SharedArrayBuffer ring when the page is a secure context that can share memory.
+That needs cross-origin isolation, which the Vite servers and the deployment
+must provide with `Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`. Without shared memory, the worker
+posts packets to the worklet's own MessagePort, which runs through the browser's
+audio stack and needs a longer prebuffer. With no AudioWorklet at all, as on an
+insecure origin, the worker posts packets to the page, which plays them through
+a ScriptProcessorNode on the main thread. That route stutters under load.
 
 **Saves.** Battery RAM is written to IndexedDB, beside the ROM it belongs
 to, every 30 seconds while it changes and when the page is hidden.

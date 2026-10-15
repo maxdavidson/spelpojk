@@ -31,3 +31,10 @@ export const RING_PREBUFFER_FRAMES = 1024;
  * longest stall the page is likely to see: 4096 frames is about 93 ms.
  */
 export const PORT_PREBUFFER_FRAMES = 4096;
+
+/**
+ * The ScriptProcessorNode buffer size, for the page route used when there is no
+ * AudioWorklet (an insecure origin). 4096 frames is about 93 ms at 44.1 kHz,
+ * and the node runs on the main thread, so this route has the most latency.
+ */
+export const PAGE_BUFFER_FRAMES = 4096;

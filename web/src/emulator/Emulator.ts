@@ -16,6 +16,14 @@ import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
 
 export type EmulatorStatus = "idle" | "running" | "paused" | "error";
 
+/** What the page does with messages from the worker. */
+export interface EmulatorHandlers {
+  /** The emulator failed while running. */
+  onError(message: string): void;
+  /** Samples for the `page` audio route. The other routes never call it. */
+  onAudio(samples: Float32Array): void;
+}
+
 interface Pending {
   resolve: (reply: WorkerMessage) => void;
   reject: (error: Error) => void;
@@ -23,7 +31,7 @@ interface Pending {
 
 export class Emulator {
   private readonly worker: Worker;
-  private readonly onError: (message: string) => void;
+  private readonly handlers: EmulatorHandlers;
   private readonly pending = new Map<number, Pending>();
   private nextId = 1;
   private framesValue = 0;
@@ -31,9 +39,9 @@ export class Emulator {
   private rumbleValue = false;
   private statusValue: EmulatorStatus = "idle";
 
-  private constructor(worker: Worker, onError: (message: string) => void) {
+  private constructor(worker: Worker, handlers: EmulatorHandlers) {
     this.worker = worker;
-    this.onError = onError;
+    this.handlers = handlers;
     this.worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
       this.receive(event.data);
     };
@@ -46,13 +54,11 @@ export class Emulator {
    * Start the worker, and give it the canvas and the audio endpoint. A canvas
    * can be transferred only once, so connect at most once per canvas element.
    * Throws if the canvas cannot be transferred.
-   *
-   * @param onError Called with a message when the emulator fails while running.
    */
   static connect(
     canvas: HTMLCanvasElement,
     audio: AudioEndpoint,
-    onError: (message: string) => void,
+    handlers: EmulatorHandlers,
   ): Emulator {
     const offscreen = canvas.transferControlToOffscreen();
     const worker = new Worker(
@@ -61,7 +67,7 @@ export class Emulator {
         type: "module",
       },
     );
-    const emulator = new Emulator(worker, onError);
+    const emulator = new Emulator(worker, handlers);
     const transfer: Transferable[] = [offscreen];
     if (audio.kind === "port") transfer.push(audio.port);
     emulator.send({ type: "init", canvas: offscreen, audio }, transfer);
@@ -165,6 +171,9 @@ export class Emulator {
         this.writesValue = message.batteryWrites;
         this.rumbleValue = message.rumble;
         return;
+      case "audio":
+        this.handlers.onAudio(message.samples);
+        return;
       case "loaded":
       case "battery":
         this.settle(message.id, message, null);
@@ -200,6 +209,6 @@ export class Emulator {
       request.reject(new Error(message));
     }
     this.pending.clear();
-    this.onError(message);
+    this.handlers.onError(message);
   }
 }

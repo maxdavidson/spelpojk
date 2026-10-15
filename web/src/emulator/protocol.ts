@@ -17,10 +17,14 @@ import type { ButtonMask } from "./buttons";
  * - `port`: the worklet node's own MessagePort, transferred to the worker. The
  *   worker posts sample packets to it. Used when SharedArrayBuffer is not
  *   available.
+ * - `page`: no worklet at all (an insecure origin, or a browser without
+ *   AudioWorklet). The worker posts sample packets to the page, which plays
+ *   them through a ScriptProcessorNode.
  */
 export type AudioEndpoint =
   | { kind: "sab"; ring: SharedArrayBuffer }
-  | { kind: "port"; port: MessagePort };
+  | { kind: "port"; port: MessagePort }
+  | { kind: "page" };
 
 /** Page to worker. */
 export type HostMessage =
@@ -44,6 +48,8 @@ export type WorkerMessage =
   | { type: "battery"; id: number; bytes: Uint8Array }
   /** A reply to a request (`id` set), or a failure with no request behind it. */
   | { type: "error"; id: number | null; message: string }
+  /** Interleaved stereo samples. Sent only on the `page` route. */
+  | { type: "audio"; samples: Float32Array }
   /** Sent after every presented frame and after state changes. */
   | {
       type: "state";
