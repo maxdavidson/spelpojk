@@ -15,7 +15,7 @@ fn test_cartridge() -> Cartridge {
   rom[0x0149] = 0x00;
     fix_header_checksum(&mut rom);
   let static_rom: &'static [u8] = Box::leak(rom.into_boxed_slice());
-  Cartridge::try_new(static_rom).expect("valid test ROM")
+  Cartridge::new(static_rom).expect("valid test ROM")
 }
 
 /// Owned devices for a bus-level test.

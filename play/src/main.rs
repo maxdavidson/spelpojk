@@ -6,6 +6,7 @@
 //! Audio plays while running and mutes while paused. Battery saves every 30 s
 //! while cartridge RAM changes, and on exit.
 
+use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use spelpojk::Button;
@@ -52,6 +53,12 @@ fn game_button(key: PhysicalKey) -> Option<Button> {
     PhysicalKey::Code(WKey::Space) => Some(Button::Select),
     _ => None,
   }
+}
+
+/// Report a failure the frontend cannot run without, and quit.
+fn exit_on_error(elwt: &ActiveEventLoop, err: &dyn std::fmt::Display) {
+  eprintln!("error: {err}");
+  elwt.exit();
 }
 
 struct App {
@@ -121,19 +128,14 @@ impl ApplicationHandler for App {
     if self.window.is_some() {
       return;
     }
-    let window = std::sync::Arc::new(
-      elwt
-        .create_window(
-          Window::default_attributes()
-            .with_title("spelpojk")
-            .with_inner_size(winit::dpi::LogicalSize::new(
-              video::WIDTH * video::SCALE,
-              video::HEIGHT * video::SCALE,
-            )),
-        )
-        .expect("failed to open window"),
-    );
-    let (pixels, mode) = video::build_pixels(&window);
+    let window = match video::build_window(elwt, "spelpojk") {
+      Ok(window) => window,
+      Err(e) => return exit_on_error(elwt, &e),
+    };
+    let (pixels, mode) = match video::build_pixels(&window) {
+      Ok(built) => built,
+      Err(e) => return exit_on_error(elwt, &e),
+    };
     eprintln!("video: {mode} present");
     self.pixels = Some(pixels);
     self.window = Some(window);
@@ -270,17 +272,25 @@ impl ApplicationHandler for App {
   }
 }
 
-fn main() {
-  let rom_path = std::env::args()
-    .nth(1)
-    .unwrap_or_else(|| panic!("Usage: play <rom>"));
+fn main() -> ExitCode {
+  match run() {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(e) => {
+      eprintln!("error: {e}");
+      ExitCode::FAILURE
+    }
+  }
+}
 
-  let emu = platform::boot(&rom_path);
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+  let rom_path = std::env::args().nth(1).ok_or("usage: play <rom>")?;
+
+  let emu = platform::boot(&rom_path)?;
   let battery_flushed = emu.battery_writes();
   let mut app = App {
     emu,
     rom_path,
-    audio: AudioOut::try_new(),
+    audio: AudioOut::new(),
     window: None,
     pixels: None,
     held: [false; 8],
@@ -295,8 +305,6 @@ fn main() {
   if app.audio.is_none() {
     eprintln!("(no audio output device; running silent)");
   }
-  EventLoop::new()
-    .expect("event loop must start")
-    .run_app(&mut app)
-    .expect("event loop must run");
+  EventLoop::new()?.run_app(&mut app)?;
+  Ok(())
 }

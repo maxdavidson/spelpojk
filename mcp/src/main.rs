@@ -867,7 +867,7 @@ impl GameBot {
     let bytes =
       std::fs::read(&p.rom).map_err(|e| err(format!("read {}: {e}", p.rom)))?;
     let size = bytes.len() as u64;
-    let mut engine = Engine::try_new(bytes.clone())
+    let mut engine = Engine::new(bytes.clone())
       .map_err(|e| err(format!("invalid ROM: {e}")))?;
 
     // Resume the scope's battery file if it exists, as the desktop player
@@ -882,7 +882,7 @@ impl GameBot {
 
     // Read the header before moving the engine in, so the title/CGB flags
     // are reported from this ROM even after reset.
-    let header = engine.header();
+    let header = engine.header().map_err(err)?;
     let title = header.title().map(ToString::to_string).unwrap_or_default();
     let cgb = format!("{:?}", header.cgb());
     let mapper = format!("{:?}", header.mapper_type().map_err(err)?);
@@ -928,7 +928,7 @@ impl GameBot {
       // Persist the run being replaced first, so a reset cannot lose its
       // last state.
       autosave(s)?;
-      s.engine = Engine::try_new(s.rom.clone())
+      s.engine = Engine::new(s.rom.clone())
         .map_err(|e| err(format!("invalid ROM on reset: {e}")))?;
       s.battery_flushed = s.engine.battery_writes();
       Ok(Json(engine_info(s)))
@@ -1362,7 +1362,7 @@ mod tests {
     let rom = rom_with_header(0x03, 0x02);
     std::fs::write(&rom_path, &rom).expect("write ROM");
     let mut s = Session {
-      engine: Engine::try_new(rom.clone()).expect("valid test ROM"),
+      engine: Engine::new(rom.clone()).expect("valid test ROM"),
       rom,
       rom_path: rom_path.clone(),
       scope: "agent".to_string(),
@@ -1387,7 +1387,7 @@ mod tests {
   fn session() -> Session {
     let rom = test_rom();
     Session {
-      engine: Engine::try_new(rom.clone()).expect("valid test ROM"),
+      engine: Engine::new(rom.clone()).expect("valid test ROM"),
       rom,
       rom_path: PathBuf::new(),
       scope: "agent".to_string(),
@@ -1452,7 +1452,7 @@ mod tests {
       .install(
         "t",
         Session {
-          engine: Engine::try_new(rom.clone()).expect("valid test ROM"),
+          engine: Engine::new(rom.clone()).expect("valid test ROM"),
           rom,
           rom_path: rom_path.clone(),
           scope: "agent".to_string(),
@@ -1636,7 +1636,7 @@ mod tests {
 
   #[test]
   fn a_run_counts_frames_and_says_why_it_ended() {
-    let mut engine = Engine::try_new(test_rom()).expect("valid test ROM");
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
     let schedule = plan(&[
       vec![tap(ButtonName::A, 3)],
       vec![wait(1), tap(ButtonName::B, 2)],
@@ -1649,11 +1649,11 @@ mod tests {
 
   #[test]
   fn until_pc_stops_at_the_first_frame_boundary_that_matches() {
-    let mut probe = Engine::try_new(test_rom()).expect("valid test ROM");
+    let mut probe = Engine::new(test_rom()).expect("valid test ROM");
     run_one_frame(&mut probe);
     let pc = probe.cpu_regs().pc();
 
-    let mut engine = Engine::try_new(test_rom()).expect("valid test ROM");
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
     let schedule = plan(&[vec![wait(50)]]).expect("valid");
     let run = run_plan(&mut engine, &schedule, Some(Until::Pc { pc }), None)
       .expect("runs");

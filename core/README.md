@@ -26,8 +26,8 @@ injected trait, so the same core runs natively, in wasm, and headless.
 use spelpojk::{Button, Engine};
 
 let rom = std::fs::read("game.gb")?;
-// The ROM header picks DMG or CGB; `Engine::try_new_in_mode` forces one.
-let mut emu = Engine::try_new(rom)?;
+// The ROM header picks DMG or CGB; `Engine::new_in_mode` forces one.
+let mut emu = Engine::new(rom)?;
 
 loop {
   emu.set_button_pressed(Button::A, true);

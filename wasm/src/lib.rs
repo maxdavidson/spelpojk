@@ -2,8 +2,8 @@
 //!
 //! Design notes for the JS side:
 //! - The core is panic-free across this API: construction validates the
-//!   ROM header and returns a [`WasmError`] (an `Error` in JS) instead of
-//!   panicking.
+//!   ROM header and throws an `Error` (carrying the core's
+//!   [`spelpojk::EngineError`] message) instead of panicking.
 //! - Video is BGR555 words; use [`Engine::copy_completed_frame_bgr555`] into a
 //!   `Uint16Array` over wasm memory, or [`Engine::completed_frame_rgba`] for a
 //!   freshly allocated RGBA copy.
@@ -65,32 +65,18 @@ pub struct Engine {
   inner: spelpojk::Engine,
 }
 
-/// Errors from the wasm API. JavaScript receives them as an `Error` whose
-/// message is the `Display` text.
-#[derive(Debug, thiserror::Error)]
-pub enum WasmError {
-  /// The ROM is not a bootable Game Boy image.
-  #[error(transparent)]
-  Rom(#[from] spelpojk::CartridgeError),
-}
-
-impl From<WasmError> for JsValue {
-  fn from(err: WasmError) -> Self {
-    JsError::new(&err.to_string()).into()
-  }
-}
-
 #[wasm_bindgen]
 impl Engine {
   /// Build from raw ROM bytes.
   ///
   /// # Errors
   ///
-  /// Returns [`WasmError::Rom`] when the ROM is not a bootable Game Boy
-  /// image.
+  /// Throws an `Error` carrying the core's [`spelpojk::EngineError`] message
+  /// when the ROM is not a bootable Game Boy image.
   #[wasm_bindgen(constructor)]
-  pub fn new(rom: &[u8]) -> Result<Engine, WasmError> {
-    let mut inner = spelpojk::Engine::try_new(rom.to_vec())?;
+  pub fn new(rom: &[u8]) -> Result<Engine, JsError> {
+    let mut inner = spelpojk::Engine::new(rom.to_vec())
+      .map_err(|e| JsError::new(&e.to_string()))?;
     inner.set_clock(Box::new(JsClock));
     Ok(Self { inner })
   }

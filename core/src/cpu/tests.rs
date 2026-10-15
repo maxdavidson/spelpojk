@@ -30,7 +30,7 @@ mod stop_speed {
       Box::leak(Box::new(Timer::new_in_mode(SystemMode::Cgb))),
       Box::leak(Box::new(Serial::new_in_mode(crate::SystemMode::Dmg))),
       Box::leak(Box::new(
-        Cartridge::try_new(static_rom).expect("valid test ROM"),
+        Cartridge::new(static_rom).expect("valid test ROM"),
       )),
       mem,
     )
@@ -146,7 +146,7 @@ mod halt_bug {
   fn run_step(code: &[u8], bugged: bool) -> (CPU, Vec<u16>) {
     let mut rom = vec![0u8; 32 * 1024];
     fix_header_checksum(&mut rom);
-    let mut cartridge = Cartridge::try_new(rom).expect("valid test ROM");
+    let mut cartridge = Cartridge::new(rom).expect("valid test ROM");
     let mut joypad = Joypad::new();
     let mut apu = APU::new(SystemMode::Dmg);
     let mut timer = Timer::new_in_mode(SystemMode::Dmg);

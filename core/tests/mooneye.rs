@@ -31,8 +31,8 @@ enum Outcome {
 
 fn run(rom: &'static [u8], mode: Option<SystemMode>) -> Outcome {
   let built = match mode {
-    Some(mode) => Engine::try_new_in_mode(rom, mode),
-    None => Engine::try_new(rom),
+    Some(mode) => Engine::new_in_mode(rom, mode),
+    None => Engine::new(rom),
   };
   let mut emu = match built {
     Ok(emu) => emu,

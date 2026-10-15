@@ -20,11 +20,11 @@ fn run_into_transfer(emu: &mut Engine) {
 
 #[test]
 fn a_save_taken_mid_transfer_resumes_identically() {
-  let mut reference = Engine::try_new(ROM).expect("valid ROM");
+  let mut reference = Engine::new(ROM).expect("valid ROM");
   run_into_transfer(&mut reference);
   let state = reference.save_state();
 
-  let mut resumed = Engine::try_new(ROM).expect("valid ROM");
+  let mut resumed = Engine::new(ROM).expect("valid ROM");
   resumed.load_state(state).expect("same ROM and mapper");
 
   reference.tick_cycles(300_000);

@@ -25,23 +25,20 @@ pub const FRAME_PERIOD: Duration = Duration::from_nanos(16_742_706);
 
 /// Build the window (owned, so `pixels` can borrow it for its lifetime).
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics if the OS refuses to create the window.
+/// Returns the OS error when it refuses to create the window.
 pub fn build_window(
   elwt: &winit::event_loop::ActiveEventLoop,
   title: &str,
-) -> Arc<Window> {
+) -> Result<Arc<Window>, winit::error::OsError> {
   use winit::dpi::LogicalSize;
-  Arc::new(
-    elwt
-      .create_window(
-        Window::default_attributes()
-          .with_title(title)
-          .with_inner_size(LogicalSize::new(WIDTH * SCALE, HEIGHT * SCALE)),
-      )
-      .expect("failed to open window"),
-  )
+  let window = elwt.create_window(
+    Window::default_attributes()
+      .with_title(title)
+      .with_inner_size(LogicalSize::new(WIDTH * SCALE, HEIGHT * SCALE)),
+  )?;
+  Ok(Arc::new(window))
 }
 
 /// Build the pixel surface. `AutoVsync` (Fifo) by default: present
@@ -51,12 +48,13 @@ pub fn build_window(
 /// name for logging; `present_mode()` is read back because pixels
 /// degrades unsupported modes.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics if the pixel surface cannot be created on this window.
+/// Returns the pixels error when the pixel surface cannot be created on this
+/// window.
 pub fn build_pixels(
   window: &Arc<Window>,
-) -> (pixels::Pixels<'static>, &'static str) {
+) -> Result<(pixels::Pixels<'static>, &'static str), pixels::Error> {
   use pixels::wgpu::PresentMode;
   let size = window.inner_size();
   let pixels = pixels::PixelsBuilder::new(WIDTH, HEIGHT, {
@@ -67,10 +65,9 @@ pub fn build_pixels(
     )
   })
   .present_mode(PresentMode::AutoVsync)
-  .build()
-  .expect("pixel surface must build");
+  .build()?;
   let mode = present_name(pixels.present_mode());
-  (pixels, mode)
+  Ok((pixels, mode))
 }
 
 /// Human-readable present-mode name for logging.

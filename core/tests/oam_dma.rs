@@ -20,7 +20,7 @@ fn base_rom() -> Vec<u8> {
 
 /// An engine for `rom`, its CPU spinning in HRAM.
 fn engine(rom: Vec<u8>) -> Engine {
-  let mut emu = Engine::try_new(rom).expect("valid ROM");
+  let mut emu = Engine::new(rom).expect("valid ROM");
   emu.write(0xFF80, 0x18); // jr -2
   emu.write(0xFF81, 0xFE);
   // Run the jump, so the CPU is in HRAM before any transfer starts.

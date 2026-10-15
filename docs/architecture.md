@@ -244,8 +244,8 @@ appended in the VBA/BGB layout, travels as bytes.
 There is no boot ROM. The engine starts at `$0100` in the state the boot
 ROM leaves: CPU registers, I/O registers, the APU powered on, DIV's counter
 at `$ABCF` on DMG, and on DMG the Nintendo logo and (R) tiles in VRAM.
-`Engine::try_new` picks `SystemMode` from the header's CGB flag;
-`Engine::try_new_in_mode` forces one. CGB running a DMG cartridge in
+`Engine::new` picks `SystemMode` from the header's CGB flag;
+`Engine::new_in_mode` forces one. CGB running a DMG cartridge in
 compatibility mode is not modelled.
 
 ## 10. Save states

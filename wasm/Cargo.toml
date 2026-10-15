@@ -15,7 +15,6 @@ doctest = false
 workspace = true
 
 [dependencies]
-thiserror = "2.0.9"
 spelpojk = { path = "../core" }
 wasm-bindgen = "0.2"
 # `Date::now()`: the MBC3 real-time clock reads the browser's wall clock

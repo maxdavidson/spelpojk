@@ -1,7 +1,7 @@
 //! Blargg CGB sound (APU) tests (`cgb_sound`).
 //!
 //! Each of the 12 sub-test ROMs is its own `#[test]` so they run in parallel.
-//! The ROMs carry the CGB-required header flag, so `Engine::try_new` boots them in
+//! The ROMs carry the CGB-required header flag, so `Engine::new` boots them in
 //! CGB mode; they report via cartridge RAM ($A000 status / $A004 text), the
 //! same channel the `dmg_sound` singles use.
 

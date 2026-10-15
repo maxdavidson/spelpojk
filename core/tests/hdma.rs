@@ -19,7 +19,7 @@ fn cgb_rom() -> Vec<u8> {
 
 /// Force CGB mode regardless of the header flag.
 fn cgb() -> Engine {
-  Engine::try_new_in_mode(cgb_rom(), SystemMode::Cgb).expect("valid CGB ROM")
+  Engine::new_in_mode(cgb_rom(), SystemMode::Cgb).expect("valid CGB ROM")
 }
 
 /// Write `len` bytes starting at `addr`, byte `i` = `base + i`.
@@ -99,7 +99,7 @@ fn gdma_reads_from_rom() {
   for i in 0..32u8 {
     rom[0x0200 + usize::from(i)] = 0x30u8.wrapping_add(i);
   }
-  let mut emu = Engine::try_new_in_mode(rom, SystemMode::Cgb).expect("valid CGB ROM");
+  let mut emu = Engine::new_in_mode(rom, SystemMode::Cgb).expect("valid CGB ROM");
   set_src(&mut emu, 0x0200);
   set_dst(&mut emu, 0x8000);
   emu.write(0xFF55, 1); // 2 blocks
@@ -123,7 +123,7 @@ fn gdma_destination_low_bits_are_cleared() {
 /// return $FF.
 #[test]
 fn dmg_ignores_hdma_registers() {
-  let mut emu = Engine::try_new_in_mode(cgb_rom(), SystemMode::Dmg).expect("valid ROM");
+  let mut emu = Engine::new_in_mode(cgb_rom(), SystemMode::Dmg).expect("valid ROM");
   emu.write(0xFF51, 0xC0);
   emu.write(0xFF52, 0x00);
   emu.write(0xFF53, 0x80);

@@ -93,7 +93,7 @@ impl<'a> CartridgeHeader<'a> {
   /// - Buffer is at least 0x150 bytes
   /// - Header checksum is correct
   /// - Buffer size matches declared ROM size
-  pub fn try_new(rom: &'a [u8]) -> Result<Self, HeaderError> {
+  pub fn new(rom: &'a [u8]) -> Result<Self, HeaderError> {
     // Validate minimum buffer size
     if rom.len() < 0x150 {
       return Err(HeaderError::BufferTooSmall { size: rom.len() });
@@ -122,11 +122,6 @@ impl<'a> CartridgeHeader<'a> {
     }
 
     Ok(header)
-  }
-
-  /// Parses and validates a cartridge header from ROM bytes, panicking on error.
-  pub fn new(rom: &'a [u8]) -> Self {
-    Self::try_new(rom).expect("Failed to parse cartridge header")
   }
 
   /// Returns the game title.

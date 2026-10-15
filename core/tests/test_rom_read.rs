@@ -4,7 +4,7 @@ fn test_rom_read() {
     env!("CARGO_MANIFEST_DIR"),
     "/tests/roms/blargg/cpu_instrs_individual/02-interrupts.gb"
   ));
-  let mut emu = spelpojk::Engine::try_new(ROM.to_vec()).expect("valid ROM");
+  let mut emu = spelpojk::Engine::new(ROM.to_vec()).expect("valid ROM");
   let b0 = emu.read(0x0000);
   let b1 = emu.read(0x4000);
   let b2 = emu.read(0x4001);

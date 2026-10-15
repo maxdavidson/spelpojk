@@ -39,8 +39,6 @@ mod tests;
 
 pub use cartridge::{CartridgeError, ColorGameBoy, MapperState, RealTimeClock};
 pub use cpu::CpuRegs;
-pub use engine::{
-  Engine, SaveState, SaveStateError, SystemMode,
-};
+pub use engine::{Engine, EngineError, SaveState, SaveStateError, SystemMode};
 pub use joypad::Button;
 pub use ppu::DMG_GRAY;

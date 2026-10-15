@@ -16,20 +16,20 @@ fn mode_rom(cgb_flag: u8) -> Vec<u8> {
 
 #[test]
 fn auto_detects_mode_from_header() {
-  assert_eq!(Engine::try_new(mode_rom(0x00)).expect("valid ROM").mode(), SystemMode::Dmg);
-  assert_eq!(Engine::try_new(mode_rom(0x80)).expect("valid ROM").mode(), SystemMode::Cgb);
-  assert_eq!(Engine::try_new(mode_rom(0xC0)).expect("valid ROM").mode(), SystemMode::Cgb);
+  assert_eq!(Engine::new(mode_rom(0x00)).expect("valid ROM").mode(), SystemMode::Dmg);
+  assert_eq!(Engine::new(mode_rom(0x80)).expect("valid ROM").mode(), SystemMode::Cgb);
+  assert_eq!(Engine::new(mode_rom(0xC0)).expect("valid ROM").mode(), SystemMode::Cgb);
 }
 
 #[test]
 fn override_selects_either_mode() {
   assert_eq!(
-    Engine::try_new_in_mode(mode_rom(0x00), SystemMode::Cgb).expect("valid ROM")
+    Engine::new_in_mode(mode_rom(0x00), SystemMode::Cgb).expect("valid ROM")
     .mode(),
     SystemMode::Cgb
   );
   assert_eq!(
-    Engine::try_new_in_mode(mode_rom(0xC0), SystemMode::Dmg).expect("valid ROM")
+    Engine::new_in_mode(mode_rom(0xC0), SystemMode::Dmg).expect("valid ROM")
     .mode(),
     SystemMode::Dmg
   );
@@ -63,8 +63,8 @@ fn double_speed_doubles_execution_rate() {
   // Each loop iteration is 6 M-cycles (`INC (HL)` + `JR -3`). The switch holds the CPU in HALT for 32769 M-cycles at double speed
   // (65538 master clocks), so measure both loops over the same window after
   // that.
-  let mut normal = Engine::try_new(cgb_counter_rom(&[])).expect("valid ROM");
-  let mut double = Engine::try_new(cgb_counter_rom(SWITCH_TO_DOUBLE)).expect("valid ROM");
+  let mut normal = Engine::new(cgb_counter_rom(&[])).expect("valid ROM");
+  let mut double = Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE)).expect("valid ROM");
   normal.tick_cycles(70_000);
   double.tick_cycles(70_000);
   let (n0, d0) = (normal.read(0xFF80), double.read(0xFF80));
@@ -73,8 +73,8 @@ fn double_speed_doubles_execution_rate() {
   let n_iters = normal.read(0xFF80).wrapping_sub(n0);
   let d_iters = double.read(0xFF80).wrapping_sub(d0);
   // Timer is on the CPU clock, so it must run twice as fast too.
-  let mut n2 = Engine::try_new(cgb_counter_rom(&[])).expect("valid ROM");
-  let mut d2 = Engine::try_new(cgb_counter_rom(SWITCH_TO_DOUBLE)).expect("valid ROM");
+  let mut n2 = Engine::new(cgb_counter_rom(&[])).expect("valid ROM");
+  let mut d2 = Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE)).expect("valid ROM");
   n2.write(0xFF07, 0x04);
   d2.write(0xFF07, 0x04);
   n2.tick_cycles(4096);
@@ -96,8 +96,8 @@ fn double_speed_doubles_the_timer_rate() {
   // (no speed switch) for exactly 4096 master clocks, then compare DIV.
   const NO_SWITCH: &[u8] = &[];
 
-  let mut normal = Engine::try_new(cgb_counter_rom(NO_SWITCH)).expect("valid ROM");
-  let mut double = Engine::try_new(cgb_counter_rom(SWITCH_TO_DOUBLE)).expect("valid ROM");
+  let mut normal = Engine::new(cgb_counter_rom(NO_SWITCH)).expect("valid ROM");
+  let mut double = Engine::new(cgb_counter_rom(SWITCH_TO_DOUBLE)).expect("valid ROM");
   normal.tick_cycles(4096);
   double.tick_cycles(4096);
 

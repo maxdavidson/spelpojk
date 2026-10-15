@@ -64,7 +64,7 @@ fn next_frame(state: &mut AudioState) -> [f32; 2] {
 }
 
 impl AudioOut {
-  pub fn try_new() -> Option<Self> {
+  pub fn new() -> Option<Self> {
     let device = cpal::default_host().default_output_device()?;
     let supported = match device.default_output_config() {
       Ok(c) => c,

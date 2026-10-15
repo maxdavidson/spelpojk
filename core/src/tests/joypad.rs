@@ -62,7 +62,7 @@ fn select_read_matrix() {
       I::Jr(-2),
     ]),
   );
-  let mut emu = Engine::try_new(rom).expect("valid ROM");
+  let mut emu = Engine::new(rom).expect("valid ROM");
   emu.set_button_pressed(Button::Right, true);
   emu.set_button_pressed(Button::A, true);
   run(&mut emu, 2);
@@ -105,7 +105,7 @@ fn press_services_joypad_interrupt() {
       I::Jr(-2),
     ]),
   );
-  let mut emu = Engine::try_new(rom).expect("valid ROM");
+  let mut emu = Engine::new(rom).expect("valid ROM");
   run(&mut emu, 1); // prologue runs, CPU halts (nothing pending yet)
   emu.set_button_pressed(Button::A, true);
   run(&mut emu, 2);
@@ -143,7 +143,7 @@ fn release_is_silent() {
       I::Jr(-2),
     ]),
   );
-  let mut emu = Engine::try_new(rom).expect("valid ROM");
+  let mut emu = Engine::new(rom).expect("valid ROM");
   run(&mut emu, 1); // ROM reaches wait_press
   emu.set_button_pressed(Button::A, true);
   run(&mut emu, 2); // press observed, IF cleared, ROM reaches wait_release

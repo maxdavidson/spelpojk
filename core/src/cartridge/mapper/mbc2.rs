@@ -2,7 +2,7 @@ use super::Mapper;
 use crate::engine::SaveStateError;
 
 /// The MBC2 keeps 512 four-bit RAM cells on the controller itself, so the
-/// header's RAM size code is 0 for these carts. See `Cartridge::try_new`.
+/// header's RAM size code is 0 for these carts. See `Cartridge::new`.
 pub const RAM_LEN: usize = 0x200;
 
 /// MBC2: up to 16 ROM banks of 16 KiB, and the built-in RAM above. Both

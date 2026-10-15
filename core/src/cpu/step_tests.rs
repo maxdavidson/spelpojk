@@ -152,7 +152,7 @@ fn machine(case: &Case) -> Machine {
   cpu.l = r[7];
   Machine {
     cpu,
-    cart: Cartridge::try_new(rom).expect("valid test ROM"),
+    cart: Cartridge::new(rom).expect("valid test ROM"),
     joy: Joypad::new(),
     apu: APU::new(SystemMode::Dmg),
     timer: Timer::new_in_mode(SystemMode::Dmg),

@@ -14,7 +14,7 @@ fn test_rom() -> Vec<u8> {
 }
 
 pub(super) fn engine() -> Engine {
-  Engine::try_new(test_rom()).expect("valid ROM")
+  Engine::new(test_rom()).expect("valid ROM")
 }
 
 /// With the LCD off no `VBlank` ever arrives, so `tick_to_vblank` must stop on
@@ -126,7 +126,7 @@ fn the_hardware_mode_is_checked_on_restore() {
   let mut dmg_rom = test_rom();
   dmg_rom[0x0143] = 0x00; // DMG
     fix_header_checksum(&mut dmg_rom);
-  let mut dmg = Engine::try_new(dmg_rom).expect("valid ROM");
+  let mut dmg = Engine::new(dmg_rom).expect("valid ROM");
   assert_eq!(dmg.mode(), SystemMode::Dmg);
 
   assert!(

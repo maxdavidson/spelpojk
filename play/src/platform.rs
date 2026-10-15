@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use spelpojk::{Engine, RealTimeClock};
+use spelpojk::{Engine, EngineError, RealTimeClock};
 
 /// Wall clock from the OS. Not available on wasm32 (no OS clock there),
 /// which is exactly why it lives here and not in the core.
@@ -18,18 +18,40 @@ impl RealTimeClock for SystemClock {
   }
 }
 
+/// A file the frontend could not read, or a ROM the core rejects.
+#[derive(Debug, thiserror::Error)]
+pub enum PlatformError {
+  /// A file could not be read. A missing save file is not an error.
+  #[error("failed to read {}: {source}", path.display())]
+  Read {
+    /// The file that failed.
+    path: PathBuf,
+    /// The underlying I/O error.
+    #[source]
+    source: std::io::Error,
+  },
+  /// The ROM is not a bootable Game Boy image.
+  #[error(transparent)]
+  Engine(#[from] EngineError),
+}
+
 /// Build a ready-to-run engine: host clock injected so MBC3 RTC
 /// games keep real time, battery RAM restored when a save file exists.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics when the ROM file cannot be read or has an invalid header.
-pub fn boot(rom_path: &str) -> Engine {
-  let rom = std::fs::read(rom_path).expect("failed to read ROM");
-  let mut emu = Engine::try_new(rom).expect("invalid ROM header");
+/// Returns [`PlatformError::Read`] when the ROM file cannot be read or the
+/// save file cannot be, and [`PlatformError::Engine`] when the ROM has an
+/// invalid header.
+pub fn boot(rom_path: &str) -> Result<Engine, PlatformError> {
+  let rom = std::fs::read(rom_path).map_err(|source| PlatformError::Read {
+    path: PathBuf::from(rom_path),
+    source,
+  })?;
+  let mut emu = Engine::new(rom)?;
   emu.set_clock(Box::new(SystemClock));
-  load_battery(&mut emu, rom_path);
-  emu
+  load_battery(&mut emu, rom_path)?;
+  Ok(emu)
 }
 
 /// Save-file path for a ROM: `<rom>.sav` next to the ROM.
@@ -39,17 +61,21 @@ pub fn sav_path(rom_path: &str) -> PathBuf {
 
 /// Restore battery RAM from the save file. Missing file is a no-op.
 ///
-/// # Panics
+/// # Errors
 ///
-/// Panics on I/O errors other than a missing file (a corrupt save
-/// dir is a setup problem worth surfacing).
-pub fn load_battery(emu: &mut Engine, rom_path: &str) {
+/// Returns [`PlatformError::Read`] for I/O errors other than a missing file
+/// (a corrupt save dir is a setup problem worth surfacing).
+pub fn load_battery(
+  emu: &mut Engine,
+  rom_path: &str,
+) -> Result<(), PlatformError> {
   let path = sav_path(rom_path);
   match std::fs::read(&path) {
     Ok(data) => emu.load_battery_bytes(&data),
     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-    Err(e) => panic!("failed to load battery RAM: {e}"),
+    Err(source) => return Err(PlatformError::Read { path, source }),
   }
+  Ok(())
 }
 
 /// Persist battery RAM to the save file. Warns instead of failing:

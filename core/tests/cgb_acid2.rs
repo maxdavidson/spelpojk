@@ -40,7 +40,7 @@ fn cgb_acid2_matches_reference() {
 
   // CGB-only ROM; be explicit so a future auto-detect change cannot
   // silently boot it as DMG.
-  let mut emu = spelpojk::Engine::try_new_in_mode(rom, SystemMode::Cgb).expect("cgb-acid2 must build");
+  let mut emu = spelpojk::Engine::new_in_mode(rom, SystemMode::Cgb).expect("cgb-acid2 must build");
 
   for _ in 0..WARMUP_FRAMES {
     emu.tick_cycles(FRAME_CYCLES);

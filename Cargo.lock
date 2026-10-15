@@ -2362,6 +2362,7 @@ dependencies = [
  "cpal",
  "pixels",
  "spelpojk",
+ "thiserror 2.0.18",
  "winit",
 ]
 
@@ -2371,7 +2372,6 @@ version = "0.0.0"
 dependencies = [
  "js-sys",
  "spelpojk",
- "thiserror 2.0.18",
  "wasm-bindgen",
 ]
 

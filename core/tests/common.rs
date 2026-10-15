@@ -106,8 +106,8 @@ pub fn run_rom_in(
   mode: Option<spelpojk::SystemMode>,
 ) -> RomResult {
   let built = match mode {
-    Some(mode) => spelpojk::Engine::try_new_in_mode(rom, mode),
-    None => spelpojk::Engine::try_new(rom),
+    Some(mode) => spelpojk::Engine::new_in_mode(rom, mode),
+    None => spelpojk::Engine::new(rom),
   };
   let mut emu = match built {
     Ok(emu) => emu,

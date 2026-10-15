@@ -102,6 +102,12 @@ pub enum SaveStateError {
   /// The body failed to encode.
   #[error("save state failed to encode: {0}")]
   Encode(postcard::Error),
+  /// The encoded body is too long for the envelope's `u32` length field.
+  #[error("save state body is {len} bytes, more than the envelope can record")]
+  BodyTooLarge {
+    /// Body length that did not fit.
+    len: usize,
+  },
 }
 
 /// Wire format: a fixed envelope, then a `postcard`-encoded [`SaveState`].
@@ -126,14 +132,12 @@ impl SaveState {
   /// capacity is reused and only grows when a state is larger than the
   /// previous one.
   ///
-  /// # Panics
-  ///
-  /// Panics if the encoded body exceeds 4 GiB, which no Game Boy state can
-  /// reach: the envelope stores its length in a `u32`.
-  ///
   /// # Errors
   ///
-  /// Returns [`SaveStateError::Encode`] if the state cannot be encoded.
+  /// Returns [`SaveStateError::Encode`] if the state cannot be encoded, and
+  /// [`SaveStateError::BodyTooLarge`] if the body exceeds the envelope's
+  /// 4 GiB length field. No Game Boy state comes near that. On error, `out`
+  /// is left empty.
   pub fn save_into(&self, out: &mut Vec<u8>) -> Result<(), SaveStateError> {
     out.clear();
     out.reserve(ENVELOPE_LEN);
@@ -149,9 +153,11 @@ impl SaveState {
     *out = body;
     // The body is everything the placeholder pushed past.
     let body_len = out.len() - (len_at + 4);
-    let body_len =
-      u32::try_from(body_len).expect("save state body fits in 4 GiB");
-    out[len_at..len_at + 4].copy_from_slice(&body_len.to_le_bytes());
+    let Ok(declared) = u32::try_from(body_len) else {
+      out.clear();
+      return Err(SaveStateError::BodyTooLarge { len: body_len });
+    };
+    out[len_at..len_at + 4].copy_from_slice(&declared.to_le_bytes());
     Ok(())
   }
 
@@ -308,8 +314,8 @@ mod tests {
 
   #[test]
   fn a_snapshot_from_another_mapper_is_refused() {
-    let mut plain = Engine::try_new(rom_of_type(0x00)).expect("valid ROM");
-    let mbc5 = Engine::try_new(rom_of_type(0x19)).expect("valid ROM");
+    let mut plain = Engine::new(rom_of_type(0x00)).expect("valid ROM");
+    let mbc5 = Engine::new(rom_of_type(0x19)).expect("valid ROM");
     assert!(matches!(
       plain.load_state(mbc5.save_state()),
       Err(SaveStateError::MapperMismatch)
@@ -322,8 +328,8 @@ mod tests {
     // changes the ROM's identity and nothing else.
     let mut other_rom = rom_of_type(0x00);
     other_rom[0x014F] = 1;
-    let mut other = Engine::try_new(other_rom).expect("valid ROM");
-    let plain = Engine::try_new(rom_of_type(0x00)).expect("valid ROM");
+    let mut other = Engine::new(other_rom).expect("valid ROM");
+    let plain = Engine::new(rom_of_type(0x00)).expect("valid ROM");
     assert!(matches!(
       other.load_state(plain.save_state()),
       Err(SaveStateError::RomMismatch { .. })
@@ -332,11 +338,11 @@ mod tests {
 
   #[test]
   fn an_mbc2_cartridge_round_trips_through_bytes() {
-    let emu = Engine::try_new(rom_of_type(0x05)).expect("valid ROM");
+    let emu = Engine::new(rom_of_type(0x05)).expect("valid ROM");
     let mut buf = Vec::new();
     emu.save_state().save_into(&mut buf).expect("encode");
     let state = SaveState::load_from_bytes(&buf).expect("decode");
-    let mut again = Engine::try_new(rom_of_type(0x05)).expect("valid ROM");
+    let mut again = Engine::new(rom_of_type(0x05)).expect("valid ROM");
     again.load_state(state).expect("same mapper and ROM");
   }
 }

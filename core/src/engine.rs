@@ -18,7 +18,7 @@ use crate::bus::Bus;
 use crate::cartridge::Cartridge;
 use crate::cartridge::CartridgeHeader;
 use crate::cartridge::{
-  CartridgeError, ColorGameBoy, MapperState, RealTimeClock,
+  CartridgeError, ColorGameBoy, HeaderError, MapperState, RealTimeClock,
 };
 use crate::cpu::CPU;
 use crate::cpu::CpuRegs;
@@ -37,6 +37,14 @@ mod tests;
 
 pub use save::{SaveState, SaveStateError};
 
+/// Errors from building an [`Engine`].
+#[derive(Debug, Error)]
+pub enum EngineError {
+  /// The ROM is not a bootable Game Boy image.
+  #[error(transparent)]
+  Rom(#[from] CartridgeError),
+}
+
 pub struct Engine {
   cpu: CPU,
   ppu: PPU,
@@ -50,7 +58,7 @@ pub struct Engine {
 }
 
 /// Which hardware the engine behaves as: chosen from the ROM header's CGB
-/// flag by [`Engine::try_new`], or forced by [`Engine::try_new_in_mode`].
+/// flag by [`Engine::new`], or forced by [`Engine::new_in_mode`].
 #[derive(
   Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
 )]
@@ -66,12 +74,11 @@ impl Engine {
   ///
   /// # Errors
   ///
-  /// Returns [`CartridgeError`] when the ROM has no valid header.
-  pub fn try_new(
-    rom: impl Into<Cow<'static, [u8]>>,
-  ) -> Result<Self, CartridgeError> {
-    let cartridge = Cartridge::try_new(rom)?;
-    let mode = match cartridge.header().cgb() {
+  /// Returns [`EngineError::Rom`] when the ROM has no valid header.
+  pub fn new(rom: impl Into<Cow<'static, [u8]>>) -> Result<Self, EngineError> {
+    let cartridge = Cartridge::new(rom)?;
+    let header = cartridge.header().map_err(CartridgeError::from)?;
+    let mode = match header.cgb() {
       ColorGameBoy::NotSupported => SystemMode::Dmg,
       ColorGameBoy::Supported | ColorGameBoy::Required => SystemMode::Cgb,
     };
@@ -83,12 +90,12 @@ impl Engine {
   ///
   /// # Errors
   ///
-  /// Returns [`CartridgeError`] when the ROM has no valid header.
-  pub fn try_new_in_mode(
+  /// Returns [`EngineError::Rom`] when the ROM has no valid header.
+  pub fn new_in_mode(
     rom: impl Into<Cow<'static, [u8]>>,
     mode: SystemMode,
-  ) -> Result<Self, CartridgeError> {
-    Ok(Self::with_cartridge(Cartridge::try_new(rom)?, mode))
+  ) -> Result<Self, EngineError> {
+    Ok(Self::with_cartridge(Cartridge::new(rom)?, mode))
   }
 
   fn with_cartridge(cartridge: Cartridge, mode: SystemMode) -> Self {
@@ -120,7 +127,13 @@ impl Engine {
     self.cpu.regs()
   }
 
-  pub fn header(&self) -> CartridgeHeader<'_> {
+  /// The cartridge header. Never fails for an engine built by
+  /// [`Engine::new`], which validates the header before building.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`HeaderError`] when the header does not parse.
+  pub fn header(&self) -> Result<CartridgeHeader<'_>, HeaderError> {
     self.cartridge.header()
   }
 

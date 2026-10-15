@@ -19,7 +19,7 @@ fn rom(cgb_flag: u8) -> Vec<u8> {
 
 fn engine(mode: SystemMode) -> Engine {
   let cgb_flag = if mode == SystemMode::Cgb { 0x80 } else { 0x00 };
-  Engine::try_new_in_mode(rom(cgb_flag), mode).expect("valid ROM")
+  Engine::new_in_mode(rom(cgb_flag), mode).expect("valid ROM")
 }
 
 fn cgb() -> Engine {

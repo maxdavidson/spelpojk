@@ -40,11 +40,11 @@ pub struct Cartridge {
 }
 
 impl Cartridge {
-  pub fn try_new(
+  pub fn new(
     rom: impl Into<Cow<'static, [u8]>>,
   ) -> Result<Self, CartridgeError> {
     let rom = rom.into();
-    let header = CartridgeHeader::try_new(&rom)?;
+    let header = CartridgeHeader::new(&rom)?;
     let mapper_type = header.mapper_type()?;
     // MBC2 has its RAM on the chip, so its header declares none.
     let ram_len = match mapper_type {
@@ -52,7 +52,7 @@ impl Cartridge {
       _ => RAM_BANK_SIZE * header.ram_banks()?,
     };
     let ram = vec![0u8; ram_len].into_boxed_slice();
-    let mapper = AnyMapper::try_new(mapper_type, &rom)?;
+    let mapper = AnyMapper::new(mapper_type, &rom)?;
 
     Ok(Self {
       rom,
@@ -69,17 +69,27 @@ impl Cartridge {
     self.rom.get(0x104..0x134).unwrap_or(&[])
   }
 
-  pub fn header(&self) -> CartridgeHeader<'_> {
-    CartridgeHeader::try_new(&self.rom)
-      .expect("Failed to parse cartridge header")
+  /// The parsed header.
+  ///
+  /// Cannot fail for a cartridge built by [`Cartridge::new`]: the ROM is
+  /// private and was validated at construction. The `Result` only keeps this
+  /// accessor free of panics.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`HeaderError`] when the header does not parse.
+  pub fn header(&self) -> Result<CartridgeHeader<'_>, HeaderError> {
+    CartridgeHeader::new(&self.rom)
+  }
+
+  /// The header's feature flags, if the header parses and has any.
+  fn features(&self) -> Option<Features> {
+    self.header().ok()?.features().ok()
   }
 
   /// Whether the header declares battery-backed RAM.
   pub fn has_battery(&self) -> bool {
-    self
-      .header()
-      .features()
-      .is_ok_and(|f| f.contains(Features::BATTERY))
+    self.features().is_some_and(|f| f.contains(Features::BATTERY))
   }
 
   pub fn read_rom(&self, address: u16) -> u8 {
@@ -173,10 +183,7 @@ impl Cartridge {
   /// Rumble motor state: true only on RUMBLE-header carts whose mapper
   /// currently drives the motor bit. Frontends decide what to do with it.
   pub fn rumble(&self) -> bool {
-    self
-      .header()
-      .features()
-      .is_ok_and(|f| f.contains(Features::RUMBLE))
+    self.features().is_some_and(|f| f.contains(Features::RUMBLE))
       && self.mapper.rumble()
   }
 
