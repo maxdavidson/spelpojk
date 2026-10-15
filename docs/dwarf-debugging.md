@@ -32,7 +32,6 @@ So Chrome only has to be *allowed* to read those folders.
 ## Setup
 
 ```sh
-# in web/
 npm run dev                  # predev builds the ~3 MB debug wasm, then serves it
 ```
 
@@ -62,7 +61,7 @@ directly skips both hooks and serves whatever `build:wasm*` left last.
   read and edit it. Do not enable it on the open internet.
 - Paths are machine-specific (they contain the home directory and the
   cargo registry hash), so a debug `.wasm` is not portable and is never
-  committed. `web/src/wasm/` is gitignored.
+  committed. `wasm/spelpojk_wasm*` is gitignored.
 - Optimised code is still optimised. Line stepping can jump around or appear
   to run backwards because of inlining and scheduling. Use `--profile
   dev`-style builds if you need faithful stepping, at some speed cost.

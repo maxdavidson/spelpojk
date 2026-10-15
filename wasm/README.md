@@ -1,17 +1,18 @@
 # spelpojk-wasm
 
-A `wasm-bindgen` bridge over the core for browser frontends. The web player
-in [`web/`](../web/README.md) builds it; you normally do not build it by
-hand.
+A `wasm-bindgen` bridge over the core for browser frontends. The browser
+player builds it (see [`docs/web-player.md`](../docs/web-player.md)); you
+normally do not build it by hand. The generated glue is the
+`spelpojk-wasm-glue` npm package in this directory.
 
 ```sh
 cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --profile wasm-release
-wasm-bindgen --target bundler --out-dir web/src/wasm \
+wasm-bindgen --target bundler --out-dir wasm \
   target/wasm32-unknown-unknown/wasm-release/spelpojk_wasm.wasm
 ```
 
 The `wasm-bindgen` CLI must match the crate's `wasm-bindgen` version
-exactly; `npm run build:wasm` in `web/` checks this.
+exactly; `npm run build:wasm` checks this.
 
 ## API
 

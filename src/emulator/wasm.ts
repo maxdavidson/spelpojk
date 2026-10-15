@@ -8,8 +8,8 @@
  * there is nothing to initialise by hand. A failed download is the module
  * map's to keep, so it is reported and needs a reload.
  */
-export type WasmModule = typeof import("../wasm/spelpojk_wasm.js");
+export type WasmModule = typeof import("spelpojk-wasm-glue");
 
 export function loadWasm(): Promise<WasmModule> {
-  return import("../wasm/spelpojk_wasm.js");
+  return import("spelpojk-wasm-glue");
 }
