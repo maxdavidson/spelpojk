@@ -7,7 +7,7 @@
  * on-screen D-pad is held would clear the D-pad's bits too, because both write
  * the same shared mask. Per-source masks are OR'd on read.
  */
-import { BUTTONS, type Button, type ButtonMask } from "./buttons";
+import { Button, type ButtonMask } from "./buttons";
 
 /**
  * Physical key -> button, keyed by `KeyboardEvent.code`.
@@ -17,25 +17,25 @@ import { BUTTONS, type Button, type ButtonMask } from "./buttons";
  * French AZERTY or a Dvorak board.
  */
 const KEY_CODE_MAP: Record<string, Button> = {
-  ArrowRight: "Right",
-  ArrowLeft: "Left",
-  ArrowUp: "Up",
-  ArrowDown: "Down",
-  KeyD: "Right",
-  KeyA: "Left",
-  KeyW: "Up",
-  KeyS: "Down",
+  ArrowRight: Button.Right,
+  ArrowLeft: Button.Left,
+  ArrowUp: Button.Up,
+  ArrowDown: Button.Down,
+  KeyD: Button.Right,
+  KeyA: Button.Left,
+  KeyW: Button.Up,
+  KeyS: Button.Down,
   // Z/X are what every Game Boy emulator uses for B/A; J/K are the alternates
   // that let a left hand stay on the home row.
-  KeyZ: "B",
-  KeyX: "A",
-  KeyJ: "B",
-  KeyK: "A",
-  Enter: "Start",
-  NumpadEnter: "Start",
-  Backspace: "Select",
-  ShiftRight: "Select",
-  ShiftLeft: "Select",
+  KeyZ: Button.B,
+  KeyX: Button.A,
+  KeyJ: Button.B,
+  KeyK: Button.A,
+  Enter: Button.Start,
+  NumpadEnter: Button.Start,
+  Backspace: Button.Select,
+  ShiftRight: Button.Select,
+  ShiftLeft: Button.Select,
 };
 
 /**
@@ -45,21 +45,21 @@ const KEY_CODE_MAP: Record<string, Button> = {
  * QWERTY player would press.
  */
 const KEY_VALUE_MAP: Record<string, Button> = {
-  arrowright: "Right",
-  arrowleft: "Left",
-  arrowup: "Up",
-  arrowdown: "Down",
-  d: "Right",
-  a: "Left",
-  w: "Up",
-  s: "Down",
-  z: "B",
-  x: "A",
-  j: "B",
-  k: "A",
-  enter: "Start",
-  backspace: "Select",
-  shift: "Select",
+  arrowright: Button.Right,
+  arrowleft: Button.Left,
+  arrowup: Button.Up,
+  arrowdown: Button.Down,
+  d: Button.Right,
+  a: Button.Left,
+  w: Button.Up,
+  s: Button.Down,
+  z: Button.B,
+  x: Button.A,
+  j: Button.B,
+  k: Button.A,
+  enter: Button.Start,
+  backspace: Button.Select,
+  shift: Button.Select,
 };
 
 /**
@@ -76,32 +76,29 @@ function buttonForKey(event: KeyboardEvent): Button | undefined {
 
 /** Standard-gamepad button index -> button (XBOX/SDL layout). */
 const PAD_MAP: Record<number, Button> = {
-  0: "A", // A / cross
-  1: "B", // B / circle
-  12: "Up", // D-pad
-  13: "Down",
-  14: "Left",
-  15: "Right",
-  9: "Start",
-  8: "Select",
-  4: "B", // LB
-  5: "A", // RB
+  0: Button.A, // A / cross
+  1: Button.B, // B / circle
+  12: Button.Up, // D-pad
+  13: Button.Down,
+  14: Button.Left,
+  15: Button.Right,
+  9: Button.Start,
+  8: Button.Select,
+  4: Button.B, // LB
+  5: Button.A, // RB
 };
 
 /** PAD_MAP as (button index, mask bit) pairs, resolved once, not per poll. */
 const PAD_BITS: ReadonlyArray<readonly [number, number]> = Object.entries(
   PAD_MAP,
-).map(([index, button]): [number, number] => [
-  Number(index),
-  1 << BUTTONS.indexOf(button),
-]);
+).map(([index, button]): [number, number] => [Number(index), 1 << button]);
 
 /** Analog-stick deflection past which a direction counts as pressed. */
 const STICK_THRESHOLD = 0.4;
-const STICK_LEFT = 1 << BUTTONS.indexOf("Left");
-const STICK_RIGHT = 1 << BUTTONS.indexOf("Right");
-const STICK_UP = 1 << BUTTONS.indexOf("Up");
-const STICK_DOWN = 1 << BUTTONS.indexOf("Down");
+const STICK_LEFT = 1 << Button.Left;
+const STICK_RIGHT = 1 << Button.Right;
+const STICK_UP = 1 << Button.Up;
+const STICK_DOWN = 1 << Button.Down;
 
 /** How often to look for a pad while none is connected. */
 const IDLE_PAD_POLL_MS = 500;
@@ -294,11 +291,7 @@ export class InputManager {
   }
 
   #set(source: Source, button: Button, pressed: boolean): void {
-    const index = BUTTONS.indexOf(button);
-    if (index < 0) {
-      return;
-    }
-    const bit = 1 << index;
+    const bit = 1 << button;
     const current = this.#masks[source];
     const next = pressed ? current | bit : current & ~bit;
     if (next === current) {

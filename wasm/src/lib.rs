@@ -3,40 +3,69 @@
 //! Design notes for the JS side:
 //! - The core is panic-free across this API: construction validates the
 //!   ROM header and throws an `Error` (carrying the core's
-//!   [`spelpojk::EngineError`] message) instead of panicking.
-//! - Video is BGR555 words; use [`Engine::copy_completed_frame_bgr555`] into a
-//!   `Uint16Array` over wasm memory, or [`Engine::completed_frame_rgba`] for a
-//!   freshly allocated RGBA copy.
-//! - Audio is 44.1 kHz stereo `i16` (L,R interleaved) via
-//!   [`Engine::take_audio`]; drain it once per emulated frame (~735
-//!   frames) into a `ScriptProcessor` or `AudioWorklet`. For steady-state
-//!   playback without per-frame allocation, use
-//!   [`Engine::audio_frames_available`] + [`Engine::copy_audio_stereo`]
-//!   + [`Engine::consume_audio`] instead: one host copy, zero core churn.
+//!   [`spelpojk::EngineError`] message) instead of panicking. A panic that
+//!   does happen is logged to `console.error` (see [`start`]).
+//! - Video is BGR555 words. [`Engine::copy_completed_frame_bgr555`] copies the
+//!   frame into a `Uint16Array`; wasm-bindgen copies that array into wasm
+//!   memory and back on each call.
+//! - Audio is 44.1 kHz stereo `i16` (L,R interleaved). Drain it once per
+//!   emulated frame with [`Engine::audio_frames_available`],
+//!   [`Engine::copy_audio_stereo`] and [`Engine::consume_audio`].
 //! - Time: the MBC3 real-time clock reads the browser's own wall clock via
 //!   `Date::now()` (see `JsClock`), so RTC games keep real time with no
 //!   frontend involvement.
 //! - Battery RAM travels as plain bytes ([`Engine::save_battery`],
 //!   [`Engine::load_battery`]); persistence (`IndexedDB`,
 //!   `localStorage`) is the frontend's job.
+//! - Names are Rust `snake_case` here and camelCase in JS, set per item with
+//!   `js_name`: wasm-bindgen has no blanket rename.
 
+use spelpojk::Button as CoreButton;
 use wasm_bindgen::prelude::*;
 
-/// Buttons by index: 0 Right, 1 Left, 2 Up, 3 Down, 4 A, 5 B,
-/// 6 Select, 7 Start. Out-of-range indices are ignored.
-const BUTTONS: [spelpojk::Button; 8] = [
-  spelpojk::Button::Right,
-  spelpojk::Button::Left,
-  spelpojk::Button::Up,
-  spelpojk::Button::Down,
-  spelpojk::Button::A,
-  spelpojk::Button::B,
-  spelpojk::Button::Select,
-  spelpojk::Button::Start,
-];
+/// A Game Boy button. Its value, counted from `Right` = 0 in declaration order,
+/// is the bit a button mask uses for it, so the page sets bit `button` to hold
+/// it.
+#[wasm_bindgen]
+#[derive(Clone, Copy)]
+pub enum Button {
+  Right,
+  Left,
+  Up,
+  Down,
+  A,
+  B,
+  Select,
+  Start,
+}
 
-/// One emulated frame: 154 lines x 456 T-cycles.
-const FRAME_CYCLES: u64 = 154 * 456;
+impl Button {
+  /// Every button, in value order.
+  const ALL: [Self; 8] = [
+    Self::Right,
+    Self::Left,
+    Self::Up,
+    Self::Down,
+    Self::A,
+    Self::B,
+    Self::Select,
+    Self::Start,
+  ];
+
+  /// The core's button for this one.
+  fn core(self) -> CoreButton {
+    match self {
+      Self::Right => CoreButton::Right,
+      Self::Left => CoreButton::Left,
+      Self::Up => CoreButton::Up,
+      Self::Down => CoreButton::Down,
+      Self::A => CoreButton::A,
+      Self::B => CoreButton::B,
+      Self::Select => CoreButton::Select,
+      Self::Start => CoreButton::Start,
+    }
+  }
+}
 
 /// Wall clock read straight from JS: the MBC3 real-time clock keeps real
 /// time in the browser without the frontend having to drive it.
@@ -60,6 +89,13 @@ impl spelpojk::RealTimeClock for JsClock {
   }
 }
 
+/// Runs when the module is instantiated: routes panics to `console.error`.
+/// Without it a panic reaches JS as an opaque `unreachable` trap.
+#[wasm_bindgen(start)]
+pub fn start() {
+  console_error_panic_hook::set_once();
+}
+
 #[wasm_bindgen]
 pub struct Engine {
   inner: spelpojk::Engine,
@@ -81,11 +117,6 @@ impl Engine {
     Ok(Self { inner })
   }
 
-  /** Advance one 60 fps frame. */
-  pub fn step_frame(&mut self) {
-    self.inner.tick_cycles(FRAME_CYCLES);
-  }
-
   /// Advance emulation by at least `cycles` T-cycles, and return how many
   /// actually ran.
   ///
@@ -100,28 +131,14 @@ impl Engine {
   /// emulation, so a frontend that wants more than that calls again rather
   /// than passing a `BigInt` (which the JS side cannot use without conversion
   /// on every call, and it paces the loop once per animation frame).
+  #[wasm_bindgen(js_name = tickCycles)]
   pub fn tick_cycles(&mut self, cycles: u32) -> u32 {
     u32::try_from(self.inner.tick_cycles(u64::from(cycles))).unwrap_or(u32::MAX)
   }
 
-  /// Advance until the PPU finishes a frame, or until `max_cycles` elapse.
-  /// Returns the T-cycles actually run.
-  ///
-  /// Use this rather than `tick_cycles` when the goal is to *present*: it
-  /// returns at the frame boundary, where the published framebuffer has just
-  /// been swapped in as a whole frame, instead of at whatever instant a
-  /// wall-clock budget happened to run out.
-  ///
-  /// The bound is required because there is nothing to wait for when the LCD
-  /// is off — the PPU neither renders nor publishes — so waiting for a frame
-  /// would never return.
-  pub fn tick_to_vblank(&mut self, max_cycles: u32) -> u32 {
-    u32::try_from(self.inner.tick_to_vblank(u64::from(max_cycles)))
-      .unwrap_or(u32::MAX)
-  }
-
   /// Completed frames since power-on. Advancing by one means a whole new
   /// frame is available to present.
+  #[wasm_bindgen(js_name = framesCompleted)]
   pub fn frames_completed(&self) -> u32 {
     u32::try_from(self.inner.frames_completed()).unwrap_or(u32::MAX)
   }
@@ -133,6 +150,7 @@ impl Engine {
   /// This is the frame to present. See the module comment on double
   /// buffering: the buffer `tick_cycles` writes to is still being drawn and
   /// holding a half-old, half-new image mid-frame, which is what tears.
+  #[wasm_bindgen(js_name = copyCompletedFrameBgr555)]
   pub fn copy_completed_frame_bgr555(&self, out: &mut [u16]) -> usize {
     let pixels = self.inner.completed_frame();
     if out.len() < pixels.len() {
@@ -142,37 +160,19 @@ impl Engine {
     pixels.len()
   }
 
-  /// Freshly allocated 160x144 RGBA copy of the last complete frame (upload
-  /// into `ImageData`). Expands BGR555 the same way the desktop frontend does.
-  pub fn completed_frame_rgba(&self) -> Vec<u8> {
-    let mut rgba = Vec::with_capacity(160 * 144 * 4);
-    for pixel in self.inner.completed_frame() {
-      // 5-bit channels widened exactly; every value fits `u8`.
-      let r5 = u8::try_from(pixel & 0x1F).unwrap_or(0x1F);
-      let g5 = u8::try_from((pixel >> 5) & 0x1F).unwrap_or(0x1F);
-      let b5 = u8::try_from((pixel >> 10) & 0x1F).unwrap_or(0x1F);
-      let expand = |c: u8| (c << 3) | (c >> 2);
-      rgba.extend_from_slice(&[expand(r5), expand(g5), expand(b5), 0xFF]);
+  /// Set every button from a mask: bit `1 << button` is held while set, for
+  /// each `Button` value. This replaces the whole state, so a button left out
+  /// is released. Bits above the eighth are ignored.
+  #[wasm_bindgen(js_name = setButtonMask)]
+  pub fn set_button_mask(&mut self, mask: u8) {
+    for button in Button::ALL {
+      let pressed = (mask & (1 << (button as u8))) != 0;
+      self.inner.set_button_pressed(button.core(), pressed);
     }
-    rgba
-  }
-
-  /// Press or release a button by index (see `BUTTONS`).
-  pub fn set_button(&mut self, button: u8, pressed: bool) {
-    if let Some(b) = BUTTONS.get(usize::from(button)) {
-      self.inner.set_button_pressed(*b, pressed);
-    }
-  }
-
-  /// Drain mixed stereo audio (44.1 kHz `i16`, L,R interleaved)
-  /// since the last call. Convenience copy; per-frame callers that want
-  /// zero core-side churn should use [`Engine::audio_frames_available`]
-  /// + [`Engine::copy_audio_stereo`] + [`Engine::consume_audio`].
-  pub fn take_audio(&mut self) -> Box<[i16]> {
-    self.inner.take_audio()
   }
 
   /// Pending stereo frames (L,R pairs) not yet consumed.
+  #[wasm_bindgen(js_name = audioFramesAvailable)]
   pub fn audio_frames_available(&self) -> usize {
     self.inner.audio_frames_available()
   }
@@ -181,6 +181,7 @@ impl Engine {
   /// into `out`. Returns frames written. Pair with
   /// [`Engine::consume_audio`]: the JS side copies once (e.g. into an
   /// `AudioWorklet` ring) with no per-call core allocation.
+  #[wasm_bindgen(js_name = copyAudioStereo)]
   pub fn copy_audio_stereo(&self, out: &mut [i16]) -> usize {
     let frames = out.len() / 2;
     let buf = self.inner.audio_buffer();
@@ -191,6 +192,7 @@ impl Engine {
 
   /// Drop the first `frames` pending stereo frames (saturates).
   /// Call after [`Engine::copy_audio_stereo`] once the host owns the data.
+  #[wasm_bindgen(js_name = consumeAudio)]
   pub fn consume_audio(&mut self, frames: usize) {
     self.inner.consume_audio(frames);
   }
@@ -203,19 +205,45 @@ impl Engine {
 
   /// Cartridge RAM snapshot for persistence, or empty when the game
   /// has no battery.
+  #[wasm_bindgen(js_name = saveBattery)]
   pub fn save_battery(&self) -> Box<[u8]> {
     self.inner.save_battery_bytes()
   }
 
   /// Restore cartridge RAM from a snapshot. Short snapshots zero-pad;
   /// overlong ones truncate.
+  #[wasm_bindgen(js_name = loadBattery)]
   pub fn load_battery(&mut self, data: &[u8]) {
     self.inner.load_battery_bytes(data);
   }
 
   /// Battery write counter. Flush when it differs from the last flush; it
   /// wraps, so never compare it for order.
+  #[wasm_bindgen(js_name = batteryWrites)]
   pub fn battery_writes(&self) -> u32 {
     self.inner.battery_writes()
+  }
+}
+
+#[cfg(all(test, target_arch = "wasm32"))]
+mod tests {
+  use super::Engine;
+  use wasm_bindgen_test::wasm_bindgen_test;
+
+  const ROM: &[u8] = include_bytes!("../../core/tests/roms/dmg-acid2.gb");
+
+  #[wasm_bindgen_test]
+  fn the_mask_sets_every_button_and_releases_the_rest() {
+    let mut engine = Engine::new(ROM).unwrap();
+    // P1 select lines (bits 5-4, active low): 0x20 reads the d-pad, 0x10 the
+    // action buttons. The low nibble reads 0 for a held button.
+    engine.inner.write(0xFF00, 0x20);
+    engine.set_button_mask(0b0000_0001); // Right
+    assert_eq!(engine.inner.read(0xFF00) & 0x0F, 0x0E);
+    engine.set_button_mask(0);
+    assert_eq!(engine.inner.read(0xFF00) & 0x0F, 0x0F);
+    engine.inner.write(0xFF00, 0x10);
+    engine.set_button_mask((1 << 7) | (1 << 4)); // Start and A
+    assert_eq!(engine.inner.read(0xFF00) & 0x0F, 0x06);
   }
 }

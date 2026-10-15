@@ -6,26 +6,31 @@ it by hand. The generated glue is the
 `spelpojk-wasm` npm package in this directory.
 
 ```sh
-npm run build   # in this directory: dist/release, dist/debug and dist/node
+npm run build   # in this directory: dist/release and dist/debug
+npm test        # the bridge tests, run in Node
 ```
 
-| Folder | Profile | `wasm-bindgen` target | Used by |
+| Folder | Profile | Output | Used by |
 |---|---|---|---|
-| `dist/release/` | `wasm-release` | `bundler` | the browser build (default export) |
-| `dist/debug/` | `wasm-debug`, DWARF kept | `bundler` | `vite` dev (`development` condition) |
-| `dist/node/` | `wasm-release` | `experimental-nodejs-module` | Node (`node` condition) |
+| `dist/release/` | `wasm-release` | `web` target, names and producers stripped, `wasm-opt -Oz` | the browser build (default export) |
+| `dist/debug/` | `wasm-debug`, DWARF kept | `web` target | `vite` dev (`development` condition) |
 
-The `wasm-bindgen` CLI must match the crate's `wasm-bindgen` version exactly;
-the build checks this first. The `node` condition comes before `development`,
-so Node never gets the bundler glue.
+The `web` target makes the page call `init()` (the default export) to load
+the module. The worker does this before it reports ready, so nothing reaches
+the core before it exists.
+
+Every build and test starts with `scripts/check-bindgen.mjs`. It fails unless
+the installed `wasm-bindgen` and `wasm-bindgen-test-runner` are the exact
+version `Cargo.lock` pins. Install both with the command the check prints.
+`wasm-opt` comes from the `binaryen` dev dependency.
 
 ## Wasm features
 
-`.cargo/config.toml` enables `simd128`, `tail-call` and `extended-const`.
-Those are supported by the latest stable Chrome and Safari (macOS and iOS),
-and stable Rust accepts them without an unstable-feature warning. The output
-renders the same frames as the default build, and it is no faster on
-dmg-acid2 (SIMD only helps hand-written vector code).
+`.cargo/config.toml` enables `simd128` and `tail-call`. The shipped module
+contains both kinds of instruction (`wasm-tools validate` fails without them),
+so it will not compile on a browser that lacks them. Safari 27.0 on macOS
+compiles the shipped module; iOS and other browsers have not been tested.
+`extended-const` is not enabled because the module does not use it.
 
 Left out, with reasons:
 
@@ -39,19 +44,31 @@ Left out, with reasons:
 - `gc`, `wide-arithmetic`: the flags are unstable on stable Rust, `gc` emits
   nothing here, and `wide-arithmetic` has no browser data.
 
+## Size
+
+The shipped `.wasm` is about 67 KB, down from 105 KB: the name and producers
+sections are removed, and `wasm-opt -Oz` runs last (about 10% on the code).
+The debug build keeps names and DWARF, so it is much larger.
+
 ## API
 
-`Engine` mirrors the core:
+`Engine` mirrors the core. Methods are camelCase in JS (set with `js_name`
+in `src/lib.rs`); the constructor is `new Engine(rom)`.
 
 | Method | Notes |
 |---|---|
 | `new(rom)` | Validates the header; throws an `Error` instead of panicking. |
-| `step_frame`, `tick_cycles`, `tick_to_vblank`, `frames_completed` | Running the machine. |
-| `copy_completed_frame_bgr555(out)` | Copies the frame into a `Uint16Array` (no allocation). `completed_frame_rgba` returns a fresh RGBA copy instead. |
-| `set_button(index, pressed)` | 0 Right, 1 Left, 2 Up, 3 Down, 4 A, 5 B, 6 Select, 7 Start. |
-| `audio_frames_available`, `copy_audio_stereo(out)`, `consume_audio(n)` | Allocation-free audio: 44.1 kHz stereo `i16`. `take_audio` is the simple form. |
-| `save_battery`, `load_battery`, `battery_writes` | Battery RAM as bytes; persistence is the page's job. |
+| `tickCycles`, `framesCompleted` | Running the machine. `tickCycles` returns the cycles run. |
+| `copyCompletedFrameBgr555(out)` | Copies the last complete frame into a `Uint16Array` (160x144). Returns 0 when `out` is too short. |
+| `setButtonMask(mask)` | Sets every button at once: bit `1 << button` is held while set. A button left out is released. The page sends its whole mask each change. |
+| `audioFramesAvailable`, `copyAudioStereo(out)`, `consumeAudio(n)` | Allocation-free audio: 44.1 kHz stereo `i16`. |
+| `saveBattery`, `loadBattery`, `batteryWrites` | Battery RAM as bytes; persistence is the page's job. |
 | `rumble` | MBC5 rumble motor state. |
+
+`Button` is an enum exported to JS: `Right` = 0, `Left`, `Up`, `Down`, `A`,
+`B`, `Select`, `Start` = 7. A button's mask bit is `1 << button`.
 
 The MBC3 real-time clock reads the browser's `Date.now()`, so RTC games
 keep real time without help from the page.
+
+Panics go to `console.error` (the panic hook is installed on instantiation).

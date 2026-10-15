@@ -8,10 +8,10 @@
  * wall-clock time that has elapsed (see `pacing.ts`). `requestAnimationFrame`
  * exists in dedicated workers, so the loop is driven the same way.
  */
-import { Engine } from "spelpojk-wasm";
+import initWasm, { Engine } from "spelpojk-wasm";
 import { AudioRing } from "../audio/ring";
 import { RING_FRAMES } from "../audio/constants";
-import { BUTTONS, type ButtonMask } from "./buttons";
+import type { ButtonMask } from "./buttons";
 import { CYCLES_PER_FRAME, SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
 import { FrameRenderer } from "./frameRenderer";
 import { Pacer } from "./pacing";
@@ -62,8 +62,8 @@ function postState(): void {
   }
   post({
     type: "state",
-    frames: engine.frames_completed(),
-    batteryWrites: engine.battery_writes(),
+    frames: engine.framesCompleted(),
+    batteryWrites: engine.batteryWrites(),
     rumble: engine.rumble(),
   });
 }
@@ -73,7 +73,7 @@ function present(): void {
   if (!engine || !renderer) {
     return;
   }
-  if (engine.copy_completed_frame_bgr555(pixels) === 0) {
+  if (engine.copyCompletedFrameBgr555(pixels) === 0) {
     return;
   }
   renderer.draw(pixels);
@@ -88,14 +88,14 @@ function convertInterleaved(frames: number): void {
 
 /** Move what the core has mixed since the last call to the audio transport. */
 function pumpAudio(): void {
-  if (!engine || engine.audio_frames_available() === 0) {
+  if (!engine || engine.audioFramesAvailable() === 0) {
     return;
   }
-  const written = engine.copy_audio_stereo(samplesI16);
+  const written = engine.copyAudioStereo(samplesI16);
   if (written === 0) {
     return;
   }
-  engine.consume_audio(written);
+  engine.consumeAudio(written);
   if (ring) {
     convertInterleaved(written);
     ring.push(samplesF32, written);
@@ -120,10 +120,10 @@ function tick(now: number): void {
   }
   const owed = pacer.owed(now);
   if (owed > 0) {
-    engine.tick_cycles(owed);
+    engine.tickCycles(owed);
     pumpAudio();
   }
-  const frames = engine.frames_completed();
+  const frames = engine.framesCompleted();
   if (frames !== presentedFrames) {
     presentedFrames = frames;
     present();
@@ -159,9 +159,7 @@ function setMask(mask: ButtonMask): void {
   if (!engine) {
     return;
   }
-  for (let index = 0; index < BUTTONS.length; index += 1) {
-    engine.set_button(index, (mask & (1 << index)) !== 0);
-  }
+  engine.setButtonMask(mask);
 }
 
 /**
@@ -172,11 +170,11 @@ function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   pause();
   const next = new Engine(rom);
   if (battery) {
-    next.load_battery(battery);
+    next.loadBattery(battery);
   }
   engine?.free();
   engine = next;
-  presentedFrames = next.frames_completed();
+  presentedFrames = next.framesCompleted();
   pacer.reset();
   // State first: the page reads the battery count when the load resolves.
   postState();
@@ -193,6 +191,9 @@ function init(canvas: OffscreenCanvas, audio: AudioEndpoint): void {
     pageAudio = true;
   }
 }
+
+// The wasm core is instantiated here, before any message is handled.
+await initWasm();
 
 scope.onmessage = (event: MessageEvent<HostMessage>) => {
   const message = event.data;
@@ -222,8 +223,8 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
       if (!engine) {
         break;
       }
-      engine.tick_cycles(CYCLES_PER_FRAME);
-      presentedFrames = engine.frames_completed();
+      engine.tickCycles(CYCLES_PER_FRAME);
+      presentedFrames = engine.framesCompleted();
       pumpAudio();
       present();
       postState();
@@ -236,7 +237,7 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
         post({ type: "error", id: message.id, message: "no game is loaded" });
         break;
       }
-      const bytes = engine.save_battery();
+      const bytes = engine.saveBattery();
       post({ type: "battery", id: message.id, bytes }, [bytes.buffer]);
       break;
     }

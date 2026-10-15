@@ -1,6 +1,8 @@
-# Wasm features that the browser targets (latest stable Chrome and Safari,
-# macOS and iOS) support, and that stable Rust enables without an
-# unstable-feature warning. Threads (atomics), exception handling (needed for
-# panic=unwind), gc and wide-arithmetic are left out: see wasm/README.md.
+# Wasm features the shipped module needs. LLVM emits simd128 and tail calls
+# (`return_call`) into it, so it fails to validate without them; the browser
+# support is in wasm/README.md. Threads (atomics), exception handling (needed
+# for panic=unwind), gc and wide-arithmetic are left out too.
 [target.wasm32-unknown-unknown]
-rustflags = ["-C", "target-feature=+simd128,+tail-call,+extended-const"]
+rustflags = ["-C", "target-feature=+simd128,+tail-call"]
+# `cargo test --target wasm32-unknown-unknown` runs the test binary in Node.
+runner = "wasm-bindgen-test-runner"

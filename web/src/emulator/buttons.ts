@@ -1,24 +1,12 @@
 /**
- * Button indices, matching the order the wasm bridge documents and the
- * `BUTTONS` array in `wasm/src/lib.rs`. Out-of-range indices are ignored by
- * the core, so nothing here validates against it.
- *
- * A readonly tuple rather than an enum, so the input layer can iterate it
- * without a mapping table, and a bitmask index (`1 << index`) is the canonical
- * representation everywhere.
+ * The buttons, as the wasm bridge's `Button` enum (`wasm/src/lib.rs`). A
+ * button's mask bit is `1 << button`, so a `ButtonMask` means the same to the
+ * input layer, the worker and the core. The enum is the only list of buttons;
+ * nothing here restates its values.
  */
-export const BUTTONS = [
-  "Right",
-  "Left",
-  "Up",
-  "Down",
-  "A",
-  "B",
-  "Select",
-  "Start",
-] as const;
+import { Button } from "spelpojk-wasm";
 
-export type Button = (typeof BUTTONS)[number];
+export { Button };
 
-/** One bit per button, indexed by the position in {@link BUTTONS}. */
+/** One bit per button: bit `button` is set while it is held. */
 export type ButtonMask = number;

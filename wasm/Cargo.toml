@@ -20,3 +20,9 @@ wasm-bindgen = "0.2"
 # `Date::now()`: the MBC3 real-time clock reads the browser's wall clock
 # directly rather than being driven from JS. See `JsClock`.
 js-sys = "0.3"
+# Sends panics to `console.error`; installed by `start` in `src/lib.rs`.
+console_error_panic_hook = "0.1"
+
+[dev-dependencies]
+# Bridge tests, run in Node by `wasm-bindgen-test-runner` (`npm test`).
+wasm-bindgen-test = "0.3.79"

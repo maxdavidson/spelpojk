@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import type { Button } from "../emulator/buttons";
+import { Button } from "../emulator/buttons";
 
 /**
  * One virtual button.
@@ -106,33 +106,58 @@ export function TouchControls({
 }) {
   return (
     <div className="controls">
-      <Pad button="Select" label="Select" className="select" onPress={onPress}>
+      <Pad
+        button={Button.Select}
+        label="Select"
+        className="select"
+        onPress={onPress}
+      >
         Select
       </Pad>
-      <Pad button="Start" label="Start" className="start" onPress={onPress}>
+      <Pad
+        button={Button.Start}
+        label="Start"
+        className="start"
+        onPress={onPress}
+      >
         Start
       </Pad>
 
       <div className="dpad" aria-label="Direction pad">
-        <Pad button="Up" label="Up" className="up" onPress={onPress}>
+        <Pad button={Button.Up} label="Up" className="up" onPress={onPress}>
           ▲
         </Pad>
-        <Pad button="Left" label="Left" className="left" onPress={onPress}>
+        <Pad
+          button={Button.Left}
+          label="Left"
+          className="left"
+          onPress={onPress}
+        >
           ◀
         </Pad>
-        <Pad button="Right" label="Right" className="right" onPress={onPress}>
+        <Pad
+          button={Button.Right}
+          label="Right"
+          className="right"
+          onPress={onPress}
+        >
           ▶
         </Pad>
-        <Pad button="Down" label="Down" className="down" onPress={onPress}>
+        <Pad
+          button={Button.Down}
+          label="Down"
+          className="down"
+          onPress={onPress}
+        >
           ▼
         </Pad>
       </div>
 
       <div className="face" aria-label="Action buttons">
-        <Pad button="B" label="B" className="b" onPress={onPress}>
+        <Pad button={Button.B} label="B" className="b" onPress={onPress}>
           B
         </Pad>
-        <Pad button="A" label="A" className="a" onPress={onPress}>
+        <Pad button={Button.A} label="A" className="a" onPress={onPress}>
           A
         </Pad>
       </div>
