@@ -81,7 +81,7 @@ fn dispatch_vectors() {
         Instruction::Jr(-2),
       ]),
     );
-    let mut emu = Engine::new(rom);
+    let mut emu = Engine::try_new(rom).expect("valid ROM");
     run(&mut emu, 2);
     assert_eq!(
       emu.read(0xC000),
@@ -127,7 +127,7 @@ fn priority_vblank_first() {
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("valid ROM");
   run(&mut emu, 3);
   assert_eq!(
     emu.read(0xC000),
@@ -158,7 +158,7 @@ fn halt_wake_services_with_ime() {
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("valid ROM");
   run(&mut emu, 3);
   assert_eq!(emu.read(0xC000), 0xAA, "VBLANK was not serviced on wake");
   assert_eq!(emu.read(0xC001), 0xBB, "did not resume past HALT");
@@ -192,7 +192,7 @@ fn halt_with_pending_ime1_dispatches_and_returns_to_halt() {
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("valid ROM");
   run(&mut emu, 3);
   assert_eq!(emu.read(0xC000), 0xAA, "pending JOYPAD was not dispatched");
   assert_eq!(emu.read(0xFF0F) & 0x10, 0, "IF not acknowledged");
@@ -226,7 +226,7 @@ fn halt_wake_ime0_does_not_service() {
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("valid ROM");
   run(&mut emu, 3);
   assert_eq!(emu.read(0xC001), 0xBB, "did not wake and resume past HALT");
   assert_eq!(emu.read(0xC002), 0x00, "interrupt was serviced with IME=0");
@@ -251,7 +251,7 @@ fn halt_bug_double_executes() {
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("valid ROM");
   run(&mut emu, 2);
   assert_eq!(
     emu.read(0xC010),
@@ -280,7 +280,7 @@ fn halt_bug_shifted_operand() {
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("valid ROM");
   run(&mut emu, 2);
   assert_eq!(
     emu.read(0xC010),
@@ -319,7 +319,7 @@ fn ei_delay() {
       Instruction::Jr(-2),
     ]),
   );
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("valid ROM");
   run(&mut emu, 3);
   assert_eq!(
     emu.read(0xC000),
@@ -345,7 +345,7 @@ fn stop_resets_div() {
   // The entry point jumps over the header to the program.
   poke(&mut rom, 0x0100, &asm(&[Instruction::Jp(0x0150)]));
   poke(&mut rom, 0x0150, &asm(&program));
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("valid ROM");
   emu.tick_cycles(8_000); // 2000 NOPs: DIV has counted about 31 times
   assert!(emu.read(0xFF04) > 4, "DIV should have advanced before STOP");
   emu.tick_cycles(100); // STOP, then the loop after it

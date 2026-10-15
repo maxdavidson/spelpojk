@@ -105,10 +105,11 @@ pub fn run_rom_in(
   max_chunks: u64,
   mode: Option<spelpojk::SystemMode>,
 ) -> RomResult {
-  let mut emu = match spelpojk::Engine::try_new_with_options(
-    rom,
-    &spelpojk::EngineOptions { mode },
-  ) {
+  let built = match mode {
+    Some(mode) => spelpojk::Engine::try_new_in_mode(rom, mode),
+    None => spelpojk::Engine::try_new(rom),
+  };
+  let mut emu = match built {
     Ok(emu) => emu,
     Err(e) => return RomResult::Fail(format!("invalid ROM: {e}")),
   };

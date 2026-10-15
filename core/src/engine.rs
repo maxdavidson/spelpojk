@@ -49,16 +49,8 @@ pub struct Engine {
   mode: SystemMode,
 }
 
-#[derive(Default)]
-pub struct EngineOptions {
-  pub mode: Option<SystemMode>,
-}
-
-/// Which hardware the engine behaves as. Auto-detected from the ROM
-/// header's CGB flag (`Engine::new`); `with_mode` overrides it, like
-/// the hardware boot choice. Later CGB phases branch render, memory
-/// banking and speed on this; DMG behavior is identical either way for
-/// DMG paths.
+/// Which hardware the engine behaves as: chosen from the ROM header's CGB
+/// flag by [`Engine::try_new`], or forced by [`Engine::try_new_in_mode`].
 #[derive(
   Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize,
 )]
@@ -69,18 +61,8 @@ pub enum SystemMode {
 
 /// Snapshot of CPU registers (see [`Engine::cpu_regs`]).
 impl Engine {
-  /// Builds an engine from a ROM image.
-  ///
-  /// # Panics
-  ///
-  /// Panics if the ROM header is invalid.
-  pub fn new(rom: impl Into<Cow<'static, [u8]>>) -> Self {
-    Self::try_new(rom).expect("failed to build cartridge")
-  }
-
-  /// Fallible constructor: validates the ROM header (mapper, sizes,
-  /// checksum) instead of panicking. Hosts that must stay panic-free
-  /// across FFI (e.g. wasm) use this.
+  /// Builds an engine from a ROM image, as the hardware the ROM header asks
+  /// for: CGB if its CGB flag says the game supports it, DMG otherwise.
   ///
   /// # Errors
   ///
@@ -88,29 +70,33 @@ impl Engine {
   pub fn try_new(
     rom: impl Into<Cow<'static, [u8]>>,
   ) -> Result<Self, CartridgeError> {
-    Self::try_new_with_options(rom, &EngineOptions::default())
+    let cartridge = Cartridge::try_new(rom)?;
+    let mode = match cartridge.header().cgb() {
+      ColorGameBoy::NotSupported => SystemMode::Dmg,
+      ColorGameBoy::Supported | ColorGameBoy::Required => SystemMode::Cgb,
+    };
+    Ok(Self::with_cartridge(cartridge, mode))
   }
 
-  /// Builds an engine from a ROM image with explicit options.
+  /// Builds an engine from a ROM image as the given hardware, whatever the
+  /// header says.
+  ///
   /// # Errors
   ///
   /// Returns [`CartridgeError`] when the ROM has no valid header.
-  pub fn try_new_with_options(
+  pub fn try_new_in_mode(
     rom: impl Into<Cow<'static, [u8]>>,
-    opts: &EngineOptions,
+    mode: SystemMode,
   ) -> Result<Self, CartridgeError> {
-    let cartridge = Cartridge::try_new(rom)?;
+    Ok(Self::with_cartridge(Cartridge::try_new(rom)?, mode))
+  }
 
-    let mode = opts.mode.unwrap_or_else(|| match cartridge.header().cgb() {
-      ColorGameBoy::NotSupported => SystemMode::Dmg,
-      ColorGameBoy::Supported | ColorGameBoy::Required => SystemMode::Cgb,
-    });
-
+  fn with_cartridge(cartridge: Cartridge, mode: SystemMode) -> Self {
     let mut mem = Memory::new_in_mode(mode);
     if mode == SystemMode::Dmg {
       mem.load_boot_logo(cartridge.logo());
     }
-    Ok(Self {
+    Self {
       cpu: CPU::new_in_mode(mode),
       ppu: PPU::new(),
       joypad: Joypad::new(),
@@ -120,7 +106,7 @@ impl Engine {
       cartridge,
       mem,
       mode,
-    })
+    }
   }
 
   /// The hardware mode this engine behaves as.
@@ -211,16 +197,7 @@ impl Engine {
   /// side effects (mapper regs, APU, timer, joypad select) apply,
   /// exactly as for CPU writes.
   pub fn write(&mut self, address: u16, value: u8) {
-    let Self {
-      joypad,
-      apu,
-      timer,
-      serial,
-      cartridge,
-      mem,
-      ..
-    } = self;
-    Bus::new(joypad, apu, timer, serial, cartridge, mem).write(address, value);
+    Bus::from(self).write(address, value);
   }
 
   /// Cartridge RAM snapshot for hosts that persist it themselves
@@ -275,15 +252,16 @@ impl Engine {
   /// Read memory as a host or debugger sees it: the bus map, without the CPU's
   /// access locks (OAM DMA and the PPU's OAM and VRAM locks).
   pub fn read(&mut self, address: u16) -> u8 {
-    let Self {
-      joypad,
-      apu,
-      timer,
-      serial,
-      cartridge,
-      mem,
-      ..
-    } = self;
-    Bus::new(joypad, apu, timer, serial, cartridge, mem).read_unlocked(address)
+    Bus::from(self).read_unlocked(address)
+  }
+}
+
+/// The CPU's view of the machine, over an engine's devices. The scheduler
+/// builds its bus from the fields instead, since it holds the CPU and PPU
+/// at the same time.
+impl<'a> From<&'a mut Engine> for Bus<'a> {
+  fn from(engine: &'a mut Engine) -> Self {
+    let Engine { joypad, apu, timer, serial, cartridge, mem, .. } = engine;
+    Bus::new(joypad, apu, timer, serial, cartridge, mem)
   }
 }

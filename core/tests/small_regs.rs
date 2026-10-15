@@ -3,7 +3,7 @@
 //! post-boot BGP/OBP palette defaults the boot ROM leaves behind.
 mod support;
 
-use spelpojk::{Engine, EngineOptions, SystemMode};
+use spelpojk::{Engine, SystemMode};
 
 /// 32 KiB zeroed ROM with the given CGB header flag and a valid checksum.
 /// The CPU idles on a stream of NOPs from 0x0100 — harmless, and it keeps
@@ -19,13 +19,7 @@ fn rom(cgb_flag: u8) -> Vec<u8> {
 
 fn engine(mode: SystemMode) -> Engine {
   let cgb_flag = if mode == SystemMode::Cgb { 0x80 } else { 0x00 };
-  Engine::try_new_with_options(
-    rom(cgb_flag),
-    &EngineOptions {
-      mode: Some(mode),
-    },
-  )
-  .expect("valid ROM")
+  Engine::try_new_in_mode(rom(cgb_flag), mode).expect("valid ROM")
 }
 
 fn cgb() -> Engine {

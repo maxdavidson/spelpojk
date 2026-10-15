@@ -78,7 +78,7 @@ fn row_values(emu: &Engine, y: usize) -> Vec<u16> {
 #[test]
 fn read_mid_frame_yields_a_split_buffer() {
   let rom = base_rom();
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("valid ROM");
 
   // Let the boot program run so the LCD is on.
   emu.tick_cycles(4_000);
@@ -140,7 +140,7 @@ fn read_mid_frame_yields_a_split_buffer() {
 #[test]
 fn published_frame_swaps_in_at_vblank() {
   let rom = base_rom();
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("valid ROM");
   emu.tick_cycles(4_000);
 
   emu.write(0xFF47, 0xE4); // shade 0

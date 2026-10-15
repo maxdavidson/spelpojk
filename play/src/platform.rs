@@ -26,7 +26,7 @@ impl RealTimeClock for SystemClock {
 /// Panics when the ROM file cannot be read or has an invalid header.
 pub fn boot(rom_path: &str) -> Engine {
   let rom = std::fs::read(rom_path).expect("failed to read ROM");
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("invalid ROM header");
   emu.set_clock(Box::new(SystemClock));
   load_battery(&mut emu, rom_path);
   emu

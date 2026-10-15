@@ -30,11 +30,12 @@ enum Outcome {
 }
 
 fn run(rom: &'static [u8], mode: Option<SystemMode>) -> Outcome {
-  let mut emu = match Engine::try_new_with_options(
-    rom,
-    &spelpojk::EngineOptions { mode },
-  ) {
-    Ok(e) => e,
+  let built = match mode {
+    Some(mode) => Engine::try_new_in_mode(rom, mode),
+    None => Engine::try_new(rom),
+  };
+  let mut emu = match built {
+    Ok(emu) => emu,
     Err(e) => return Outcome::Fail(format!("invalid ROM: {e}")),
   };
   for _ in 0..CHUNKS {

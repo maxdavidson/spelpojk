@@ -23,7 +23,7 @@ fn frame_hash(frame: &[u16]) -> u64 {
 
 /// Run `rom` for `frames` completed frames and return the final screen hash.
 fn screen_after(rom: &'static [u8], frames: u32) -> u64 {
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("valid ROM");
   for _ in 0..frames {
     emu.tick_to_vblank(200_000);
   }

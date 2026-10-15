@@ -23,11 +23,11 @@ injected trait, so the same core runs natively, in wasm, and headless.
 ## Using it
 
 ```rust
-use spelpojk::{Button, Engine, EngineOptions};
+use spelpojk::{Button, Engine};
 
 let rom = std::fs::read("game.gb")?;
-// The ROM header picks DMG or CGB; `EngineOptions` can force one.
-let mut emu = Engine::try_new_with_options(rom, &EngineOptions { mode: None })?;
+// The ROM header picks DMG or CGB; `Engine::try_new_in_mode` forces one.
+let mut emu = Engine::try_new(rom)?;
 
 loop {
   emu.set_button_pressed(Button::A, true);

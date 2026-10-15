@@ -308,8 +308,8 @@ mod tests {
 
   #[test]
   fn a_snapshot_from_another_mapper_is_refused() {
-    let mut plain = Engine::new(rom_of_type(0x00));
-    let mbc5 = Engine::new(rom_of_type(0x19));
+    let mut plain = Engine::try_new(rom_of_type(0x00)).expect("valid ROM");
+    let mbc5 = Engine::try_new(rom_of_type(0x19)).expect("valid ROM");
     assert!(matches!(
       plain.load_state(mbc5.save_state()),
       Err(SaveStateError::MapperMismatch)
@@ -322,8 +322,8 @@ mod tests {
     // changes the ROM's identity and nothing else.
     let mut other_rom = rom_of_type(0x00);
     other_rom[0x014F] = 1;
-    let mut other = Engine::new(other_rom);
-    let plain = Engine::new(rom_of_type(0x00));
+    let mut other = Engine::try_new(other_rom).expect("valid ROM");
+    let plain = Engine::try_new(rom_of_type(0x00)).expect("valid ROM");
     assert!(matches!(
       other.load_state(plain.save_state()),
       Err(SaveStateError::RomMismatch { .. })
@@ -332,11 +332,11 @@ mod tests {
 
   #[test]
   fn an_mbc2_cartridge_round_trips_through_bytes() {
-    let emu = Engine::new(rom_of_type(0x05));
+    let emu = Engine::try_new(rom_of_type(0x05)).expect("valid ROM");
     let mut buf = Vec::new();
     emu.save_state().save_into(&mut buf).expect("encode");
     let state = SaveState::load_from_bytes(&buf).expect("decode");
-    let mut again = Engine::new(rom_of_type(0x05));
+    let mut again = Engine::try_new(rom_of_type(0x05)).expect("valid ROM");
     again.load_state(state).expect("same mapper and ROM");
   }
 }

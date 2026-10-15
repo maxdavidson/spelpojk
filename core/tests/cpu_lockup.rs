@@ -21,7 +21,7 @@ fn undefined_opcode_hangs_the_cpu_through_interrupts() {
   // The VBlank handler would count in C.
   rom[0x40..0x43].copy_from_slice(&[0x0C, 0xD9, 0x00]); // inc c; reti
   support::fix_header_checksum(&mut rom);
-  let mut emu = Engine::new(rom);
+  let mut emu = Engine::try_new(rom).expect("valid ROM");
   let (b, c) = (emu.cpu_regs().b(), emu.cpu_regs().c());
   emu.tick_cycles(3 * 70224);
   let r = emu.cpu_regs();
