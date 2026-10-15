@@ -51,91 +51,82 @@ struct Pending {
   age: u8,
 }
 
-/// Pixels popped but not yet coloured, oldest first: a fixed ring instead
-/// of a `Vec`, so colouring the oldest is no shift of the rest.
+/// Pixels popped but not yet coloured: a slot per dot of the colour delay
+/// instead of a `Vec`, so colouring the oldest is no shift of the rest.
 ///
-/// At most one pixel is popped a dot and each waits seven dots, so no more
-/// than seven are ever in flight. Ages are kept as a birth time against a
-/// dot `clock`, so ageing them all is one increment. It serializes exactly
-/// as the `Vec<Pending>` it replaced (a sequence with explicit ages), so
-/// save states are unchanged.
+/// At most one pixel is popped a dot, and each is coloured exactly
+/// [`PendingQueue::DELAY`] dots later. So a pixel popped at `clock` value
+/// `c` lives in slot `c & 7` until clock `c + 7`, and each dot has at most
+/// one pixel to colour, in a known slot. It serializes exactly as the
+/// `Vec<Pending>` it replaced (oldest first, with explicit ages), so save
+/// states are unchanged.
 #[derive(Clone, Debug, Default)]
 struct PendingQueue {
-  /// The pixels; `age` holds the `clock` value the pixel was popped at.
-  buf: [Pending; PendingQueue::CAP],
-  head: u8,
-  len: u8,
+  /// The pixels by `clock & 7` at their pop; `age` is unused here.
+  buf: [Pending; 8],
+  /// Bit `i`: slot `i` holds a pixel.
+  full: u8,
   /// Dots since an arbitrary origin, wrapping.
   clock: u8,
 }
 
 impl PendingQueue {
-  const CAP: usize = 8;
-  const MASK: u8 = (PendingQueue::CAP - 1) as u8;
+  /// Dots from a pixel's pop to its colouring (the `Vec`'s age > 6).
+  const DELAY: u8 = 7;
 
   fn is_empty(&self) -> bool {
-    self.len == 0
+    self.full == 0
   }
 
-  fn slot(&self, i: u8) -> usize {
-    usize::from(self.head.wrapping_add(i) & PendingQueue::MASK)
+  /// Add a pixel popped now (age 0).
+  fn push(&mut self, p: Pending) {
+    let slot = self.clock & 7;
+    debug_assert_eq!(self.full & (1 << slot), 0);
+    self.buf[usize::from(slot)] = p;
+    self.full |= 1 << slot;
   }
 
-  /// Append a pixel popped now (age 0).
-  fn push(&mut self, mut p: Pending) {
-    debug_assert!(usize::from(self.len) < PendingQueue::CAP);
-    p.age = self.clock;
-    let at = self.slot(self.len);
-    self.buf[at] = p;
-    self.len += 1;
-  }
-
-  /// Remove and return the oldest pixel if it is older than `delay` dots.
-  fn pop_older_than(&mut self, delay: u8) -> Option<Pending> {
-    if self.len == 0 {
+  /// Advance a dot and take the pixel that is now old enough, if any.
+  fn tick(&mut self) -> Option<Pending> {
+    self.clock = self.clock.wrapping_add(1);
+    let slot = self.clock.wrapping_sub(PendingQueue::DELAY) & 7;
+    let bit = 1 << slot;
+    if self.full & bit == 0 {
       return None;
     }
-    let p = self.buf[usize::from(self.head & PendingQueue::MASK)];
-    if self.clock.wrapping_sub(p.age) <= delay {
-      return None;
-    }
-    self.head = self.head.wrapping_add(1) & PendingQueue::MASK;
-    self.len -= 1;
-    Some(p)
-  }
-
-  /// The pixels oldest first, with their ages as the `Vec` stored them.
-  fn iter(&self) -> impl ExactSizeIterator<Item = Pending> + '_ {
-    (0..self.len).map(|i| {
-      let mut p = self.buf[self.slot(i)];
-      p.age = self.clock.wrapping_sub(p.age);
-      p
-    })
+    self.full &= !bit;
+    Some(self.buf[usize::from(slot)])
   }
 }
 
 impl serde::Serialize for PendingQueue {
   fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-    s.collect_seq(self.iter())
+    // Oldest first, as the `Vec` held them, with their ages.
+    let pixels: Vec<Pending> = (0..PendingQueue::DELAY)
+      .rev()
+      .filter_map(|age| {
+        let slot = self.clock.wrapping_sub(age) & 7;
+        (self.full & (1 << slot) != 0).then(|| Pending {
+          age,
+          ..self.buf[usize::from(slot)]
+        })
+      })
+      .collect();
+    pixels.serialize(s)
   }
 }
 
 impl<'de> serde::Deserialize<'de> for PendingQueue {
   fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-    let v = Vec::<Pending>::deserialize(d)?;
-    if v.len() > PendingQueue::CAP {
-      return Err(serde::de::Error::invalid_length(
-        v.len(),
-        &"at most 8 pending pixels",
-      ));
-    }
+    // Between dots each waiting pixel is 0-6 dots old, one pixel per age.
     let mut q = PendingQueue::default();
-    for p in v {
-      // Born `age` dots before clock 0.
-      let age = p.age;
-      q.push(p);
-      let at = q.slot(q.len - 1);
-      q.buf[at].age = 0u8.wrapping_sub(age);
+    for p in Vec::<Pending>::deserialize(d)? {
+      let slot = 0u8.wrapping_sub(p.age) & 7;
+      if p.age >= PendingQueue::DELAY || q.full & (1 << slot) != 0 {
+        return Err(serde::de::Error::custom("invalid pending pixel ages"));
+      }
+      q.buf[usize::from(slot)] = p;
+      q.full |= 1 << slot;
     }
     Ok(q)
   }
@@ -571,9 +562,7 @@ impl Mode3 {
     // Fitted to Mealybug's m3_bgp_change: the LCD colours a pixel six dots
     // after the FIFO pops it, so a palette write reaches pixels already
     // popped.
-    let delay = 6;
-    self.pending.clock = self.pending.clock.wrapping_add(1);
-    while let Some(p) = self.pending.pop_older_than(delay) {
+    if let Some(p) = self.pending.tick() {
       self.colour(p, cgb, line, mem);
     }
   }
