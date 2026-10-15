@@ -416,7 +416,7 @@ impl Memory {
   pub(crate) fn palette(&self, address: u16) -> u8 {
     match self.palette_glitch {
       Some((at, value)) if at == address => value,
-      _ => self.read(address),
+      _ => self.io_reg(address),
     }
   }
 
