@@ -727,6 +727,7 @@ impl Memory {
   /// A byte of VRAM ($8000-$9FFF), or of WRAM and its echo ($C000-$FDFF).
   /// The one decode the CPU's data reads share with `read`.
   #[inline(always)]
+  #[allow(clippy::inline_always)] // Constant addresses fold at each call site.
   pub(crate) fn read_ram(&self, address: u16) -> u8 {
     if address < 0xA000 {
       self.vram_bank()[(address & 0x1FFF) as usize]
@@ -748,6 +749,7 @@ impl Memory {
   }
 
   #[inline(always)]
+  #[allow(clippy::inline_always)] // Constant addresses fold at each call site.
   pub fn read(&self, address: u16) -> u8 {
     match address {
       // VRAM (selected bank), WRAM and its echo
@@ -879,6 +881,7 @@ impl Memory {
   }
 
   #[inline(always)]
+  #[allow(clippy::inline_always)] // Constant addresses fold at each call site.
   pub fn write(&mut self, address: u16, value: u8) {
     match address {
       // VRAM (selected bank)
