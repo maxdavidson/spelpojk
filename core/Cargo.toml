@@ -26,3 +26,8 @@ thiserror = "2.0.9"
 # access, and nothing has to be widened to `pub` to be snapshotted.
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", features = ["alloc"] }
+
+# Throughput benchmark: a plain binary (no criterion), see docs/benchmarking.md.
+[[bench]]
+name = "engine"
+harness = false
