@@ -193,6 +193,9 @@ impl Bus<'_> {
       // Cartridge RAM
       0xA000..=0xBFFF => self.cartridge.read_ram(address),
 
+      // VRAM, WRAM and its echo
+      0x8000..=0x9FFF | 0xC000..=0xFDFF => self.mem.read_ram(address),
+
       // Joypad (P1)
       0xFF00 => self.joypad.read(address),
 
@@ -234,7 +237,7 @@ impl Bus<'_> {
       }
 
       // Plain memory (RAM, misc I/O incl. IF/LY/STAT, HRAM, IE)
-      _ => self.mem.read(address),
+      _ => self.mem.read_dyn(address),
     }
   }
 

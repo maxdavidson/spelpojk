@@ -724,22 +724,34 @@ impl Memory {
     &mut self.wram[self.wram_index()]
   }
 
+  /// A byte of VRAM ($8000-$9FFF), or of WRAM and its echo ($C000-$FDFF).
+  /// The one decode the CPU's data reads share with `read`.
+  #[inline(always)]
+  pub(crate) fn read_ram(&self, address: u16) -> u8 {
+    if address < 0xA000 {
+      self.vram_bank()[(address & 0x1FFF) as usize]
+    } else if address & 0x1000 == 0 {
+      // WRAM bank 0, and its echo at $E000-$EFFF
+      self.wram[0][(address & 0x0FFF) as usize]
+    } else {
+      // WRAM selected bank (fixed bank 1 on DMG), and its echo (Echo RAM
+      // mirrors $C000-$DDFF at $E000-$FDFF)
+      self.wram_bank()[(address & 0x0FFF) as usize]
+    }
+  }
+
+  /// `read` for the bus, whose addresses are never constants: one shared
+  /// copy of the decoder instead of one per call site.
+  #[inline(never)]
+  pub(crate) fn read_dyn(&self, address: u16) -> u8 {
+    self.read(address)
+  }
+
   #[inline(always)]
   pub fn read(&self, address: u16) -> u8 {
     match address {
-      // VRAM (selected bank)
-      0x8000..=0x9FFF => self.vram_bank()[(address & 0x1FFF) as usize],
-
-      // WRAM Bank 0, and its echo
-      0xC000..=0xCFFF | 0xE000..=0xEFFF => {
-        self.wram[0][(address & 0x0FFF) as usize]
-      }
-
-      // WRAM selected bank (fixed bank 1 on DMG), and its echo
-      // (Echo RAM mirrors 0xC000-0xDDFF at 0xE000-0xFDFF)
-      0xD000..=0xDFFF | 0xF000..=0xFDFF => {
-        self.wram_bank()[(address & 0x0FFF) as usize]
-      }
+      // VRAM (selected bank), WRAM and its echo
+      0x8000..=0x9FFF | 0xC000..=0xFDFF => self.read_ram(address),
 
       // OAM (Object Attribute Memory)
       0xFE00..=0xFE9F => self.oam[(address & 0xFF) as usize],
