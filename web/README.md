@@ -42,20 +42,31 @@ bits of the button mask, so two sources can be held at once.
 
 | Path | Contents |
 |---|---|
-| `src/emulator/Emulator.ts` | Owns the wasm `Engine`, the clock and the audio pump; no React or DOM. |
-| `src/emulator/frameRenderer.ts` | BGR555 frame to canvas. |
+| `src/emulator/emulator.worker.ts` | The core, the frame clock, the presentation and the audio production. Runs in a worker, so a busy page cannot stall the game. |
+| `src/emulator/Emulator.ts` | The page's side of the worker: starts it, relays requests, keeps the UI's values current. Draws and paces nothing. |
+| `src/emulator/protocol.ts` | The messages between the page and the worker. |
+| `src/emulator/pacing.ts`, `geometry.ts` | The wall-clock pacer, and the screen and clock constants. |
+| `src/emulator/frameRenderer.ts` | BGR555 frame to the worker's canvas, with WebGL2. |
+| `src/emulator/audio.ts` | The AudioContext and its AudioWorkletNode, and the audio transport the worker uses. |
 | `src/emulator/input.ts`, `buttons.ts` | Keyboard, gamepad and touch into one button mask. |
 | `src/emulator/storage.ts` | IndexedDB library: each ROM stored with its battery save. |
 | `src/emulator/zip.ts` | ZIP container parsing and CRC-32. |
-| `src/audio/` | AudioWorklet processor and the shared ring buffer it reads. |
+| `src/audio/` | The AudioWorklet processor, and the shared-memory ring it reads. |
 | `src/components/` | ROM picker, screen, touch controls, fullscreen. |
 
 **Pacing.** Emulation runs on wall-clock time, not on display refreshes.
 Each animation frame converts the elapsed time into master clocks (4,194,304
 a second) and runs exactly that many, carrying the remainder forward. Speed
-is then right at any refresh rate, and because the APU produces 44,100
-samples a second of emulated time, the AudioWorklet's buffer stays level.
-Drawing happens whenever the browser composites; nothing depends on it.
+is then right at any refresh rate. The loop runs in the emulator worker, on
+its own `requestAnimationFrame`.
+
+**Audio transport.** The worker hands samples to the AudioWorklet over a
+SharedArrayBuffer ring when the page is cross-origin isolated, which the
+Vite dev and preview servers and the deployment must provide with
+`Cross-Origin-Opener-Policy: same-origin` and
+`Cross-Origin-Embedder-Policy: require-corp`. Without isolation, the worker
+posts packets to the worklet's own MessagePort instead. That path runs
+through the browser's audio stack, so it needs a longer prebuffer.
 
 **Saves.** Battery RAM is written to IndexedDB, beside the ROM it belongs
 to, every 30 seconds while it changes and when the page is hidden.

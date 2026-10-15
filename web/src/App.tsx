@@ -1,28 +1,28 @@
 /**
  * The application shell.
  *
- * Owns the three long-lived objects — the emulator, the audio controller and
- * the input manager — and wires them: input writes a mask, the mask reaches
- * the core, the core's frames reach the canvas, the core's samples reach the
- * audio context, and the core's cartridge RAM reaches IndexedDB.
+ * Owns the long-lived objects — the audio controller, the input manager and
+ * the emulator host — and wires them. The core runs in a worker: input writes a
+ * mask, the host relays it, the worker presents frames to the canvas and sends
+ * samples to the audio transport, and the core's cartridge RAM reaches
+ * IndexedDB through the host. React only renders the UI, so a busy render
+ * cannot stall the game.
  *
- * Three things worth knowing before changing this file:
+ * Things worth knowing before changing this file:
  *
  *  1. An AudioContext can only start from a user gesture (iOS), and an `await`
  *     ends that gesture's chain. `startRom` therefore resumes audio before its
  *     first await of its own.
- *  2. Hiding the page pauses the emulator: a backgrounded tab is throttled, so
- *     the loop would otherwise run flat out and the restored frame would arrive
- *     minutes late.
- *  3. The battery save is flushed when the page is hidden, on `pagehide`, and
- *     on a timer, so a player who closes the tab right after a save point does
- *     not lose it.
+ *  2. The canvas can be transferred to the worker only once, so the worker is
+ *     created on the first ROM start and reused for every ROM after that.
+ *  3. Hiding the page pauses the emulator. The battery save is flushed when
+ *     the page is hidden, on `pagehide`, and on a timer, so a player who closes
+ *     the tab right after a save point does not lose it.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioController } from "./emulator/audio";
 import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
-import { FrameRenderer } from "./emulator/frameRenderer";
 import { InputManager } from "./emulator/input";
 import { deleteState, loadState, romId, saveState } from "./emulator/storage";
 import { RomPicker } from "./components/RomPicker";
@@ -59,9 +59,12 @@ async function loadSave(
 }
 
 export function App() {
-  const rendererRef = useRef<FrameRenderer | null>(null);
-  const emulatorRef = useRef<Emulator | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  // The emulator host. Created on the first ROM start, then reused: the worker
+  // and the canvas it owns live as long as the page does.
+  const hostRef = useRef<Emulator | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
+  // The key of the ROM that is running, or null when none is.
   const romKeyRef = useRef<string | null>(null);
   // The battery write count at the last save. Null after a failed save, so the
   // next flush writes again.
@@ -86,11 +89,6 @@ export function App() {
   const [audio] = useState(() => new AudioController());
   const [input] = useState(() => new InputManager());
 
-  /** Draw one frame on the GPU. The renderer exists while the canvas is mounted. */
-  const drawFrame = useCallback((pixels: Uint16Array) => {
-    rendererRef.current?.draw(pixels);
-  }, []);
-
   // ---- persistence ---------------------------------------------------------
 
   /**
@@ -100,12 +98,21 @@ export function App() {
    * not be hidden from the player.
    */
   const flushBattery = useCallback(async () => {
-    const emulator = emulatorRef.current;
+    const host = hostRef.current;
     const key = romKeyRef.current;
-    if (!emulator || !key) return;
-    const writes = emulator.batteryWrites();
+    if (!host || !key) return;
+    const writes = host.batteryWrites();
     if (writes === flushedWritesRef.current) return;
-    const battery = emulator.saveBattery();
+    let battery: Uint8Array;
+    try {
+      battery = await host.saveBattery();
+    } catch (cause) {
+      flushedWritesRef.current = null;
+      setError(
+        `Could not read your progress: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+      return;
+    }
     if (battery.length === 0) return;
     flushedWritesRef.current = writes;
     try {
@@ -118,12 +125,12 @@ export function App() {
     }
   }, []);
 
-  /** Detach the running game from input and stop its frame loop. */
-  const retireEmulator = useCallback(() => {
+  /** Detach the running game from input and stop it. The worker stays up. */
+  const retireGame = useCallback(() => {
     unsubscribeRef.current?.();
     unsubscribeRef.current = null;
-    emulatorRef.current?.dispose();
-    emulatorRef.current = null;
+    hostRef.current?.pause();
+    hostRef.current?.setMask(0);
     romKeyRef.current = null;
   }, []);
 
@@ -146,36 +153,47 @@ export function App() {
         // save is read only after that write has been issued.
         await flushBattery();
         if (!isCurrent()) return;
-        retireEmulator();
+        retireGame();
 
         const key = await romId(bytes);
         const battery = await loadSave(key, name);
-        const next = await Emulator.create(bytes);
-        if (!isCurrent()) {
-          next.dispose();
-          return;
+        if (!isCurrent()) return;
+
+        let host = hostRef.current;
+        if (!host) {
+          const canvas = canvasRef.current;
+          const endpoint = audio.takeEndpoint();
+          if (!canvas || !endpoint) {
+            setError("The screen or the audio is not ready");
+            setStatus("error");
+            setTitle(null);
+            return;
+          }
+          host = Emulator.connect(canvas, endpoint, (message) => {
+            setError(message);
+            setStatus("error");
+            setTitle(null);
+          });
+          hostRef.current = host;
         }
 
-        // Restore the battery before the first frame, so the game opens on
-        // the save it would have had on hardware.
-        if (battery) next.loadBattery(battery);
-        // The restored save is already stored, so it is the baseline.
-        flushedWritesRef.current = next.batteryWrites();
-
-        next.setFrameCallback(drawFrame);
-        next.setAudioSink(audio);
-        emulatorRef.current = next;
+        // The worker replaces its game and reports the battery write count
+        // before it acknowledges the load, so the restored save is the baseline.
+        await host.load(bytes, battery ?? null);
+        if (!isCurrent()) return;
+        flushedWritesRef.current = host.batteryWrites();
         romKeyRef.current = key;
 
         // One subscription, pushed into the core on every mask change: the
         // input manager is the only writer, so keyboard, gamepad and touch
         // cannot clobber each other's held buttons.
+        const current = host;
         unsubscribeRef.current = input.onChange((mask: ButtonMask) => {
-          next.setMask(mask);
+          current.setMask(mask);
         });
-        next.setMask(input.mask);
+        current.setMask(input.mask);
 
-        next.start();
+        current.start();
         setStatus("running");
         setPaused(false);
       } catch (cause) {
@@ -189,7 +207,7 @@ export function App() {
         setTitle(null);
       }
     },
-    [audio, input, drawFrame, flushBattery, retireEmulator],
+    [audio, input, flushBattery, retireGame],
   );
 
   // ---- effects -------------------------------------------------------------
@@ -207,24 +225,28 @@ export function App() {
   }, [input]);
 
   // Teardown on unmount. Bumping the ticket keeps a ROM that is still loading
-  // from attaching after this point.
+  // from attaching after this point. The battery is flushed before the worker
+  // is stopped, since the flush asks the worker for it.
   useEffect(
     () => () => {
       romTicketRef.current += 1;
-      void flushBattery();
-      retireEmulator();
+      void flushBattery().finally(() => {
+        retireGame();
+        hostRef.current?.dispose();
+        hostRef.current = null;
+      });
       void audio
         .dispose()
         .catch((cause: unknown) => console.warn("audio did not close", cause));
     },
-    [audio, flushBattery, retireEmulator],
+    [audio, flushBattery, retireGame],
   );
 
   // Rumble forwarding, throttled so a busy game cannot spam the motor.
   useEffect(() => {
     if (status !== "running" || paused) return;
     const id = window.setInterval(() => {
-      if (!emulatorRef.current?.rumble) return;
+      if (!hostRef.current?.rumble) return;
       const now = Date.now();
       if (now - lastRumbleRef.current < RUMBLE_COOLDOWN_MS) return;
       lastRumbleRef.current = now;
@@ -238,7 +260,7 @@ export function App() {
   // not lose the last 30 s.
   useEffect(() => {
     if (status !== "running" || paused) return;
-    const id = window.setInterval(flushBattery, AUTOSAVE_MS);
+    const id = window.setInterval(() => void flushBattery(), AUTOSAVE_MS);
     return () => window.clearInterval(id);
   }, [status, paused, flushBattery]);
 
@@ -251,14 +273,15 @@ export function App() {
     const onHidden = () => {
       if (!document.hidden) return;
       void flushBattery();
-      emulatorRef.current?.pause();
+      hostRef.current?.pause();
       setPaused(true);
       setStatus((current) => (current === "running" ? "paused" : current));
     };
-    window.addEventListener("pagehide", flushBattery);
+    const onPageHide = () => void flushBattery();
+    window.addEventListener("pagehide", onPageHide);
     document.addEventListener("visibilitychange", onHidden);
     return () => {
-      window.removeEventListener("pagehide", flushBattery);
+      window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("visibilitychange", onHidden);
     };
   }, [flushBattery]);
@@ -271,10 +294,10 @@ export function App() {
       setFps(0);
       return;
     }
-    let previous = emulatorRef.current?.frameCount ?? 0;
+    let previous = hostRef.current?.frameCount ?? 0;
     let windowStart = performance.now();
     const id = window.setInterval(() => {
-      const total = emulatorRef.current?.frameCount ?? previous;
+      const total = hostRef.current?.frameCount ?? previous;
       const now = performance.now();
       const elapsed = now - windowStart;
       windowStart = now;
@@ -287,15 +310,10 @@ export function App() {
 
   // ---- render --------------------------------------------------------------
 
+  // The canvas is only remembered here. It is handed to the worker, which owns
+  // it from then on, when the first ROM starts.
   const onCanvas = useCallback((canvas: HTMLCanvasElement | null) => {
-    rendererRef.current?.dispose();
-    rendererRef.current = null;
-    if (!canvas) return;
-    try {
-      rendererRef.current = new FrameRenderer(canvas);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-    }
+    canvasRef.current = canvas;
   }, []);
 
   const onPress = useCallback(
@@ -306,16 +324,16 @@ export function App() {
   );
 
   const togglePause = useCallback(() => {
-    const emulator = emulatorRef.current;
-    if (!emulator) return;
+    const host = hostRef.current;
+    if (!host || !romKeyRef.current) return;
     if (paused) {
       void audio.resume();
-      emulator.start();
+      host.start();
       setPaused(false);
       setStatus("running");
       setMenuOpen(false);
     } else {
-      emulator.pause();
+      host.pause();
       void audio.suspend();
       setPaused(true);
       setStatus("paused");
@@ -324,7 +342,7 @@ export function App() {
 
   /** Advance exactly one emulated frame while paused. */
   const stepOnce = useCallback(() => {
-    emulatorRef.current?.stepFrame();
+    hostRef.current?.stepFrame();
   }, []);
 
   const toggleMute = useCallback(() => {

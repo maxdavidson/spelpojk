@@ -1,169 +1,108 @@
 /**
- * Audio output for the emulator.
+ * Audio output: one AudioContext and one AudioWorkletNode, fed by the emulator
+ * worker.
  *
- * The core mixes stereo `i16` at 44.1 kHz; one emulated frame yields roughly
- * 738 stereo samples. The browser wants a continuous stream, so the two sides
- * meet at a ring buffer — drained by an AudioWorklet where one is available,
- * and by a `ScriptProcessorNode` where it is not.
+ * The worker needs a way to reach the worklet, and the controller picks one
+ * once per context:
+ *  - a SharedArrayBuffer ring, when the page is cross-origin isolated. Nothing
+ *    on the main thread is in the path, so a long task cannot starve the speaker.
+ *  - the node's own MessagePort, when SharedArrayBuffer is not available. The
+ *    worker takes the port by transfer and posts packets to it. The browser
+ *    routes those messages through the audio stack, which a main-thread stall
+ *    delays, so this path needs the longer prebuffer.
  *
- * The worklet is preferred: `ScriptProcessorNode` runs its callback on the
- * main thread, so a GC pause or a long frame stutters the audio, and the node
- * is deprecated. The fallback stays for the case where the worklet cannot be
- * loaded. The feature is *detected*, never assumed: a missing property, or an
- * `addModule` that rejects, demotes to the fallback rather than throwing. The
- * build targets ES2022, so the browsers that run it already expose
- * `audioWorklet`; in practice the fallback covers a worklet script that is
- * blocked, for example by a content security policy.
+ * There is no ScriptProcessorNode fallback: it runs on the main thread, so the
+ * worker could not feed it. AudioWorklet is required.
  *
- * Both paths share one `RingBuffer` (see `ring-buffer.ts`) because the two
- * block sizes are unaligned: the core emits ~738 frames per emulated frame
- * while a 4096-sample callback wants 4096, so keeping only the newest block
- * would fill most of every callback with silence.
- *
- * The worklet's source is loaded from a real file — `?worker&url` makes Vite
- * emit it as an asset and hand back its URL — rather than from a `Blob` built
- * out of a template string. See the note at the top of `worklet.ts`.
+ * On iOS the context must start inside a user gesture, and an `await` ends the
+ * gesture, so `resume` starts the context before its first await.
  */
-
-import type { AudioSink } from "../emulator/Emulator";
-// Vite rewrites this into the URL of the bundled worklet asset.
 import workletUrl from "../audio/worklet.ts?worker&url";
-import { RING_FRAMES, SAMPLE_RATE } from "../audio/constants";
-import { RingBuffer } from "../audio/ring-buffer";
+import {
+  PORT_PREBUFFER_FRAMES,
+  RING_PREBUFFER_FRAMES,
+  SAMPLE_RATE,
+} from "../audio/constants";
+import { createAudioRing } from "../audio/ring";
+import type { AudioEndpoint } from "./protocol";
 
-/**
- * i16 -> f32 scale. Dividing by 32768 keeps the symmetry: -32768 maps to -1.0
- * rather than to -0.99997. The factor is a power of two, so multiplying by it
- * gives the same bits as dividing, and costs less per sample.
- */
-const I16_TO_F32 = 1 / 32768;
+/** Whether the page can share memory with a worker and the worklet. */
+function canShareMemory(): boolean {
+  return (
+    self.crossOriginIsolated === true &&
+    typeof SharedArrayBuffer !== "undefined"
+  );
+}
 
-export class AudioController implements AudioSink {
-  /** Interleaved L/R `i16` samples the core copies into. */
-  readonly buffer: Int16Array;
-
-  constructor() {
-    this.buffer = new Int16Array(RING_FRAMES * 2);
-  }
-
+export class AudioController {
   private context: AudioContext | null = null;
-  private worklet: AudioWorkletNode | null = null;
-  private scriptNode: ScriptProcessorNode | null = null;
-  /** Ring for the ScriptProcessor fallback, drained by its audio callback. */
-  private readonly ring = new RingBuffer();
   private gain: GainNode | null = null;
+  private node: AudioWorkletNode | null = null;
+  private endpoint: AudioEndpoint | null = null;
   private mutedValue = false;
 
   /**
-   * Create the graph, or start it if it already exists.
-   *
-   * Must be called from a user-gesture handler on iOS, which will not start an
-   * AudioContext otherwise.
-   *
-   * Both paths end with the context running. A new context may start
-   * suspended, so the creation path resumes it as well as the path where a
-   * context already exists. The call is made before `addModule` is awaited:
-   * iOS only honours it inside the gesture's own handler, and an await moves
-   * it out of that.
+   * Create the graph, or resume it if it exists. Must be called from a user
+   * gesture on iOS.
    */
   async resume(): Promise<void> {
-    if (!this.context) {
-      const Ctor: typeof AudioContext =
-        window.AudioContext ??
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
-      if (!Ctor) {
-        throw new Error("This browser has no Web Audio support");
-      }
-      const context = new Ctor({ sampleRate: SAMPLE_RATE });
-      const gain = context.createGain();
-      gain.gain.value = this.mutedValue ? 0 : 1;
-      gain.connect(context.destination);
-      this.context = context;
-      this.gain = gain;
-
-      const starting = context.resume();
-
-      // The worklet is preferred but not assumed. Some engines do not expose
-      // `audioWorklet` at all, and reading it unguarded would throw rather than
-      // degrade. Check before dereferencing, and fall back rather than die.
-      let node: AudioWorkletNode | null = null;
-      const worklet = context.audioWorklet;
-      if (worklet) {
-        try {
-          await worklet.addModule(workletUrl);
-          // dispose() may have run while the module was loading.
-          if (this.context !== context) return;
-          node = new AudioWorkletNode(context, "emulator-audio", {
-            outputChannelCount: [2],
-          });
-          node.connect(gain);
-        } catch (error) {
-          if (this.context !== context) return;
-          // A worklet that exists but fails to load (a blocked module URL, or
-          // a processor the engine cannot parse) is worth reporting, but not
-          // worth dying for: there is still output to be had below.
-          console.warn("audio worklet unavailable, using fallback", error);
-        }
-      }
-      this.worklet = node;
-
-      if (!node) {
-        // Fallback: `ScriptProcessorNode` on the main thread. It is deprecated
-        // and stutters under load, but it needs nothing beyond the basic Web
-        // Audio graph, and it drains the same ring buffer the worklet does.
-        const scriptNode = context.createScriptProcessor(4096, 0, 2);
-        scriptNode.onaudioprocess = (event) => {
-          const output = event.outputBuffer;
-          this.ring.pull(
-            output.getChannelData(0),
-            output.getChannelData(1),
-            output.length,
-          );
-        };
-        scriptNode.connect(gain);
-        this.scriptNode = scriptNode;
-      }
-      await starting;
+    if (this.context) {
+      await this.context.resume();
       return;
     }
-    await this.context.resume();
+
+    const Ctor: typeof AudioContext | undefined =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!Ctor) throw new Error("This browser has no Web Audio support");
+    const context = new Ctor({ sampleRate: SAMPLE_RATE });
+    if (!context.audioWorklet) {
+      throw new Error("This browser has no AudioWorklet support");
+    }
+    const gain = context.createGain();
+    gain.gain.value = this.mutedValue ? 0 : 1;
+    gain.connect(context.destination);
+    this.context = context;
+    this.gain = gain;
+
+    // Started before the first await: iOS honours the start only inside the
+    // gesture's own handler.
+    const starting = context.resume();
+    await context.audioWorklet.addModule(workletUrl);
+    // dispose() may have run while the module was loading.
+    if (this.context !== context) return;
+
+    const ring = canShareMemory() ? createAudioRing() : null;
+    const node = new AudioWorkletNode(context, "emulator-audio", {
+      outputChannelCount: [2],
+      processorOptions: {
+        prebuffer: ring ? RING_PREBUFFER_FRAMES : PORT_PREBUFFER_FRAMES,
+        ring,
+      },
+    });
+    node.connect(gain);
+    this.node = node;
+    this.endpoint = ring
+      ? { kind: "sab", ring }
+      : { kind: "port", port: node.port };
+    await starting;
   }
 
   /**
-   * Take the stereo frames the core has mixed and hand them to the audio path.
-   *
-   * Called once per emulated tick with whatever the APU produced, roughly 738
-   * stereo frames. The ring has room for a limited amount, and anything past
-   * that is dropped from the end of the block. The emulator consumes the whole
-   * block either way, so the core is never asked to hold samples back.
+   * The audio endpoint for the emulator worker. Given out once: the port can be
+   * transferred only once, and the worker is started once per page.
    */
-  commit(frames: number): void {
-    if (!this.worklet && !this.scriptNode) return;
-    const count = Math.min(frames, RING_FRAMES);
-    if (count === 0) return;
-
-    // Fresh planes for every call. The worklet takes them by transfer, so the
-    // thread boundary copies nothing; the fallback copies them into its ring.
-    const left = new Float32Array(count);
-    const right = new Float32Array(count);
-    for (let i = 0; i < count; i += 1) {
-      left[i] = (this.buffer[i * 2] ?? 0) * I16_TO_F32;
-      right[i] = (this.buffer[i * 2 + 1] ?? 0) * I16_TO_F32;
-    }
-
-    if (this.worklet) {
-      const transfer = [left.buffer, right.buffer];
-      this.worklet.port.postMessage({ left, right }, transfer);
-      return;
-    }
-    this.ring.push(left, right, count);
+  takeEndpoint(): AudioEndpoint | null {
+    const endpoint = this.endpoint;
+    this.endpoint = null;
+    return endpoint;
   }
 
   setMuted(muted: boolean): void {
     this.mutedValue = muted;
     if (this.gain && this.context) {
-      // A short ramp rather than a jump avoids a click on mute/unmute.
+      // A short ramp rather than a jump avoids a click on mute and unmute.
       this.gain.gain.setTargetAtTime(
         muted ? 0 : 1,
         this.context.currentTime,
@@ -183,17 +122,13 @@ export class AudioController implements AudioSink {
 
   /** Tear down the graph. The context is closed, not just suspended. */
   async dispose(): Promise<void> {
-    // Drop the references before awaiting close(), so that a resume() still
-    // waiting on addModule sees its context has been abandoned.
+    // Drop the references before awaiting close(), so a resume() still waiting
+    // on addModule sees its context has been abandoned.
     const context = this.context;
     this.context = null;
-    this.worklet?.disconnect();
-    this.worklet = null;
-    if (this.scriptNode) {
-      this.scriptNode.onaudioprocess = null;
-      this.scriptNode.disconnect();
-      this.scriptNode = null;
-    }
+    this.endpoint = null;
+    this.node?.disconnect();
+    this.node = null;
     this.gain?.disconnect();
     this.gain = null;
     await context?.close();

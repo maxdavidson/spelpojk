@@ -1,11 +1,8 @@
 /**
- * Sizing shared by the audio controller and its worklet.
- *
- * These live in their own module so both sides read the same numbers: the
- * controller sizes its scratch buffers from them, and the worklet sizes its
- * ring. Duplicating them in two files would let the two halves of the ring
- * disagree, and a buffer overflow in the worklet is an audible click rather
- * than a visible bug.
+ * Sizing and timing shared by the audio controller, the emulator worker that
+ * produces samples, and the worklet that plays them. Keeping them in one module
+ * stops the halves disagreeing, and a ring overflow or underrun is an audible
+ * click rather than a visible bug.
  */
 
 /**
@@ -15,10 +12,22 @@
 export const SAMPLE_RATE = 44_100;
 
 /**
- * Ring buffer capacity in stereo frames: 8192 is about 186 ms at 44.1 kHz.
- * It is a ceiling, not a target. The producer and the speaker run at the same
- * rate, so the fill level normally swings within about one emulated tick's
- * worth of samples (~16 ms at 60 Hz). The capacity is headroom for a late tick
- * or a stalled callback, not added latency.
+ * Ring capacity in stereo frames: 8192 is about 186 ms at 44.1 kHz. It must be
+ * a power of two. It is headroom for a late tick, not added latency.
  */
 export const RING_FRAMES = 8192;
+
+/**
+ * Frames the worklet waits for before it starts, on the SharedArrayBuffer ring:
+ * 1024 is about 23 ms. The producer runs in real time, so the fill level stays
+ * near this value, and it is the audio latency. The ring never waits on the
+ * page, so a stall elsewhere does not reach this path.
+ */
+export const RING_PREBUFFER_FRAMES = 1024;
+
+/**
+ * The same, on the MessagePort fallback. Port messages go through the browser's
+ * audio stack, which a main-thread stall delays, so the queue must cover the
+ * longest stall the page is likely to see: 4096 frames is about 93 ms.
+ */
+export const PORT_PREBUFFER_FRAMES = 4096;

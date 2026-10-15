@@ -1,0 +1,53 @@
+/**
+ * Messages between the page and the emulator worker.
+ *
+ * The worker owns the core, the frame clock and the frame presentation (the
+ * canvas is transferred to it). The page keeps the UI, the input, and the
+ * AudioContext. Battery and state requests carry an `id` so their replies can
+ * be matched; everything else is fire-and-forget.
+ */
+import type { ButtonMask } from "./buttons";
+
+/**
+ * How audio samples get from the worker to the speaker. Chosen by the page,
+ * once per AudioContext.
+ *
+ * - `sab`: a SharedArrayBuffer ring. The worker writes, the worklet reads, and
+ *   neither waits on the page. Needs a cross-origin isolated page.
+ * - `port`: the worklet node's own MessagePort, transferred to the worker. The
+ *   worker posts sample packets to it. Used when SharedArrayBuffer is not
+ *   available.
+ */
+export type AudioEndpoint =
+  | { kind: "sab"; ring: SharedArrayBuffer }
+  | { kind: "port"; port: MessagePort };
+
+/** Page to worker. */
+export type HostMessage =
+  | { type: "init"; canvas: OffscreenCanvas; audio: AudioEndpoint }
+  | {
+      type: "load";
+      id: number;
+      rom: Uint8Array;
+      battery: Uint8Array | null;
+    }
+  | { type: "start" }
+  | { type: "pause" }
+  | { type: "step" }
+  | { type: "mask"; mask: ButtonMask }
+  | { type: "save"; id: number }
+  | { type: "dispose" };
+
+/** Worker to page. */
+export type WorkerMessage =
+  | { type: "loaded"; id: number }
+  | { type: "battery"; id: number; bytes: Uint8Array }
+  /** A reply to a request (`id` set), or a failure with no request behind it. */
+  | { type: "error"; id: number | null; message: string }
+  /** Sent after every presented frame and after state changes. */
+  | {
+      type: "state";
+      frames: number;
+      batteryWrites: number;
+      rumble: boolean;
+    };

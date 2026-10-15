@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { SCREEN_HEIGHT, SCREEN_WIDTH } from "../emulator/Emulator";
+import { SCREEN_HEIGHT, SCREEN_WIDTH } from "../emulator/geometry";
 
 /**
  * The 160x144 canvas. Its size and fit are CSS (`object-fit: contain` in

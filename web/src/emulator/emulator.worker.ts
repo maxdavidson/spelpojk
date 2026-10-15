@@ -1,0 +1,222 @@
+/**
+ * The emulator worker: owns the wasm core, the frame clock, the frame
+ * presentation and the audio production. The page only relays input and UI
+ * requests, so a busy main thread (React rendering, layout, a long task) cannot
+ * stall the game or its sound.
+ *
+ * Pacing is the same as it was on the page: each animation frame, run the
+ * wall-clock time that has elapsed (see `pacing.ts`). `requestAnimationFrame`
+ * exists in dedicated workers, so the loop is driven the same way.
+ */
+import type { Engine } from "spelpojk-wasm";
+import { AudioRing } from "../audio/ring";
+import { RING_FRAMES } from "../audio/constants";
+import { BUTTONS, type ButtonMask } from "./buttons";
+import { CYCLES_PER_FRAME, SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
+import { FrameRenderer } from "./frameRenderer";
+import { Pacer } from "./pacing";
+import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
+import { loadWasm } from "./wasm";
+
+/**
+ * The worker's global scope, typed by hand: the DOM library types `self` as a
+ * window, and this file does not pull in the webworker library, which would
+ * clash with the DOM types elsewhere in the program.
+ */
+interface WorkerScope {
+  postMessage(message: WorkerMessage, transfer?: Transferable[]): void;
+  onmessage: ((event: MessageEvent<HostMessage>) => void) | null;
+  requestAnimationFrame(callback: (time: number) => void): number;
+  cancelAnimationFrame(id: number): void;
+}
+const scope = self as unknown as WorkerScope;
+
+const I16_TO_F32 = 1 / 32768;
+
+let engine: Engine | null = null;
+let renderer: FrameRenderer | null = null;
+let ring: AudioRing | null = null;
+let port: MessagePort | null = null;
+const pacer = new Pacer();
+const pixels = new Uint16Array(SCREEN_WIDTH * SCREEN_HEIGHT);
+/** Scratch for the core's samples: at most one ring's worth per call. */
+const samplesI16 = new Int16Array(RING_FRAMES * 2);
+const samplesF32 = new Float32Array(RING_FRAMES * 2);
+let running = false;
+let frameRequest = 0;
+/** The last frame count presented, so a tick presents each frame once. */
+let presentedFrames = 0;
+/** The newest load request. An older load that finishes late is dropped. */
+let latestLoad = 0;
+
+function post(message: WorkerMessage, transfer: Transferable[] = []): void {
+  scope.postMessage(message, transfer);
+}
+
+function errorText(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+function postState(): void {
+  if (!engine) return;
+  post({
+    type: "state",
+    frames: engine.frames_completed(),
+    batteryWrites: engine.battery_writes(),
+    rumble: engine.rumble(),
+  });
+}
+
+/** Draw the core's completed frame. */
+function present(): void {
+  if (!engine || !renderer) return;
+  if (engine.copy_completed_frame_bgr555(pixels) === 0) return;
+  renderer.draw(pixels);
+}
+
+/** Move what the core has mixed since the last call to the audio transport. */
+function pumpAudio(): void {
+  if (!engine || engine.audio_frames_available() === 0) return;
+  const written = engine.copy_audio_stereo(samplesI16);
+  if (written === 0) return;
+  engine.consume_audio(written);
+  if (ring) {
+    for (let i = 0; i < written * 2; i += 1) {
+      samplesF32[i] = (samplesI16[i] ?? 0) * I16_TO_F32;
+    }
+    ring.push(samplesF32, written);
+  } else if (port) {
+    // A fresh packet each time: the port takes it by transfer, so nothing is
+    // copied on the way to the worklet.
+    const packet = new Float32Array(written * 2);
+    for (let i = 0; i < written * 2; i += 1) {
+      packet[i] = (samplesI16[i] ?? 0) * I16_TO_F32;
+    }
+    port.postMessage({ samples: packet }, [packet.buffer]);
+  }
+}
+
+function tick(now: number): void {
+  if (!engine) return;
+  const owed = pacer.owed(now);
+  if (owed > 0) {
+    engine.tick_cycles(owed);
+    pumpAudio();
+  }
+  const frames = engine.frames_completed();
+  if (frames !== presentedFrames) {
+    presentedFrames = frames;
+    present();
+    postState();
+  }
+}
+
+function loop(now: number): void {
+  tick(now);
+  if (running) frameRequest = scope.requestAnimationFrame(loop);
+}
+
+function start(): void {
+  if (running) return;
+  running = true;
+  pacer.reset();
+  frameRequest = scope.requestAnimationFrame(loop);
+}
+
+function pause(): void {
+  running = false;
+  if (frameRequest !== 0) scope.cancelAnimationFrame(frameRequest);
+  frameRequest = 0;
+}
+
+function setMask(mask: ButtonMask): void {
+  if (!engine) return;
+  for (let index = 0; index < BUTTONS.length; index += 1) {
+    engine.set_button(index, (mask & (1 << index)) !== 0);
+  }
+}
+
+async function load(
+  id: number,
+  rom: Uint8Array,
+  battery: Uint8Array | null,
+): Promise<void> {
+  pause();
+  const seq = ++latestLoad;
+  const wasm = await loadWasm();
+  const next = new wasm.Engine(rom);
+  if (seq !== latestLoad) {
+    next.free();
+    post({ type: "loaded", id });
+    return;
+  }
+  if (battery) next.load_battery(battery);
+  engine?.free();
+  engine = next;
+  presentedFrames = next.frames_completed();
+  pacer.reset();
+  // State first: the page reads the battery count when the load resolves.
+  postState();
+  post({ type: "loaded", id });
+}
+
+function init(canvas: OffscreenCanvas, audio: AudioEndpoint): void {
+  renderer = new FrameRenderer(canvas);
+  if (audio.kind === "sab") {
+    ring = new AudioRing(audio.ring);
+  } else {
+    port = audio.port;
+  }
+}
+
+scope.onmessage = (event: MessageEvent<HostMessage>) => {
+  const message = event.data;
+  switch (message.type) {
+    case "init":
+      try {
+        init(message.canvas, message.audio);
+      } catch (cause) {
+        post({ type: "error", id: null, message: errorText(cause) });
+      }
+      break;
+    case "load":
+      load(message.id, message.rom, message.battery).catch((cause: unknown) => {
+        post({ type: "error", id: message.id, message: errorText(cause) });
+      });
+      break;
+    case "start":
+      start();
+      break;
+    case "pause":
+      pause();
+      postState();
+      break;
+    case "step":
+      if (!engine) break;
+      engine.tick_cycles(CYCLES_PER_FRAME);
+      presentedFrames = engine.frames_completed();
+      pumpAudio();
+      present();
+      postState();
+      break;
+    case "mask":
+      setMask(message.mask);
+      break;
+    case "save": {
+      if (!engine) {
+        post({ type: "error", id: message.id, message: "no game is loaded" });
+        break;
+      }
+      const bytes = engine.save_battery();
+      post({ type: "battery", id: message.id, bytes }, [bytes.buffer]);
+      break;
+    }
+    case "dispose":
+      pause();
+      renderer?.dispose();
+      renderer = null;
+      engine?.free();
+      engine = null;
+      break;
+  }
+};

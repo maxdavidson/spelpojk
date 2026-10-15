@@ -1,302 +1,205 @@
 /**
- * Owns the emulated machine: the wasm `Engine`, the frame clock, and the
- * audio pump. The React layer drives it and reads its framebuffer; nothing
- * in here imports React or touches the DOM, so it can be tested and reused
- * (a future worker port would only replace the `requestAnimationFrame` hook).
+ * The page's side of the emulator.
  *
- * ## Pacing: the emulator runs on wall-clock time, not on display refreshes
+ * The core runs in a worker (see `emulator.worker.ts`): the frame clock, the
+ * presentation and the audio production all happen there. This class starts
+ * that worker, hands it the canvas and the audio endpoint, and relays
+ * requests. It keeps the few values the UI reads synchronously (the frame
+ * count, the battery write count, the rumble motor) current from the worker's
+ * state messages.
  *
- * The temptation is one emulated frame per `requestAnimationFrame`, which is
- * wrong in both directions: a 120 Hz panel would run the game twice as fast as
- * hardware, and a throttled or busy one (a backgrounded tab, a slow phone, a
- * display at 30 Hz) would run it slow. Game speed is a property of the
- * machine, not of the screen.
- *
- * So the loop is clock-driven. A Game Boy frame is a fixed number of master
- * clocks — 154 lines x 456 dots = 70 224 T-cycles — and the master clock is
- * 4 194 304 T-cycles per second. Every animation frame we measure the
- * elapsed wall-clock time, convert it into that many T-cycles, and run
- * exactly that much emulation. What is left over carries to the next tick, so
- * a frame budget that falls mid-frame is not thrown away.
- *
- * Presentation is then exactly what `requestAnimationFrame` is for: we draw
- * the current framebuffer when the browser is about to composite, which may
- * be more or less often than 59.7 fps and does not matter. Nothing about the
- * pacing depends on the draw.
- *
- * The audio makes this consistent rather than merely independent: the APU
- * produces 44 100 samples per second of emulated time, so pacing emulation by
- * wall-clock time also paces the audio. Let the two drift apart and the
- * worklet either starves or backs up, because the audio hardware is the one
- * clock here that nobody gets to negotiate with.
+ * Nothing here draws or paces. A busy page delays a UI update, never a frame
+ * or a sample.
  */
-import { BUTTONS, type ButtonMask } from "./buttons";
-import type { Engine } from "spelpojk-wasm";
-import { loadWasm, type WasmModule } from "./wasm";
-
-/** Screen geometry, fixed by hardware. */
-export const SCREEN_WIDTH = 160;
-export const SCREEN_HEIGHT = 144;
-
-/**
- * The Game Boy's master clock: 1 T-cycle per dot at 4.194304 MHz.
- * (Pan Docs "Clock speeds".)
- */
-const MASTER_CLOCK = 4_194_304;
-
-/** One emulated frame: 154 lines x 456 dots. */
-const CYCLES_PER_FRAME = 154 * 456;
-
-/**
- * Longest catch-up allowed, in emulated milliseconds. After a stall — a GC
- * pause, a tab that was hidden, a phone that locked — the elapsed time since
- * the last tick can be seconds. Running all of it at once would freeze the
- * page for that long, so the time counted per tick is capped and the game
- * resumes slightly behind real time instead. This is the standard emulator
- * trade: losing a few seconds of game time is far better than a visible freeze.
- */
-const MAX_CATCHUP_MS = 100;
+import type { ButtonMask } from "./buttons";
+import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
 
 export type EmulatorStatus = "idle" | "running" | "paused" | "error";
 
+interface Pending {
+  resolve: (reply: WorkerMessage) => void;
+  reject: (error: Error) => void;
+}
+
 export class Emulator {
-  private engine: Engine;
-  private raf = 0;
-  /**
-   * Whole emulated frames the engine has completed, as of the last tick or
-   * step.
-   *
-   * The core's own counter — it advances at the VBlank where a finished frame
-   * is swapped into the buffer a host reads. Driving the presentation from it
-   * (rather than from this class's own cycle accounting) is what makes the
-   * picture tear-free at any refresh rate.
-   */
-  private framesCompleted = 0;
-  /** Frames the engine had completed as of the last `present`. */
-  private framesPresented = 0;
-  /** Reused frame buffer: one u16 BGR555 pixel each, never reallocated. */
-  private pixels = new Uint16Array(SCREEN_WIDTH * SCREEN_HEIGHT);
+  private readonly worker: Worker;
+  private readonly onError: (message: string) => void;
+  private readonly pending = new Map<number, Pending>();
+  private nextId = 1;
+  private framesValue = 0;
+  private writesValue = 0;
+  private rumbleValue = false;
   private statusValue: EmulatorStatus = "idle";
-  /**
-   * Called with the completed frame, as BGR555, whenever a new one is
-   * presented. The array is reused on the next frame, so read it in the call.
-   */
-  private onFrame: ((pixels: Uint16Array) => void) | null = null;
-  private audio: AudioSink | null = null;
 
-  /** Timestamp of the previous tick, or 0 before the first one. */
-  private lastTick = 0;
-  /** Emulated T-cycles owed but not yet run, carried between ticks. */
-  private cycleDebt = 0;
-
-  private constructor(engine: Engine) {
-    this.engine = engine;
+  private constructor(worker: Worker, onError: (message: string) => void) {
+    this.worker = worker;
+    this.onError = onError;
+    this.worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
+      this.receive(event.data);
+    };
+    this.worker.onerror = (event: ErrorEvent) => {
+      this.fail(event.message || "the emulator worker stopped");
+    };
   }
 
-  /** Build an engine from ROM bytes. Rejects if the ROM is not bootable. */
-  static async create(rom: Uint8Array): Promise<Emulator> {
-    const wasm: WasmModule = await loadWasm();
-    const engine = new wasm.Engine(rom);
-    return new Emulator(engine);
+  /**
+   * Start the worker, and give it the canvas and the audio endpoint. A canvas
+   * can be transferred only once, so connect at most once per canvas element.
+   * Throws if the canvas cannot be transferred.
+   *
+   * @param onError Called with a message when the emulator fails while running.
+   */
+  static connect(
+    canvas: HTMLCanvasElement,
+    audio: AudioEndpoint,
+    onError: (message: string) => void,
+  ): Emulator {
+    const offscreen = canvas.transferControlToOffscreen();
+    const worker = new Worker(
+      new URL("./emulator.worker.ts", import.meta.url),
+      {
+        type: "module",
+      },
+    );
+    const emulator = new Emulator(worker, onError);
+    const transfer: Transferable[] = [offscreen];
+    if (audio.kind === "port") transfer.push(audio.port);
+    emulator.send({ type: "init", canvas: offscreen, audio }, transfer);
+    return emulator;
+  }
+
+  /**
+   * Load a ROM into the worker, replacing any game it is running. Resolves once
+   * the core is ready. Rejects if the ROM is not bootable.
+   */
+  async load(rom: Uint8Array, battery: Uint8Array | null): Promise<void> {
+    const romCopy = rom.slice();
+    const batteryCopy = battery ? battery.slice() : null;
+    const transfer: Transferable[] = [romCopy.buffer];
+    if (batteryCopy) transfer.push(batteryCopy.buffer);
+    await this.request(
+      (id) => ({ type: "load", id, rom: romCopy, battery: batteryCopy }),
+      transfer,
+    );
+  }
+
+  /** The battery RAM, as the worker holds it now. */
+  async saveBattery(): Promise<Uint8Array> {
+    const reply = await this.request((id) => ({ type: "save", id }), []);
+    if (reply.type !== "battery") {
+      throw new Error("the emulator sent an unexpected reply");
+    }
+    return reply.bytes;
+  }
+
+  start(): void {
+    this.statusValue = "running";
+    this.send({ type: "start" });
+  }
+
+  pause(): void {
+    if (this.statusValue !== "error") this.statusValue = "paused";
+    this.send({ type: "pause" });
+  }
+
+  /** Advance exactly one emulated frame. Used while paused. */
+  stepFrame(): void {
+    this.send({ type: "step" });
+  }
+
+  /** Write the whole held-button mask to the core. */
+  setMask(mask: ButtonMask): void {
+    this.send({ type: "mask", mask });
+  }
+
+  /** Stop the worker's game and release it. */
+  dispose(): void {
+    this.send({ type: "dispose" });
+    this.worker.terminate();
+    for (const request of this.pending.values()) {
+      request.reject(new Error("the emulator was stopped"));
+    }
+    this.pending.clear();
+    this.statusValue = "idle";
   }
 
   get status(): EmulatorStatus {
     return this.statusValue;
   }
 
-  /**
-   * Write the whole held-button mask to the core. The input manager sends its
-   * combined mask on every change, and a newly started emulator is given the
-   * current one so that buttons already held carry over.
-   */
-  setMask(mask: ButtonMask): void {
-    for (let index = 0; index < BUTTONS.length; index += 1) {
-      this.engine.set_button(index, (mask & (1 << index)) !== 0);
-    }
-  }
-
-  /** Register the frame callback. Pass `null` to stop receiving frames. */
-  setFrameCallback(cb: ((pixels: Uint16Array) => void) | null): void {
-    this.onFrame = cb;
-  }
-
-  /** Attach or detach (`null`) the audio sink that receives mixed samples. */
-  setAudioSink(sink: AudioSink | null): void {
-    this.audio = sink;
-  }
-
-  /**
-   * Run exactly one emulated frame and present it. Used by a paused
-   * single-step; the running loop paces by clock instead (see the file header).
-   */
-  stepFrame(): void {
-    this.engine.tick_cycles(CYCLES_PER_FRAME);
-    // Keep the counters in step with the engine, so the FPS readout and the
-    // next tick's present check both treat the stepped frame as already shown.
-    this.framesCompleted = this.engine.frames_completed();
-    this.framesPresented = this.framesCompleted;
-    this.pumpAudio();
-    this.present();
-  }
-
-  /**
-   * Advance emulation by the wall-clock time that has elapsed since the last
-   * tick, and present the result. This is the whole loop.
-   *
-   * @param now `requestAnimationFrame`'s timestamp: the time this frame is
-   *   due to be presented, on the same origin as `performance.now`.
-   */
-  tick(now: number): void {
-    // The first tick only establishes the origin: with no previous timestamp
-    // there is no elapsed time, and inventing some would run the game
-    // instantly on the first frame.
-    if (this.lastTick === 0) {
-      this.lastTick = now;
-      return;
-    }
-
-    let elapsed = now - this.lastTick;
-    this.lastTick = now;
-    // A clock that jumps backwards (the OS correcting the wall clock, a
-    // resumed device) would otherwise subtract cycles and stall the game.
-    if (elapsed <= 0) return;
-    if (elapsed > MAX_CATCHUP_MS) {
-      elapsed = MAX_CATCHUP_MS;
-    }
-
-    // Elapsed wall-clock time -> master clocks owed. A 60 Hz tick owes
-    // 4 194 304 / 60 ~ 69 905 T-cycles, a little under one frame, and the
-    // fraction of a cycle left over carries in `cycleDebt`. The owed total
-    // follows the master clock, so the game runs at the hardware rate of
-    // 4 194 304 / 70 224 = 59.7275 frames per second, not at 60. A 120 Hz tick
-    // owes about half a frame.
-    this.cycleDebt += (elapsed / 1000) * MASTER_CLOCK;
-    const owed = Math.floor(this.cycleDebt);
-    if (owed === 0) {
-      // Nothing owed yet, so nothing to emulate — but the browser is about to
-      // composite, so show the frame we already have.
-      return;
-    }
-    this.cycleDebt -= owed;
-    this.engine.tick_cycles(owed);
-    this.pumpAudio();
-
-    // Present when the core reports a newly completed frame.
-    //
-    // The core publishes a frame exactly at the VBlank where the 144th line
-    // finishes drawing, and this counter advances at that same instant, so a
-    // present driven by it reads a buffer that was just swapped in whole.
-    //
-    // Gating on this class's own cycle count would not work: at 120 Hz each
-    // tick owes half a frame, so that count crosses a whole frame at an
-    // arbitrary point, and the read buffer could hold half of the new frame
-    // over half of the old.
-    this.framesCompleted = this.engine.frames_completed();
-    if (this.framesCompleted !== this.framesPresented) {
-      this.framesPresented = this.framesCompleted;
-      this.present();
-    }
-  }
-
-  private present(): void {
-    if (!this.onFrame) return;
-    // The *completed* frame, not the one being drawn. The core keeps two
-    // buffers and swaps them at each VBlank, so this is always a whole frame
-    // no matter when the browser asks for it.
-    // The conversion to RGB happens on the GPU (see frameRenderer.ts), so the
-    // pixels go across as they are.
-    const written = this.engine.copy_completed_frame_bgr555(this.pixels);
-    if (written === 0) return;
-    this.onFrame(this.pixels);
-  }
-
-  /**
-   * Move whatever the APU has mixed since the last tick into the sink.
-   * Drained on the same cadence as emulation rather than per presented
-   * frame, so the audio stays aligned with the emulated clock no matter how
-   * often the browser draws.
-   */
-  private pumpAudio(): void {
-    if (!this.audio) return;
-    if (this.engine.audio_frames_available() === 0) return;
-    const written = this.engine.copy_audio_stereo(this.audio.buffer);
-    if (written === 0) return;
-    this.audio.commit(written);
-    this.engine.consume_audio(written);
-  }
-
-  /** Battery-backed cartridge RAM, for persistence. Empty without a battery. */
-  saveBattery(): Uint8Array {
-    return this.engine.save_battery();
-  }
-
-  loadBattery(data: Uint8Array): void {
-    this.engine.load_battery(data);
-  }
-
-  /** Battery write count. Save only when it differs from the last save. */
-  batteryWrites(): number {
-    return this.engine.battery_writes();
-  }
-
-  /** MBC5 rumble, forwarded to the device on games that use it. */
-  get rumble(): boolean {
-    return this.engine.rumble();
-  }
-
-  /**
-   * Emulated frames the engine has completed, as of the last tick or step.
-   *
-   * This counts the *game's* frames, not the display's: on a 120 Hz panel a
-   * 60 fps game completes one emulated frame every two animation frames, so
-   * counting presentation callbacks would read double.
-   */
+  /** Emulated frames completed, as of the last state message. */
   get frameCount(): number {
-    return this.framesCompleted;
+    return this.framesValue;
   }
 
-  start(): void {
-    if (this.raf !== 0) return;
-    this.statusValue = "running";
-    // Reset the pacing clock: the elapsed time spent paused must not be
-    // paid back as a burst of catch-up emulation on resume.
-    this.lastTick = 0;
-    this.cycleDebt = 0;
-    const loop = (now: number) => {
-      this.tick(now);
-      this.raf = requestAnimationFrame(loop);
-    };
-    this.raf = requestAnimationFrame(loop);
+  /** Battery write count, as of the last state message. */
+  batteryWrites(): number {
+    return this.writesValue;
   }
 
-  pause(): void {
-    if (this.raf !== 0) {
-      cancelAnimationFrame(this.raf);
-      this.raf = 0;
+  /** MBC5 rumble motor, as of the last state message. */
+  get rumble(): boolean {
+    return this.rumbleValue;
+  }
+
+  private send(message: HostMessage, transfer: Transferable[] = []): void {
+    this.worker.postMessage(message, transfer);
+  }
+
+  private request(
+    build: (id: number) => HostMessage,
+    transfer: Transferable[],
+  ): Promise<WorkerMessage> {
+    const id = this.nextId;
+    this.nextId += 1;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.send(build(id), transfer);
+    });
+  }
+
+  private receive(message: WorkerMessage): void {
+    switch (message.type) {
+      case "state":
+        this.framesValue = message.frames;
+        this.writesValue = message.batteryWrites;
+        this.rumbleValue = message.rumble;
+        return;
+      case "loaded":
+      case "battery":
+        this.settle(message.id, message, null);
+        return;
+      case "error":
+        if (message.id === null) {
+          this.fail(message.message);
+        } else {
+          this.settle(message.id, null, new Error(message.message));
+        }
+        return;
     }
-    this.statusValue = "paused";
   }
 
-  /** Stop the loop and release every held button. */
-  dispose(): void {
-    this.pause();
-    this.setMask(0);
-    this.onFrame = null;
-    this.audio = null;
+  private settle(
+    id: number,
+    reply: WorkerMessage | null,
+    error: Error | null,
+  ): void {
+    const request = this.pending.get(id);
+    if (!request) return;
+    this.pending.delete(id);
+    if (error) {
+      request.reject(error);
+    } else if (reply) {
+      request.resolve(reply);
+    }
   }
-}
 
-/**
- * The audio half of the engine: receives N stereo frames the core has mixed
- * and blocks them for the worklet.
- *
- * The buffer is owned by the sink rather than by the emulator, because the
- * sink knows how many frames it can take in one commit; the emulator copies
- * into whatever it is handed and says how much it wrote.
- */
-export interface AudioSink {
-  /** Interleaved L/R `i16` samples the core copies into. */
-  readonly buffer: Int16Array;
-  /** Called with the number of stereo frames now populated in `buffer`. */
-  commit(frames: number): void;
+  private fail(message: string): void {
+    this.statusValue = "error";
+    for (const request of this.pending.values()) {
+      request.reject(new Error(message));
+    }
+    this.pending.clear();
+    this.onError(message);
+  }
 }

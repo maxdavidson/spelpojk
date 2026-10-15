@@ -7,7 +7,7 @@
  * an integer texture, and a fragment shader does the colour widening and the
  * nearest-neighbour sampling. Each frame is one texture upload and one draw.
  */
-import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./Emulator";
+import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
 
 const VERTEX_SOURCE = `#version 300 es
 in vec2 a_position;
@@ -85,13 +85,13 @@ function link(gl: WebGL2RenderingContext): WebGLProgram {
  * or the shaders do not compile; the caller reports that to the player.
  */
 export class FrameRenderer {
-  private readonly canvas: HTMLCanvasElement;
+  private readonly canvas: OffscreenCanvas;
   private gl: WebGL2RenderingContext | null = null;
   private program: WebGLProgram | null = null;
   private buffer: WebGLBuffer | null = null;
   private texture: WebGLTexture | null = null;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: OffscreenCanvas) {
     this.canvas = canvas;
     // Losing a context drops every GL object, so rebuild them on restore. The
     // loss must be cancelled, or the browser never sends the restore.
@@ -120,9 +120,8 @@ export class FrameRenderer {
   }
 
   /**
-   * Release this renderer's GL objects. The context itself stays alive: the
-   * canvas hands the same context to the next renderer (React StrictMode
-   * mounts twice), and losing it here would leave that one unusable.
+   * Release this renderer's GL objects. The context stays alive, so a later
+   * renderer on the same canvas can use it.
    */
   dispose(): void {
     this.canvas.removeEventListener("webglcontextlost", this.onLost);
