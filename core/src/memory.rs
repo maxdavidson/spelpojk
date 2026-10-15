@@ -387,6 +387,22 @@ impl Memory {
     }
   }
 
+  /// A plain LCD register ($FF40 and $FF42-$FF4B) as [`Memory::read`]
+  /// returns it, without the address decode: the PPU reads these every
+  /// dot. STAT ($FF41) is stored here too, without the bit 7 `read` forces.
+  #[inline]
+  pub(crate) fn io_reg(&self, address: u16) -> u8 {
+    debug_assert!((0xFF40..=0xFF4B).contains(&address));
+    self.io[usize::from(address & 0x7F)]
+  }
+
+  /// Store a plain LCD register ($FF40-$FF4B) as [`Memory::write`] does.
+  #[inline]
+  pub(crate) fn set_io_reg(&mut self, address: u16, value: u8) {
+    debug_assert!((0xFF40..=0xFF4B).contains(&address));
+    self.io[usize::from(address & 0x7F)] = value;
+  }
+
   pub(crate) fn set_palette_glitch(&mut self, address: u16, value: u8) {
     self.palette_glitch = Some((address, value));
   }

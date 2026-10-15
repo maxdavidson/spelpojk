@@ -269,7 +269,7 @@ impl Mode3 {
     if self.done {
       return;
     }
-    let lcdc = Lcdc::from_bits_truncate(mem.read(reg::LCDC));
+    let lcdc = Lcdc::from_bits_truncate(mem.io_reg(reg::LCDC));
 
     if self.stall > 0 {
       self.stall -= 1;
@@ -358,7 +358,7 @@ impl Mode3 {
   fn object_row_address(&self, index: u8, ly: u8, mem: &Memory) -> u16 {
     let (y, _, tile, _) = mem.sprite(usize::from(index));
     let flags = self.obj_flags;
-    let tall = Lcdc::from_bits_truncate(mem.read(reg::LCDC))
+    let tall = Lcdc::from_bits_truncate(mem.io_reg(reg::LCDC))
       .contains(Lcdc::TALL_SPRITES);
     let mask = if tall { 0x0F } else { 0x07 };
     let mut row = ly.wrapping_sub(y.wrapping_sub(16)) & mask;
@@ -415,12 +415,12 @@ impl Mode3 {
     if self.wx_triggered || !wy_triggered || !lcdc.contains(Lcdc::WINDOW_ON) {
       return;
     }
-    let wx = mem.read(reg::WX);
+    let wx = mem.io_reg(reg::WX);
     let pos8 = self.pos as u8;
     let activate = if wx == 0 {
       // WX=0 starts the window at once, with SCX's fine scroll in play.
       self.pos == -7
-        || (self.pos == -16 && mem.read(reg::SCX) & 7 != 0)
+        || (self.pos == -16 && mem.io_reg(reg::SCX) & 7 != 0)
         || (-15..=-8).contains(&self.pos)
     } else {
       wx < 166 + u8::from(cgb) && wx == pos8.wrapping_add(7)
@@ -466,7 +466,7 @@ impl Mode3 {
     // SCX's fine scroll: positions -16 to -9 jump to -8 once their low
     // bits match SCX's.
     if (-16..=-9).contains(&self.pos) {
-      let scx = mem.read(reg::SCX) & 7;
+      let scx = mem.io_reg(reg::SCX) & 7;
       if (self.pos as u8) & 7 == scx
         || (self.window_fetching && (self.pos as u8) & 7 == 6 && scx == 7)
       {
@@ -545,7 +545,7 @@ impl Mode3 {
 
   /// Advance the background/window fetcher by one dot.
   fn advance_fetcher(&mut self, ly: u8, window_y: u8, cgb: bool, mem: &Memory) {
-    let lcdc = Lcdc::from_bits_truncate(mem.read(reg::LCDC));
+    let lcdc = Lcdc::from_bits_truncate(mem.io_reg(reg::LCDC));
     match self.fetch {
       0 => {
         if !lcdc.contains(Lcdc::WINDOW_ON) {
@@ -567,9 +567,9 @@ impl Mode3 {
         let x = if self.window {
           self.window_tile_x
         } else if (-16..=-9).contains(&self.pos) {
-          mem.read(reg::SCX) >> 3
+          mem.io_reg(reg::SCX) >> 3
         } else {
-          let scx = i16::from(mem.read(reg::SCX));
+          let scx = i16::from(mem.io_reg(reg::SCX));
           let adjust = i16::from(cgb && !self.during_obj_fetch);
           (((scx + self.pos + 8 - adjust) / 8) & 0x1F) as u8
         };
@@ -637,7 +637,7 @@ impl Mode3 {
     if self.window {
       window_y
     } else {
-      ly.wrapping_add(mem.read(reg::SCY))
+      ly.wrapping_add(mem.io_reg(reg::SCY))
     }
   }
 }

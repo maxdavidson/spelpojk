@@ -211,7 +211,7 @@ impl PPU {
     // screen, then rebooting into the GBC-only screen). Pan Docs LCDC:
     // "Setting [bit 7] to 0 turns both [LCD and PPU] off"; "When the
     // LCDC goes from ON to OFF, LY is reset to 0".
-    if !Lcdc::from_bits_truncate(mem.read(reg::LCDC)).contains(Lcdc::LCD_ON) {
+    if !Lcdc::from_bits_truncate(mem.io_reg(reg::LCDC)).contains(Lcdc::LCD_ON) {
       self.line = 0;
       self.scanline_cycles = 4;
       self.window_y = 0xFF;
@@ -222,14 +222,14 @@ impl PPU {
       mem.set_ppu_locks(PpuLocks::default());
       mem.set_oam_bug_row(None);
       self.first_line_after_on = true;
-      mem.write(reg::LY, 0);
+      mem.set_io_reg(reg::LY, 0);
       // The mode bits (STAT 1:0) read 0 while the PPU is disabled (Pan Docs
       // STAT: the mode "Reports 0 instead when the PPU is disabled"). Without
       // this they freeze at their last value, and a ROM that polls for mode
       // 0 or 1 (`ldh a,(STAT); and 2; jr nz`) spins forever. SM8300's VRAM
       // routine does exactly that with the LCD off.
-      let stat = mem.read(reg::STAT) & !0b11;
-      mem.write(reg::STAT, stat);
+      let stat = (mem.io_reg(reg::STAT) | 0x80) & !0b11;
+      mem.set_io_reg(reg::STAT, stat);
       // The LY=LYC flag keeps its value while the LCD is off, and so does its
       // part of the STAT interrupt line: turning the LCD on with the flag
       // still set is no rising edge (Mooneye stat_lyc_onoff).
@@ -250,7 +250,7 @@ impl PPU {
     } else {
       ly
     };
-    mem.write(reg::LY, ly_reg);
+    mem.set_io_reg(reg::LY, ly_reg);
 
     // STAT (0xFF41) mode machine: 456 dots a line. Visible lines: mode 2
     // (OAM scan, dots 0-79), mode 3 (drawing, from dot 80 until the pixel
@@ -283,7 +283,7 @@ impl PPU {
     } else {
       0
     };
-    let lyc = mem.read(reg::LYC);
+    let lyc = mem.io_reg(reg::LYC);
     // The line LYC is compared with. Line 153 compares as 153, then as no
     // line, then as 0 (SameBoy display.c, the LY=153 quirk). The flag sees
     // the comparison 4 dots after the interrupt does.
@@ -294,12 +294,12 @@ impl PPU {
       _ => Some(ly),
     };
     let lyc_eq = dot >= 4 && compared(dot - 4) == Some(lyc);
-    let mut stat = mem.read(reg::STAT) & 0b1111_1000;
+    let mut stat = (mem.io_reg(reg::STAT) | 0x80) & 0b1111_1000;
     stat |= vis_mode & 0x03;
     if lyc_eq {
       stat |= 0x04;
     }
-    mem.write(reg::STAT, stat);
+    mem.set_io_reg(reg::STAT, stat);
 
     // STAT interrupt (IF bit 1): the level is latched on its rising edge.
     // The STAT mode-1 source starts 4 dots into line 144, after the VBlank
@@ -376,14 +376,14 @@ impl PPU {
   fn dot(&mut self, mem: &mut Memory) {
     let dot = self.scanline_cycles;
     if self.line < 144 {
-      let lcdc = Lcdc::from_bits_truncate(mem.read(reg::LCDC));
+      let lcdc = Lcdc::from_bits_truncate(mem.io_reg(reg::LCDC));
       if dot == 0 {
         self.m3_end = u32::MAX;
       }
       // The WY condition latches once LY has matched WY in the frame, with
       // the window enabled (Pan Docs "Window"). A late WY or LCDC write is
       // seen on the same line (SameBoy `wy_check` after the write).
-      if lcdc.contains(Lcdc::WINDOW_ON) && mem.read(reg::WY) == self.line {
+      if lcdc.contains(Lcdc::WINDOW_ON) && mem.io_reg(reg::WY) == self.line {
         self.wy_triggered = true;
       }
       if dot == 84 {
