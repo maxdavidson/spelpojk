@@ -87,12 +87,19 @@ impl APU {
   /// [`APU::mix_gains`], then emit a stereo sample if the 44.1 kHz clock
   /// crossed one. The caller keeps `cycles` within [`APU::cycles_to_emit`],
   /// so at most one sample falls in the span, on its last cycle.
-  pub(super) fn mix_span(&mut self, (gain_l, gain_r): (u32, u32), cycles: u32) {
+  /// Returns whether a sample was emitted.
+  pub(super) fn mix_span(
+    &mut self,
+    (gain_l, gain_r): (u32, u32),
+    cycles: u32,
+  ) -> bool {
     self.mix_sum_l += gain_l * cycles;
     self.mix_sum_r += gain_r * cycles;
     self.mix_count += cycles;
     self.res_acc += 44_100 * cycles;
+    let mut emitted = false;
     while self.res_acc >= 4_194_304 {
+      emitted = true;
       self.res_acc -= 4_194_304;
       let n = self.mix_count.max(1);
       let avg_l = self.mix_sum_l / n;
@@ -115,6 +122,19 @@ impl APU {
       let excess = self.samples.len() - keep;
       self.samples.drain(..excess);
     }
+    emitted
+  }
+
+  /// Recompute [`APU::synth_gains`] and [`APU::synth_budget`] from the state.
+  fn refresh_synth(&mut self) {
+    let timers = if self.power {
+      self.cycles_to_timer_event()
+    } else {
+      u32::MAX
+    };
+    self.synth_gains = self.mix_gains();
+    self.synth_budget = timers.saturating_sub(1).min(self.cycles_to_emit());
+    self.synth_valid = true;
   }
 
   /// T-cycles until the resampler next emits, counting that cycle as 1.
@@ -134,6 +154,25 @@ impl APU {
   /// emulator's speed a function of how fast the host drains its queue
   /// instead of real time.
   pub(super) fn run_synth(&mut self, cycles: u32) {
+    // The usual call lands inside the cached budget: no timer fires, so the
+    // gains hold and the whole call is one span, as the loop below would find.
+    if cycles == 0 {
+      return;
+    }
+    if !self.synth_valid {
+      self.refresh_synth();
+    }
+    if cycles <= self.synth_budget {
+      if self.power {
+        self.advance_timers(cycles);
+      }
+      self.synth_budget -= cycles;
+      if self.mix_span(self.synth_gains, cycles) {
+        self.synth_valid = false;
+      }
+      return;
+    }
+    self.synth_valid = false;
     // Registers, envelopes, the wave buffer and channel gating only change
     // between instructions, so the gains hold for the whole call. Inside it,
     // the DAC levels move only at timer events, and the resampler emits at
@@ -158,7 +197,7 @@ impl APU {
         if self.power {
           self.advance_timers(span);
         }
-        self.mix_span(gains, span);
+        let _ = self.mix_span(gains, span);
         remaining -= span;
       } else {
         if self.power {
@@ -168,7 +207,7 @@ impl APU {
             gains = self.mix_gains();
           }
         }
-        self.mix_span(gains, 1);
+        let _ = self.mix_span(gains, 1);
         remaining -= 1;
       }
     }
@@ -187,7 +226,7 @@ impl APU {
           gains = self.mix_gains();
         }
       }
-      self.mix_span(gains, 1);
+      let _ = self.mix_span(gains, 1);
     }
   }
 
