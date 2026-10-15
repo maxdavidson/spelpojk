@@ -724,19 +724,22 @@ impl Memory {
     &mut self.wram[self.wram_index()]
   }
 
+  #[inline(always)]
   pub fn read(&self, address: u16) -> u8 {
     match address {
       // VRAM (selected bank)
       0x8000..=0x9FFF => self.vram_bank()[(address & 0x1FFF) as usize],
 
-      // WRAM Bank 0
-      0xC000..=0xCFFF => self.wram[0][(address & 0x0FFF) as usize],
+      // WRAM Bank 0, and its echo
+      0xC000..=0xCFFF | 0xE000..=0xEFFF => {
+        self.wram[0][(address & 0x0FFF) as usize]
+      }
 
-      // WRAM selected bank (fixed bank 1 on DMG)
-      0xD000..=0xDFFF => self.wram_bank()[(address & 0x0FFF) as usize],
-
-      // Echo RAM (mirror of 0xC000-0xDDFF)
-      0xE000..=0xFDFF => self.read(address - 0x2000),
+      // WRAM selected bank (fixed bank 1 on DMG), and its echo
+      // (Echo RAM mirrors 0xC000-0xDDFF at 0xE000-0xFDFF)
+      0xD000..=0xDFFF | 0xF000..=0xFDFF => {
+        self.wram_bank()[(address & 0x0FFF) as usize]
+      }
 
       // OAM (Object Attribute Memory)
       0xFE00..=0xFE9F => self.oam[(address & 0xFF) as usize],
