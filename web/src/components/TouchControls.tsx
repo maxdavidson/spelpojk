@@ -31,12 +31,16 @@ function Pad({
   const down = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       // Left button only, so a middle click does not open a context menu.
-      if (event.button !== 0 && event.pointerType === "mouse") return;
+      if (event.button !== 0 && event.pointerType === "mouse") {
+        return;
+      }
       event.preventDefault();
       const first = holders.current.size === 0;
       holders.current.add(event.pointerId);
       event.currentTarget.setPointerCapture(event.pointerId);
-      if (first) setHeld(true);
+      if (first) {
+        setHeld(true);
+      }
       onPress(button, true);
     },
     [button, onPress],
@@ -44,11 +48,15 @@ function Pad({
 
   const release = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
-      if (!holders.current.delete(event.pointerId)) return;
+      if (!holders.current.delete(event.pointerId)) {
+        return;
+      }
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
-      if (holders.current.size === 0) setHeld(false);
+      if (holders.current.size === 0) {
+        setHeld(false);
+      }
       onPress(button, false);
     },
     [button, onPress],
@@ -58,8 +66,12 @@ function Pad({
   // Without this the button would stay pressed.
   const lost = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
-      if (!holders.current.delete(event.pointerId)) return;
-      if (holders.current.size === 0) setHeld(false);
+      if (!holders.current.delete(event.pointerId)) {
+        return;
+      }
+      if (holders.current.size === 0) {
+        setHeld(false);
+      }
       onPress(button, false);
     },
     [button, onPress],

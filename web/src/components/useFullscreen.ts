@@ -60,9 +60,13 @@ function currentFullscreenElement(): Element | null {
 
 function requestFullscreen(): void {
   const target = fullscreenTarget();
-  if (!target) return;
+  if (!target) {
+    return;
+  }
   const enter = target.requestFullscreen ?? target.webkitRequestFullscreen;
-  if (!enter) return;
+  if (!enter) {
+    return;
+  }
   // Both spellings return a promise that rejects if the call is not allowed
   // (no user gesture, or an element that cannot go fullscreen). Swallowed
   // deliberately: the button simply does nothing, which is what a user who
@@ -73,7 +77,9 @@ function requestFullscreen(): void {
 function exitFullscreen(): void {
   const doc = document as FullscreenDocument;
   const leave = doc.exitFullscreen ?? doc.webkitExitFullscreen;
-  if (!leave) return;
+  if (!leave) {
+    return;
+  }
   void Promise.resolve(leave.call(doc)).catch(() => {});
 }
 
@@ -98,7 +104,9 @@ export function useFullscreen(): {
   );
 
   useEffect(() => {
-    if (!supported) return undefined;
+    if (!supported) {
+      return undefined;
+    }
 
     const sync = () => setActive(currentFullscreenElement() !== null);
     // Both spellings, because Safari only fires the prefixed one.
@@ -111,9 +119,14 @@ export function useFullscreen(): {
   }, [supported]);
 
   const toggle = useCallback(() => {
-    if (!supported) return;
-    if (currentFullscreenElement()) exitFullscreen();
-    else requestFullscreen();
+    if (!supported) {
+      return;
+    }
+    if (currentFullscreenElement()) {
+      exitFullscreen();
+    } else {
+      requestFullscreen();
+    }
   }, [supported]);
 
   return {

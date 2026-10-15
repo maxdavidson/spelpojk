@@ -57,7 +57,9 @@ function errorText(cause: unknown): string {
 }
 
 function postState(): void {
-  if (!engine) return;
+  if (!engine) {
+    return;
+  }
   post({
     type: "state",
     frames: engine.frames_completed(),
@@ -68,8 +70,12 @@ function postState(): void {
 
 /** Draw the core's completed frame. */
 function present(): void {
-  if (!engine || !renderer) return;
-  if (engine.copy_completed_frame_bgr555(pixels) === 0) return;
+  if (!engine || !renderer) {
+    return;
+  }
+  if (engine.copy_completed_frame_bgr555(pixels) === 0) {
+    return;
+  }
   renderer.draw(pixels);
 }
 
@@ -82,9 +88,13 @@ function convertInterleaved(frames: number): void {
 
 /** Move what the core has mixed since the last call to the audio transport. */
 function pumpAudio(): void {
-  if (!engine || engine.audio_frames_available() === 0) return;
+  if (!engine || engine.audio_frames_available() === 0) {
+    return;
+  }
   const written = engine.copy_audio_stereo(samplesI16);
-  if (written === 0) return;
+  if (written === 0) {
+    return;
+  }
   engine.consume_audio(written);
   if (ring) {
     convertInterleaved(written);
@@ -105,7 +115,9 @@ function pumpAudio(): void {
 }
 
 function tick(now: number): void {
-  if (!engine) return;
+  if (!engine) {
+    return;
+  }
   const owed = pacer.owed(now);
   if (owed > 0) {
     engine.tick_cycles(owed);
@@ -121,11 +133,15 @@ function tick(now: number): void {
 
 function loop(now: number): void {
   tick(now);
-  if (running) frameRequest = scope.requestAnimationFrame(loop);
+  if (running) {
+    frameRequest = scope.requestAnimationFrame(loop);
+  }
 }
 
 function start(): void {
-  if (running) return;
+  if (running) {
+    return;
+  }
   running = true;
   pacer.reset();
   frameRequest = scope.requestAnimationFrame(loop);
@@ -133,12 +149,16 @@ function start(): void {
 
 function pause(): void {
   running = false;
-  if (frameRequest !== 0) scope.cancelAnimationFrame(frameRequest);
+  if (frameRequest !== 0) {
+    scope.cancelAnimationFrame(frameRequest);
+  }
   frameRequest = 0;
 }
 
 function setMask(mask: ButtonMask): void {
-  if (!engine) return;
+  if (!engine) {
+    return;
+  }
   for (let index = 0; index < BUTTONS.length; index += 1) {
     engine.set_button(index, (mask & (1 << index)) !== 0);
   }
@@ -151,7 +171,9 @@ function setMask(mask: ButtonMask): void {
 function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   pause();
   const next = new Engine(rom);
-  if (battery) next.load_battery(battery);
+  if (battery) {
+    next.load_battery(battery);
+  }
   engine?.free();
   engine = next;
   presentedFrames = next.frames_completed();
@@ -197,7 +219,9 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
       postState();
       break;
     case "step":
-      if (!engine) break;
+      if (!engine) {
+        break;
+      }
       engine.tick_cycles(CYCLES_PER_FRAME);
       presentedFrames = engine.frames_completed();
       pumpAudio();

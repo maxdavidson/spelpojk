@@ -26,8 +26,12 @@ interface RomPickerProps {
 }
 
 function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(0)} KB`;
+  }
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
@@ -57,7 +61,9 @@ export function RomPicker({ onRom, onError }: RomPickerProps) {
   // first is still reading, and it must not start a second game.
   const run = useCallback(
     async (task: () => Promise<void>) => {
-      if (busy) return;
+      if (busy) {
+        return;
+      }
       setBusy(true);
       try {
         await task();
@@ -90,7 +96,9 @@ export function RomPicker({ onRom, onError }: RomPickerProps) {
     (id: string) =>
       run(async () => {
         const stored = await loadRom(id);
-        if (!stored) throw new Error("That ROM is no longer stored");
+        if (!stored) {
+          throw new Error("That ROM is no longer stored");
+        }
         onRom(stored.name, new Uint8Array(stored.bytes));
       }),
     [run, onRom],
@@ -124,7 +132,9 @@ export function RomPicker({ onRom, onError }: RomPickerProps) {
         event.preventDefault();
         setDragging(false);
         const file = event.dataTransfer.files[0];
-        if (file) void accept(file);
+        if (file) {
+          void accept(file);
+        }
       }}
     >
       <div>
@@ -152,7 +162,9 @@ export function RomPicker({ onRom, onError }: RomPickerProps) {
             hidden
             onChange={(event) => {
               const file = event.target.files?.[0];
-              if (file) void accept(file);
+              if (file) {
+                void accept(file);
+              }
               // Reset so picking the same file twice still fires a change.
               event.target.value = "";
             }}

@@ -48,9 +48,13 @@ async function loadSave(
   name: string,
 ): Promise<Uint8Array | undefined> {
   const stored = await loadState(key);
-  if (stored) return new Uint8Array(stored.battery);
+  if (stored) {
+    return new Uint8Array(stored.battery);
+  }
   const legacy = await loadState(name);
-  if (!legacy) return undefined;
+  if (!legacy) {
+    return undefined;
+  }
   await saveState(key, new Uint8Array(legacy.battery));
   // The copy under the hash is in place. A legacy row that cannot be deleted is
   // only clutter, so its failure does not block the game.
@@ -100,9 +104,13 @@ export function App() {
   const flushBattery = useCallback(async () => {
     const host = hostRef.current;
     const key = romKeyRef.current;
-    if (!host || !key) return;
+    if (!host || !key) {
+      return;
+    }
     const writes = host.batteryWrites();
-    if (writes === flushedWritesRef.current) return;
+    if (writes === flushedWritesRef.current) {
+      return;
+    }
     let battery: Uint8Array;
     try {
       battery = await host.saveBattery();
@@ -113,7 +121,9 @@ export function App() {
       );
       return;
     }
-    if (battery.length === 0) return;
+    if (battery.length === 0) {
+      return;
+    }
     flushedWritesRef.current = writes;
     try {
       await saveState(key, battery);
@@ -147,17 +157,23 @@ export function App() {
         // Resume audio before the first await: an iOS context must be
         // started from inside the gesture, and `await` breaks that chain.
         await audio.resume();
-        if (!isCurrent()) return;
+        if (!isCurrent()) {
+          return;
+        }
 
         // The game being replaced is saved before it stops, and the new game's
         // save is read only after that write has been issued.
         await flushBattery();
-        if (!isCurrent()) return;
+        if (!isCurrent()) {
+          return;
+        }
         retireGame();
 
         const key = await romId(bytes);
         const battery = await loadSave(key, name);
-        if (!isCurrent()) return;
+        if (!isCurrent()) {
+          return;
+        }
 
         let host = hostRef.current;
         if (!host) {
@@ -183,7 +199,9 @@ export function App() {
         // The worker replaces its game and reports the battery write count
         // before it acknowledges the load, so the restored save is the baseline.
         await host.load(bytes, battery ?? null);
-        if (!isCurrent()) return;
+        if (!isCurrent()) {
+          return;
+        }
         flushedWritesRef.current = host.batteryWrites();
         romKeyRef.current = key;
 
@@ -200,7 +218,9 @@ export function App() {
         setStatus("running");
         setPaused(false);
       } catch (cause) {
-        if (!isCurrent()) return;
+        if (!isCurrent()) {
+          return;
+        }
         setError(
           cause instanceof Error
             ? `Could not start ${name}: ${cause.message}`
@@ -247,11 +267,17 @@ export function App() {
 
   // Rumble forwarding, throttled so a busy game cannot spam the motor.
   useEffect(() => {
-    if (status !== "running" || paused) return;
+    if (status !== "running" || paused) {
+      return;
+    }
     const id = window.setInterval(() => {
-      if (!hostRef.current?.rumble) return;
+      if (!hostRef.current?.rumble) {
+        return;
+      }
       const now = Date.now();
-      if (now - lastRumbleRef.current < RUMBLE_COOLDOWN_MS) return;
+      if (now - lastRumbleRef.current < RUMBLE_COOLDOWN_MS) {
+        return;
+      }
       lastRumbleRef.current = now;
       navigator.vibrate?.(60);
     }, 250);
@@ -262,7 +288,9 @@ export function App() {
   // pagehide does not, since a hidden tab pauses the game and closing it must
   // not lose the last 30 s.
   useEffect(() => {
-    if (status !== "running" || paused) return;
+    if (status !== "running" || paused) {
+      return;
+    }
     const id = window.setInterval(() => void flushBattery(), AUTOSAVE_MS);
     return () => window.clearInterval(id);
   }, [status, paused, flushBattery]);
@@ -274,7 +302,9 @@ export function App() {
   // any interval of ours.
   useEffect(() => {
     const onHidden = () => {
-      if (!document.hidden) return;
+      if (!document.hidden) {
+        return;
+      }
       void flushBattery();
       hostRef.current?.pause();
       setPaused(true);
@@ -304,7 +334,9 @@ export function App() {
       const now = performance.now();
       const elapsed = now - windowStart;
       windowStart = now;
-      if (elapsed <= 0) return;
+      if (elapsed <= 0) {
+        return;
+      }
       setFps(Math.round(((total - previous) / elapsed) * 1000));
       previous = total;
     }, 1000);
@@ -328,7 +360,9 @@ export function App() {
 
   const togglePause = useCallback(() => {
     const host = hostRef.current;
-    if (!host || !romKeyRef.current) return;
+    if (!host || !romKeyRef.current) {
+      return;
+    }
     if (paused) {
       void audio.resume();
       host.start();

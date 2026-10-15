@@ -36,18 +36,18 @@ export function createPageAudioRing(): ArrayBuffer {
 }
 
 export class AudioRing {
-  private readonly head: Uint32Array;
-  private readonly data: Float32Array;
+  readonly #head: Uint32Array;
+  readonly #data: Float32Array;
 
   constructor(buffer: ArrayBufferLike) {
-    this.head = new Uint32Array(buffer, 0, HEADER_WORDS);
-    this.data = new Float32Array(buffer, HEADER_WORDS * 4, RING_FRAMES * 2);
+    this.#head = new Uint32Array(buffer, 0, HEADER_WORDS);
+    this.#data = new Float32Array(buffer, HEADER_WORDS * 4, RING_FRAMES * 2);
   }
 
   /** Frames queued and not yet read. */
   available(): number {
     return (
-      (Atomics.load(this.head, WRITE) - Atomics.load(this.head, READ)) >>> 0
+      (Atomics.load(this.#head, WRITE) - Atomics.load(this.#head, READ)) >>> 0
     );
   }
 
@@ -60,17 +60,19 @@ export class AudioRing {
    * per push, so there are at most two calls.
    */
   push(samples: Float32Array, frames: number): number {
-    const write = Atomics.load(this.head, WRITE);
-    const read = Atomics.load(this.head, READ);
+    const write = Atomics.load(this.#head, WRITE);
+    const read = Atomics.load(this.#head, READ);
     const n = Math.min(frames, RING_FRAMES - ((write - read) >>> 0));
     const slot = write & (RING_FRAMES - 1);
     const untilWrap = Math.min(n, RING_FRAMES - slot);
-    this.data.set(samples.subarray(0, untilWrap * 2), slot * 2);
+    this.#data.set(samples.subarray(0, untilWrap * 2), slot * 2);
     if (n > untilWrap) {
-      this.data.set(samples.subarray(untilWrap * 2, n * 2), 0);
+      this.#data.set(samples.subarray(untilWrap * 2, n * 2), 0);
     }
-    if (n < frames) Atomics.add(this.head, OVERFLOW_FRAMES, frames - n);
-    Atomics.store(this.head, WRITE, (write + n) >>> 0);
+    if (n < frames) {
+      Atomics.add(this.#head, OVERFLOW_FRAMES, frames - n);
+    }
+    Atomics.store(this.#head, WRITE, (write + n) >>> 0);
     return n;
   }
 
@@ -83,21 +85,21 @@ export class AudioRing {
    * frames the loop is as fast.
    */
   pull(left: Float32Array, right: Float32Array): number {
-    const read = Atomics.load(this.head, READ);
-    const write = Atomics.load(this.head, WRITE);
+    const read = Atomics.load(this.#head, READ);
+    const write = Atomics.load(this.#head, WRITE);
     const n = Math.min((write - read) >>> 0, left.length);
     for (let i = 0; i < n; i += 1) {
       const at = ((read + i) & (RING_FRAMES - 1)) * 2;
-      left[i] = this.data[at] ?? 0;
-      right[i] = this.data[at + 1] ?? 0;
+      left[i] = this.#data[at] ?? 0;
+      right[i] = this.#data[at + 1] ?? 0;
     }
-    Atomics.store(this.head, READ, (read + n) >>> 0);
+    Atomics.store(this.#head, READ, (read + n) >>> 0);
     return n;
   }
 
   /** Consumer: record a block that had to be filled with silence. */
   reportUnderrun(silentFrames: number): void {
-    Atomics.add(this.head, UNDERRUN_BLOCKS, 1);
-    Atomics.add(this.head, SILENT_FRAMES, silentFrames);
+    Atomics.add(this.#head, UNDERRUN_BLOCKS, 1);
+    Atomics.add(this.#head, SILENT_FRAMES, silentFrames);
   }
 }

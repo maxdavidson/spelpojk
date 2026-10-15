@@ -51,7 +51,9 @@ function compile(
   source: string,
 ): WebGLShader {
   const shader = gl.createShader(type);
-  if (!shader) throw new Error("could not create a WebGL shader");
+  if (!shader) {
+    throw new Error("could not create a WebGL shader");
+  }
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
@@ -64,7 +66,9 @@ function compile(
 
 function link(gl: WebGL2RenderingContext): WebGLProgram {
   const program = gl.createProgram();
-  if (!program) throw new Error("could not create a WebGL program");
+  if (!program) {
+    throw new Error("could not create a WebGL program");
+  }
   const vertex = compile(gl, gl.VERTEX_SHADER, VERTEX_SOURCE);
   const fragment = compile(gl, gl.FRAGMENT_SHADER, FRAGMENT_SOURCE);
   gl.attachShader(program, vertex);
@@ -85,26 +89,28 @@ function link(gl: WebGL2RenderingContext): WebGLProgram {
  * or the shaders do not compile; the caller reports that to the player.
  */
 export class FrameRenderer {
-  private readonly canvas: OffscreenCanvas;
-  private gl: WebGL2RenderingContext | null = null;
-  private program: WebGLProgram | null = null;
-  private buffer: WebGLBuffer | null = null;
-  private texture: WebGLTexture | null = null;
+  readonly #canvas: OffscreenCanvas;
+  #gl: WebGL2RenderingContext | null = null;
+  #program: WebGLProgram | null = null;
+  #buffer: WebGLBuffer | null = null;
+  #texture: WebGLTexture | null = null;
 
   constructor(canvas: OffscreenCanvas) {
-    this.canvas = canvas;
+    this.#canvas = canvas;
     // Losing a context drops every GL object, so rebuild them on restore. The
     // loss must be cancelled, or the browser never sends the restore.
-    canvas.addEventListener("webglcontextlost", this.onLost);
-    canvas.addEventListener("webglcontextrestored", this.onRestored);
-    this.build();
+    canvas.addEventListener("webglcontextlost", this.#onLost);
+    canvas.addEventListener("webglcontextrestored", this.#onRestored);
+    this.#build();
   }
 
   /** Upload one completed frame of BGR555 pixels and draw it. */
   draw(pixels: Uint16Array): void {
-    const gl = this.gl;
-    if (!gl || gl.isContextLost() || !this.texture) return;
-    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    const gl = this.#gl;
+    if (!gl || gl.isContextLost() || !this.#texture) {
+      return;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.#texture);
     gl.texSubImage2D(
       gl.TEXTURE_2D,
       0,
@@ -124,42 +130,44 @@ export class FrameRenderer {
    * renderer on the same canvas can use it.
    */
   dispose(): void {
-    this.canvas.removeEventListener("webglcontextlost", this.onLost);
-    this.canvas.removeEventListener("webglcontextrestored", this.onRestored);
-    const gl = this.gl;
+    this.#canvas.removeEventListener("webglcontextlost", this.#onLost);
+    this.#canvas.removeEventListener("webglcontextrestored", this.#onRestored);
+    const gl = this.#gl;
     if (gl) {
-      gl.deleteTexture(this.texture);
-      gl.deleteBuffer(this.buffer);
-      gl.deleteProgram(this.program);
+      gl.deleteTexture(this.#texture);
+      gl.deleteBuffer(this.#buffer);
+      gl.deleteProgram(this.#program);
     }
-    this.gl = null;
-    this.program = null;
-    this.buffer = null;
-    this.texture = null;
+    this.#gl = null;
+    this.#program = null;
+    this.#buffer = null;
+    this.#texture = null;
   }
 
-  private readonly onLost = (event: Event): void => {
+  readonly #onLost = (event: Event): void => {
     event.preventDefault();
   };
 
-  private readonly onRestored = (): void => {
-    this.build();
+  readonly #onRestored = (): void => {
+    this.#build();
   };
 
-  private build(): void {
-    const gl = this.canvas.getContext("webgl2", CONTEXT_OPTIONS);
-    if (!gl) throw new Error("WebGL2 is not available in this browser");
-    this.gl = gl;
+  #build(): void {
+    const gl = this.#canvas.getContext("webgl2", CONTEXT_OPTIONS);
+    if (!gl) {
+      throw new Error("WebGL2 is not available in this browser");
+    }
+    this.#gl = gl;
 
     const program = link(gl);
     gl.useProgram(program);
     gl.uniform1i(gl.getUniformLocation(program, "u_frame"), 0);
-    this.program = program;
+    this.#program = program;
 
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, QUAD, gl.STATIC_DRAW);
-    this.buffer = buffer;
+    this.#buffer = buffer;
     const position = gl.getAttribLocation(program, "a_position");
     gl.enableVertexAttribArray(position);
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
@@ -173,8 +181,8 @@ export class FrameRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16UI, SCREEN_WIDTH, SCREEN_HEIGHT);
-    this.texture = texture;
+    this.#texture = texture;
 
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    gl.viewport(0, 0, this.#canvas.width, this.#canvas.height);
   }
 }

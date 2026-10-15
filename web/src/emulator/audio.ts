@@ -43,22 +43,22 @@ function canShareMemory(): boolean {
 }
 
 export class AudioController {
-  private context: AudioContext | null = null;
-  private gain: GainNode | null = null;
-  private node: AudioWorkletNode | null = null;
-  private script: ScriptProcessorNode | null = null;
+  #context: AudioContext | null = null;
+  #gain: GainNode | null = null;
+  #node: AudioWorkletNode | null = null;
+  #script: ScriptProcessorNode | null = null;
   /** The ring the ScriptProcessor route drains. */
-  private pageRing: AudioRing | null = null;
-  private endpoint: AudioEndpoint | null = null;
-  private mutedValue = false;
+  #pageRing: AudioRing | null = null;
+  #endpoint: AudioEndpoint | null = null;
+  #mutedValue = false;
 
   /**
    * Create the graph, or resume it if it exists. Must be called from a user
    * gesture on iOS.
    */
   async resume(): Promise<void> {
-    if (this.context) {
-      await this.context.resume();
+    if (this.#context) {
+      await this.#context.resume();
       return;
     }
 
@@ -66,13 +66,15 @@ export class AudioController {
       window.AudioContext ??
       (window as unknown as { webkitAudioContext?: typeof AudioContext })
         .webkitAudioContext;
-    if (!Ctor) throw new Error("This browser has no Web Audio support");
+    if (!Ctor) {
+      throw new Error("This browser has no Web Audio support");
+    }
     const context = new Ctor({ sampleRate: SAMPLE_RATE });
     const gain = context.createGain();
-    gain.gain.value = this.mutedValue ? 0 : 1;
+    gain.gain.value = this.#mutedValue ? 0 : 1;
     gain.connect(context.destination);
-    this.context = context;
-    this.gain = gain;
+    this.#context = context;
+    this.#gain = gain;
 
     // Started before the first await: iOS honours the start only inside the
     // gesture's own handler.
@@ -92,17 +94,19 @@ export class AudioController {
       }
     }
     // dispose() may have run while the module was loading.
-    if (this.context !== context) return;
+    if (this.#context !== context) {
+      return;
+    }
 
     if (loaded) {
-      this.startWorklet(context, gain);
+      this.#startWorklet(context, gain);
     } else {
-      this.startScriptProcessor(context, gain);
+      this.#startScriptProcessor(context, gain);
     }
     await starting;
   }
 
-  private startWorklet(context: AudioContext, gain: GainNode): void {
+  #startWorklet(context: AudioContext, gain: GainNode): void {
     const ring = canShareMemory() ? createSharedAudioRing() : null;
     const node = new AudioWorkletNode(context, "emulator-audio", {
       outputChannelCount: [2],
@@ -112,13 +116,13 @@ export class AudioController {
       },
     });
     node.connect(gain);
-    this.node = node;
-    this.endpoint = ring
+    this.#node = node;
+    this.#endpoint = ring
       ? { kind: "sab", ring }
       : { kind: "port", port: node.port };
   }
 
-  private startScriptProcessor(context: AudioContext, gain: GainNode): void {
+  #startScriptProcessor(context: AudioContext, gain: GainNode): void {
     const ring = new AudioRing(createPageAudioRing());
     const script = context.createScriptProcessor(PAGE_BUFFER_FRAMES, 0, 2);
     script.onaudioprocess = (event) => {
@@ -133,9 +137,9 @@ export class AudioController {
       }
     };
     script.connect(gain);
-    this.script = script;
-    this.pageRing = ring;
-    this.endpoint = { kind: "page" };
+    this.#script = script;
+    this.#pageRing = ring;
+    this.#endpoint = { kind: "page" };
   }
 
   /**
@@ -143,7 +147,7 @@ export class AudioController {
    * on the other routes, which have no page ring.
    */
   feed(samples: Float32Array): void {
-    this.pageRing?.push(samples, samples.length / 2);
+    this.#pageRing?.push(samples, samples.length / 2);
   }
 
   /**
@@ -151,49 +155,49 @@ export class AudioController {
    * transferred only once, and the worker is started once per page.
    */
   takeEndpoint(): AudioEndpoint | null {
-    const endpoint = this.endpoint;
-    this.endpoint = null;
+    const endpoint = this.#endpoint;
+    this.#endpoint = null;
     return endpoint;
   }
 
   setMuted(muted: boolean): void {
-    this.mutedValue = muted;
-    if (this.gain && this.context) {
+    this.#mutedValue = muted;
+    if (this.#gain && this.#context) {
       // A short ramp rather than a jump avoids a click on mute and unmute.
-      this.gain.gain.setTargetAtTime(
+      this.#gain.gain.setTargetAtTime(
         muted ? 0 : 1,
-        this.context.currentTime,
+        this.#context.currentTime,
         0.015,
       );
     }
   }
 
   get muted(): boolean {
-    return this.mutedValue;
+    return this.#mutedValue;
   }
 
   /** Suspend the context. Called when the player pauses the game. */
   async suspend(): Promise<void> {
-    await this.context?.suspend();
+    await this.#context?.suspend();
   }
 
   /** Tear down the graph. The context is closed, not just suspended. */
   async dispose(): Promise<void> {
     // Drop the references before awaiting close(), so a resume() still waiting
     // on addModule sees its context has been abandoned.
-    const context = this.context;
-    this.context = null;
-    this.endpoint = null;
-    this.node?.disconnect();
-    this.node = null;
-    if (this.script) {
-      this.script.onaudioprocess = null;
-      this.script.disconnect();
-      this.script = null;
+    const context = this.#context;
+    this.#context = null;
+    this.#endpoint = null;
+    this.#node?.disconnect();
+    this.#node = null;
+    if (this.#script) {
+      this.#script.onaudioprocess = null;
+      this.#script.disconnect();
+      this.#script = null;
     }
-    this.pageRing = null;
-    this.gain?.disconnect();
-    this.gain = null;
+    this.#pageRing = null;
+    this.#gain?.disconnect();
+    this.#gain = null;
     await context?.close();
   }
 }

@@ -107,7 +107,9 @@ class ZipError extends Error {}
 
 /** True when `bytes` opens with a local file header: the ZIP sniff test. */
 function looksLikeZip(bytes: Uint8Array): boolean {
-  if (bytes.length < LOCAL_FIXED) return false;
+  if (bytes.length < LOCAL_FIXED) {
+    return false;
+  }
   return (
     new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(
       0,
@@ -138,7 +140,9 @@ function findEocd(view: DataView): number {
   // and walk back. The comment can be up to 65535 bytes, hence the span cap.
   const earliest = Math.max(0, view.byteLength - MAX_EOCD_SPAN);
   for (let at = view.byteLength - EOCD_FIXED; at >= earliest; at -= 1) {
-    if (view.getUint32(at, true) === SIG_EOCD) return at;
+    if (view.getUint32(at, true) === SIG_EOCD) {
+      return at;
+    }
   }
   throw new ZipError(
     "This .zip is truncated or damaged: no end-of-central-directory record.",

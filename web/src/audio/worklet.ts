@@ -47,25 +47,25 @@ interface AudioPacket {
 }
 
 class EmulatorProcessor extends AudioWorkletProcessor {
-  private readonly ring: AudioRing | null;
-  private readonly prebuffer: number;
-  private started = false;
+  readonly #ring: AudioRing | null;
+  readonly #prebuffer: number;
+  #started = false;
   /** Port transport: packets waiting to be played. */
-  private readonly queue: Float32Array[] = [];
+  readonly #queue: Float32Array[] = [];
   /** Port transport: frames already played from `queue[0]`. */
-  private offset = 0;
+  #offset = 0;
   /** Port transport: frames queued and not yet played. */
-  private queued = 0;
+  #queued = 0;
 
   constructor(options: SinkNodeOptions) {
     super();
     const sink = options.processorOptions;
-    this.prebuffer = sink?.prebuffer ?? 0;
-    this.ring = sink?.ring ? new AudioRing(sink.ring) : null;
-    if (!this.ring) {
+    this.#prebuffer = sink?.prebuffer ?? 0;
+    this.#ring = sink?.ring ? new AudioRing(sink.ring) : null;
+    if (!this.#ring) {
       this.port.onmessage = (event: MessageEvent<AudioPacket>) => {
-        this.queue.push(event.data.samples);
-        this.queued += event.data.samples.length / 2;
+        this.#queue.push(event.data.samples);
+        this.#queued += event.data.samples.length / 2;
       };
     }
   }
@@ -73,46 +73,52 @@ class EmulatorProcessor extends AudioWorkletProcessor {
   process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
     const outL = outputs[0]?.[0];
     const outR = outputs[0]?.[1];
-    if (!outL || !outR) return true;
-
-    const available = this.ring ? this.ring.available() : this.queued;
-    if (!this.started) {
-      if (available < this.prebuffer) return true;
-      this.started = true;
+    if (!outL || !outR) {
+      return true;
     }
 
-    const got = this.ring
-      ? this.ring.pull(outL, outR)
-      : this.pullQueue(outL, outR);
+    const available = this.#ring ? this.#ring.available() : this.#queued;
+    if (!this.#started) {
+      if (available < this.#prebuffer) {
+        return true;
+      }
+      this.#started = true;
+    }
+
+    const got = this.#ring
+      ? this.#ring.pull(outL, outR)
+      : this.#pullQueue(outL, outR);
     if (got < outL.length) {
       for (let i = got; i < outL.length; i += 1) {
         outL[i] = 0;
         outR[i] = 0;
       }
-      this.ring?.reportUnderrun(outL.length - got);
+      this.#ring?.reportUnderrun(outL.length - got);
     }
     // Returning true keeps the node alive so the graph is not torn down.
     return true;
   }
 
-  private pullQueue(outL: Float32Array, outR: Float32Array): number {
+  #pullQueue(outL: Float32Array, outR: Float32Array): number {
     let got = 0;
-    while (got < outL.length && this.queue.length > 0) {
-      const packet = this.queue[0];
-      if (!packet) break;
+    while (got < outL.length && this.#queue.length > 0) {
+      const packet = this.#queue[0];
+      if (!packet) {
+        break;
+      }
       const total = packet.length / 2;
-      const take = Math.min(total - this.offset, outL.length - got);
+      const take = Math.min(total - this.#offset, outL.length - got);
       for (let k = 0; k < take; k += 1) {
-        const at = (this.offset + k) * 2;
+        const at = (this.#offset + k) * 2;
         outL[got + k] = packet[at] ?? 0;
         outR[got + k] = packet[at + 1] ?? 0;
       }
       got += take;
-      this.offset += take;
-      this.queued -= take;
-      if (this.offset >= total) {
-        this.queue.shift();
-        this.offset = 0;
+      this.#offset += take;
+      this.#queued -= take;
+      if (this.#offset >= total) {
+        this.#queue.shift();
+        this.#offset = 0;
       }
     }
     return got;

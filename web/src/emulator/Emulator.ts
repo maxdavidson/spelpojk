@@ -30,30 +30,31 @@ interface Pending {
 }
 
 export class Emulator {
-  private readonly worker: Worker;
-  private readonly handlers: EmulatorHandlers;
+  readonly #worker: Worker;
+  readonly #handlers: EmulatorHandlers;
   /** False until the worker says it can receive messages. */
-  private ready = false;
+  #ready = false;
   /** Messages sent before the worker was ready, in order. */
-  private readonly queued: {
+  readonly #queued: {
     message: HostMessage;
     transfer: Transferable[];
   }[] = [];
-  private readonly pending = new Map<number, Pending>();
-  private nextId = 1;
-  private framesValue = 0;
-  private writesValue = 0;
-  private rumbleValue = false;
-  private statusValue: EmulatorStatus = "idle";
+  readonly #pending = new Map<number, Pending>();
+  #nextId = 1;
+  #framesValue = 0;
+  #writesValue = 0;
+  #rumbleValue = false;
+  #statusValue: EmulatorStatus = "idle";
 
-  private constructor(worker: Worker, handlers: EmulatorHandlers) {
-    this.worker = worker;
-    this.handlers = handlers;
-    this.worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
-      this.receive(event.data);
+  /** Use `connect`, which also transfers the canvas and the audio endpoint. */
+  constructor(worker: Worker, handlers: EmulatorHandlers) {
+    this.#worker = worker;
+    this.#handlers = handlers;
+    this.#worker.onmessage = (event: MessageEvent<WorkerMessage>) => {
+      this.#receive(event.data);
     };
-    this.worker.onerror = (event: ErrorEvent) => {
-      this.fail(event.message || "the emulator worker stopped");
+    this.#worker.onerror = (event: ErrorEvent) => {
+      this.#fail(event.message || "the emulator worker stopped");
     };
   }
 
@@ -76,8 +77,10 @@ export class Emulator {
     );
     const emulator = new Emulator(worker, handlers);
     const transfer: Transferable[] = [offscreen];
-    if (audio.kind === "port") transfer.push(audio.port);
-    emulator.send({ type: "init", canvas: offscreen, audio }, transfer);
+    if (audio.kind === "port") {
+      transfer.push(audio.port);
+    }
+    emulator.#send({ type: "init", canvas: offscreen, audio }, transfer);
     return emulator;
   }
 
@@ -89,8 +92,10 @@ export class Emulator {
     const romCopy = rom.slice();
     const batteryCopy = battery ? battery.slice() : null;
     const transfer: Transferable[] = [romCopy.buffer];
-    if (batteryCopy) transfer.push(batteryCopy.buffer);
-    await this.request(
+    if (batteryCopy) {
+      transfer.push(batteryCopy.buffer);
+    }
+    await this.#request(
       (id) => ({ type: "load", id, rom: romCopy, battery: batteryCopy }),
       transfer,
     );
@@ -98,7 +103,7 @@ export class Emulator {
 
   /** The battery RAM, as the worker holds it now. */
   async saveBattery(): Promise<Uint8Array> {
-    const reply = await this.request((id) => ({ type: "save", id }), []);
+    const reply = await this.#request((id) => ({ type: "save", id }), []);
     if (reply.type !== "battery") {
       throw new Error("the emulator sent an unexpected reply");
     }
@@ -106,114 +111,114 @@ export class Emulator {
   }
 
   start(): void {
-    this.statusValue = "running";
-    this.send({ type: "start" });
+    this.#statusValue = "running";
+    this.#send({ type: "start" });
   }
 
   pause(): void {
-    if (this.statusValue !== "error") this.statusValue = "paused";
-    this.send({ type: "pause" });
+    if (this.#statusValue !== "error") {
+      this.#statusValue = "paused";
+    }
+    this.#send({ type: "pause" });
   }
 
   /** Advance exactly one emulated frame. Used while paused. */
   stepFrame(): void {
-    this.send({ type: "step" });
+    this.#send({ type: "step" });
   }
 
   /** Write the whole held-button mask to the core. */
   setMask(mask: ButtonMask): void {
-    this.send({ type: "mask", mask });
+    this.#send({ type: "mask", mask });
   }
 
   /** Stop the worker's game and release it. */
   dispose(): void {
-    this.send({ type: "dispose" });
-    this.worker.terminate();
-    for (const request of this.pending.values()) {
+    this.#send({ type: "dispose" });
+    this.#worker.terminate();
+    for (const request of this.#pending.values()) {
       request.reject(new Error("the emulator was stopped"));
     }
-    this.pending.clear();
-    this.statusValue = "idle";
+    this.#pending.clear();
+    this.#statusValue = "idle";
   }
 
   get status(): EmulatorStatus {
-    return this.statusValue;
+    return this.#statusValue;
   }
 
   /** Emulated frames completed, as of the last state message. */
   get frameCount(): number {
-    return this.framesValue;
+    return this.#framesValue;
   }
 
   /** Battery write count, as of the last state message. */
   batteryWrites(): number {
-    return this.writesValue;
+    return this.#writesValue;
   }
 
   /** MBC5 rumble motor, as of the last state message. */
   get rumble(): boolean {
-    return this.rumbleValue;
+    return this.#rumbleValue;
   }
 
-  private send(message: HostMessage, transfer: Transferable[] = []): void {
-    if (!this.ready) {
-      this.queued.push({ message, transfer });
+  #send(message: HostMessage, transfer: Transferable[] = []): void {
+    if (!this.#ready) {
+      this.#queued.push({ message, transfer });
       return;
     }
-    this.worker.postMessage(message, transfer);
+    this.#worker.postMessage(message, transfer);
   }
 
-  private request(
+  #request(
     build: (id: number) => HostMessage,
     transfer: Transferable[],
   ): Promise<WorkerMessage> {
-    const id = this.nextId;
-    this.nextId += 1;
+    const id = this.#nextId;
+    this.#nextId += 1;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      this.send(build(id), transfer);
+      this.#pending.set(id, { resolve, reject });
+      this.#send(build(id), transfer);
     });
   }
 
-  private receive(message: WorkerMessage): void {
+  #receive(message: WorkerMessage): void {
     switch (message.type) {
       case "ready":
-        this.ready = true;
-        for (const { message: queued, transfer } of this.queued) {
-          this.worker.postMessage(queued, transfer);
+        this.#ready = true;
+        for (const { message: queued, transfer } of this.#queued) {
+          this.#worker.postMessage(queued, transfer);
         }
-        this.queued.length = 0;
+        this.#queued.length = 0;
         return;
       case "state":
-        this.framesValue = message.frames;
-        this.writesValue = message.batteryWrites;
-        this.rumbleValue = message.rumble;
+        this.#framesValue = message.frames;
+        this.#writesValue = message.batteryWrites;
+        this.#rumbleValue = message.rumble;
         return;
       case "audio":
-        this.handlers.onAudio(message.samples);
+        this.#handlers.onAudio(message.samples);
         return;
       case "loaded":
       case "battery":
-        this.settle(message.id, message, null);
+        this.#settle(message.id, message, null);
         return;
       case "error":
         if (message.id === null) {
-          this.fail(message.message);
+          this.#fail(message.message);
         } else {
-          this.settle(message.id, null, new Error(message.message));
+          this.#settle(message.id, null, new Error(message.message));
         }
         return;
     }
   }
 
-  private settle(
-    id: number,
-    reply: WorkerMessage | null,
-    error: Error | null,
-  ): void {
-    const request = this.pending.get(id);
-    if (!request) return;
-    this.pending.delete(id);
+  #settle(id: number, reply: WorkerMessage | null, error: Error | null): void {
+    const request = this.#pending.get(id);
+    if (!request) {
+      return;
+    }
+    this.#pending.delete(id);
     if (error) {
       request.reject(error);
     } else if (reply) {
@@ -221,12 +226,12 @@ export class Emulator {
     }
   }
 
-  private fail(message: string): void {
-    this.statusValue = "error";
-    for (const request of this.pending.values()) {
+  #fail(message: string): void {
+    this.#statusValue = "error";
+    for (const request of this.#pending.values()) {
       request.reject(new Error(message));
     }
-    this.pending.clear();
-    this.handlers.onError(message);
+    this.#pending.clear();
+    this.#handlers.onError(message);
   }
 }
