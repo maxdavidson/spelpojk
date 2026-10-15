@@ -866,6 +866,7 @@ impl Memory {
     }
   }
 
+  #[inline(always)]
   pub fn write(&mut self, address: u16, value: u8) {
     match address {
       // VRAM (selected bank)
@@ -979,6 +980,15 @@ impl Memory {
       // ranges never reach here.
       _ => {}
     }
+  }
+}
+
+impl Memory {
+  /// `write` for the bus, whose addresses are never constants: one shared
+  /// copy of the decoder instead of one per call site.
+  #[inline(never)]
+  pub(crate) fn write_dyn(&mut self, address: u16, value: u8) {
+    self.write(address, value);
   }
 }
 

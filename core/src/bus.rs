@@ -311,7 +311,7 @@ impl Bus<'_> {
       0xFF76 | 0xFF77 => {}
 
       // Plain memory
-      _ => self.mem.write(address, value),
+      _ => self.mem.write_dyn(address, value),
     }
   }
 
