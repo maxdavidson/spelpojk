@@ -236,8 +236,9 @@ impl PPU {
       self.stat_irq_line = stat & 0x44 == 0x44;
       return;
     }
-    for _ in 0..cycles.0 {
-      self.dot(mem);
+    let mut left = cycles.0;
+    while left > 0 {
+      left -= self.dots(left, mem);
     }
 
     let ly = self.line;
@@ -371,10 +372,17 @@ impl PPU {
     self.hdma_prev_hblank = now_hblank;
   }
 
-  /// One dot of the line: the WY check at the line start, mode 3's pixel
-  /// pipeline from dot 84, and the move to the next line.
-  fn dot(&mut self, mem: &mut Memory) {
+  /// Run up to `max` (at least 1) dots of the line and return how many ran:
+  /// the WY check at the line start, mode 3's pixel pipeline from dot 84,
+  /// and the move to the next line.
+  ///
+  /// Mode 3 runs a dot per call. The dots around it, where the pipeline is
+  /// idle, run as one span up to dot 84 or the line end: memory cannot
+  /// change within a tick, so each of those dots would repeat the same
+  /// idempotent WY check and palette-glitch clear and nothing else.
+  fn dots(&mut self, max: u32, mem: &mut Memory) -> u32 {
     let dot = self.scanline_cycles;
+    let mut n = (CYCLES_PER_SCANLINE - dot).min(max);
     if self.line < 144 {
       let lcdc = Lcdc::from_bits_truncate(mem.io_reg(reg::LCDC));
       if dot == 0 {
@@ -398,21 +406,25 @@ impl PPU {
         line,
         ..
       } = self;
-      if let Some(m3) = mode3 {
-        if !m3.done || m3.colouring() {
+      match mode3 {
+        Some(m3) if !m3.done || m3.colouring() => {
           let row = usize::from(*line) * Framebuffer::WIDTH;
           let pixels = &mut framebuffer.back[row..row + Framebuffer::WIDTH];
           m3.dot(*line, window_y, *wy_triggered, pixels, mem);
           if m3.done && self.m3_end == u32::MAX {
             self.m3_end = dot + 1;
           }
+          n = 1;
         }
+        // Idle until mode 3 starts, or (pipeline done) to the line end.
+        _ if dot < 84 => n = n.min(84 - dot),
+        _ => {}
       }
     }
     mem.clear_palette_glitch();
-    self.scanline_cycles += 1;
+    self.scanline_cycles += n;
     if self.scanline_cycles < CYCLES_PER_SCANLINE {
-      return;
+      return n;
     }
     self.scanline_cycles = 0;
     self.mode3 = None;
@@ -432,6 +444,7 @@ impl PPU {
       self.window_y = 0xFF;
       self.wy_triggered = false;
     }
+    n
   }
 
   /// The OAM scan's result: up to ten objects on this line, in OAM order.
