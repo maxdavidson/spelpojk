@@ -108,14 +108,21 @@ class ZipError extends Error {}
 /** True when `bytes` opens with a local file header: the ZIP sniff test. */
 function looksLikeZip(bytes: Uint8Array): boolean {
   if (bytes.length < LOCAL_FIXED) return false;
-  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0, true) === SIG_LOCAL;
+  return (
+    new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(
+      0,
+      true,
+    ) === SIG_LOCAL
+  );
 }
 
 /** One decoder for every name: constructing one per entry is needless. */
 const NAME_DECODER = new TextDecoder();
 
 function readName(view: DataView, at: number, length: number): string {
-  return NAME_DECODER.decode(new Uint8Array(view.buffer, view.byteOffset + at, length));
+  return NAME_DECODER.decode(
+    new Uint8Array(view.buffer, view.byteOffset + at, length),
+  );
 }
 
 function zip64Error(): ZipError {
@@ -146,7 +153,11 @@ function readCentralDirectory(view: DataView): Entry[] {
   const directoryOffset = view.getUint32(eocd + 16, true);
 
   // A ZIP64 archive sets these to all-ones and keeps the real values elsewhere.
-  if (count === 0xffff || directorySize === ZIP64_MARK || directoryOffset === ZIP64_MARK) {
+  if (
+    count === 0xffff ||
+    directorySize === ZIP64_MARK ||
+    directoryOffset === ZIP64_MARK
+  ) {
     throw zip64Error();
   }
   const end = directoryOffset + directorySize;
@@ -158,7 +169,9 @@ function readCentralDirectory(view: DataView): Entry[] {
   let at = directoryOffset;
   for (let i = 0; i < count; i += 1) {
     if (at + CENTRAL_FIXED > end) {
-      throw new ZipError("This .zip is damaged: a directory entry is truncated.");
+      throw new ZipError(
+        "This .zip is damaged: a directory entry is truncated.",
+      );
     }
     if (view.getUint32(at, true) !== SIG_CENTRAL) {
       throw new ZipError("This .zip is damaged: its directory is malformed.");
@@ -176,9 +189,15 @@ function readCentralDirectory(view: DataView): Entry[] {
 
     const next = at + CENTRAL_FIXED + nameLength + extraLength + commentLength;
     if (next > end) {
-      throw new ZipError("This .zip is damaged: a directory entry is truncated.");
+      throw new ZipError(
+        "This .zip is damaged: a directory entry is truncated.",
+      );
     }
-    if (compressedSize === ZIP64_MARK || uncompressedSize === ZIP64_MARK || localOffset === ZIP64_MARK) {
+    if (
+      compressedSize === ZIP64_MARK ||
+      uncompressedSize === ZIP64_MARK ||
+      localOffset === ZIP64_MARK
+    ) {
       throw zip64Error();
     }
 
@@ -203,14 +222,18 @@ function dataOffset(view: DataView, entry: Entry): number {
     throw new ZipError(`${entry.name}: its header is out of bounds.`);
   }
   if (view.getUint32(at, true) !== SIG_LOCAL) {
-    throw new ZipError(`${entry.name}: its local header does not match the directory.`);
+    throw new ZipError(
+      `${entry.name}: its local header does not match the directory.`,
+    );
   }
   const nameLength = view.getUint16(at + 26, true);
   const extraLength = view.getUint16(at + 28, true);
   const data = at + LOCAL_FIXED + nameLength + extraLength;
   const end = data + entry.compressedSize;
   if (end > view.byteLength) {
-    throw new ZipError(`${entry.name}: its data runs past the end of the archive.`);
+    throw new ZipError(
+      `${entry.name}: its data runs past the end of the archive.`,
+    );
   }
   return data;
 }
@@ -222,7 +245,10 @@ function dataOffset(view: DataView, entry: Entry): number {
  * from whoever wrote the archive, so a crafted entry can claim a small size and
  * inflate to far more. Stopping at the cap keeps that output out of memory.
  */
-async function inflateRaw(data: Uint8Array, limit: number): Promise<Uint8Array> {
+async function inflateRaw(
+  data: Uint8Array,
+  limit: number,
+): Promise<Uint8Array> {
   if (typeof DecompressionStream !== "function") {
     throw new ZipError(
       "This browser cannot decompress zips: the Compression Streams API is " +
@@ -234,7 +260,11 @@ async function inflateRaw(data: Uint8Array, limit: number): Promise<Uint8Array> 
     transform(chunk, controller) {
       produced += chunk.byteLength;
       if (produced > limit) {
-        controller.error(new ZipError("This .zip is damaged: an entry inflates past its declared size."));
+        controller.error(
+          new ZipError(
+            "This .zip is damaged: an entry inflates past its declared size.",
+          ),
+        );
       } else {
         controller.enqueue(chunk);
       }
@@ -260,13 +290,17 @@ function pickRomEntry(entries: Entry[]): Entry {
   const files = entries.filter((entry) => !entry.name.endsWith("/"));
 
   const isJunk = (name: string) =>
-    name.startsWith("__MACOSX/") || /(^|\/)(\.DS_Store|desktop\.ini|thumbs\.db)$/i.test(name);
+    name.startsWith("__MACOSX/") ||
+    /(^|\/)(\.DS_Store|desktop\.ini|thumbs\.db)$/i.test(name);
 
   const cartridges = files.filter(
     (entry) => !isJunk(entry.name) && /\.(gb|gbc)$/i.test(entry.name),
   );
 
-  const pool = cartridges.length > 0 ? cartridges : files.filter((entry) => !isJunk(entry.name));
+  const pool =
+    cartridges.length > 0
+      ? cartridges
+      : files.filter((entry) => !isJunk(entry.name));
   if (pool.length === 0) {
     throw new ZipError("This .zip contains no files.");
   }
@@ -290,16 +324,25 @@ async function readRomFromZip(bytes: Uint8Array): Promise<ZippedRom> {
   const entry = pickRomEntry(readCentralDirectory(view));
 
   if (entry.encrypted) {
-    throw new ZipError(`${entry.name} is password-protected, which is not supported. Extract it first.`);
+    throw new ZipError(
+      `${entry.name} is password-protected, which is not supported. Extract it first.`,
+    );
   }
   if (entry.method !== 0 && entry.method !== 8) {
-    const what = entry.method === 12 ? "bzip2" : entry.method === 14 ? "LZMA" : `method ${entry.method}`;
+    const what =
+      entry.method === 12
+        ? "bzip2"
+        : entry.method === 14
+          ? "LZMA"
+          : `method ${entry.method}`;
     throw new ZipError(
       `${entry.name} uses ${what} compression, which is not supported. Extract it first.`,
     );
   }
   if (entry.uncompressedSize > MAX_ROM_BYTES) {
-    throw new ZipError(`${entry.name} is larger than any Game Boy cartridge, so it is not a ROM.`);
+    throw new ZipError(
+      `${entry.name} is larger than any Game Boy cartridge, so it is not a ROM.`,
+    );
   }
 
   const data = new Uint8Array(
@@ -307,7 +350,10 @@ async function readRomFromZip(bytes: Uint8Array): Promise<ZippedRom> {
     bytes.byteOffset + dataOffset(view, entry),
     entry.compressedSize,
   );
-  const raw = entry.method === 0 ? data.slice() : await inflateRaw(data, entry.uncompressedSize);
+  const raw =
+    entry.method === 0
+      ? data.slice()
+      : await inflateRaw(data, entry.uncompressedSize);
 
   if (raw.length !== entry.uncompressedSize) {
     throw new ZipError(
@@ -334,5 +380,7 @@ async function readRomFromZip(bytes: Uint8Array): Promise<ZippedRom> {
  */
 export async function readRomFromFile(file: File): Promise<ZippedRom> {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  return looksLikeZip(bytes) ? readRomFromZip(bytes) : { name: file.name, bytes };
+  return looksLikeZip(bytes)
+    ? readRomFromZip(bytes)
+    : { name: file.name, bytes };
 }

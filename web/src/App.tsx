@@ -24,12 +24,7 @@ import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
 import { FrameRenderer } from "./emulator/frameRenderer";
 import { InputManager } from "./emulator/input";
-import {
-  deleteState,
-  loadState,
-  romId,
-  saveState,
-} from "./emulator/storage";
+import { deleteState, loadState, romId, saveState } from "./emulator/storage";
 import { RomPicker } from "./components/RomPicker";
 import { Screen } from "./components/Screen";
 import { TouchControls } from "./components/TouchControls";
@@ -48,7 +43,10 @@ const RUMBLE_COOLDOWN_MS = 400;
  * purpose: a save that cannot be read must stop the game from starting, or the
  * first flush would write a fresh save over the real one.
  */
-async function loadSave(key: string, name: string): Promise<Uint8Array | undefined> {
+async function loadSave(
+  key: string,
+  name: string,
+): Promise<Uint8Array | undefined> {
   const stored = await loadState(key);
   if (stored) return new Uint8Array(stored.battery);
   const legacy = await loadState(name);

@@ -25,8 +25,10 @@ import { useCallback, useEffect, useState } from "react";
 const FULLSCREEN_TARGET_SELECTOR = ".app";
 
 /** Fullscreen API surface a browser may offer, in its most permissive spelling. */
-interface FullscreenDocument
-  extends Omit<Document, "fullscreenElement" | "exitFullscreen"> {
+interface FullscreenDocument extends Omit<
+  Document,
+  "fullscreenElement" | "exitFullscreen"
+> {
   webkitFullscreenElement?: Element | null;
   webkitExitFullscreen?: () => Promise<void> | void;
   fullscreenElement?: Element | null;

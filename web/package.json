@@ -10,7 +10,9 @@
     "prebuild": "npm run build --workspace spelpojk-wasm",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b --noEmit",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check ."
   },
   "dependencies": {
     "react": "^19.3.0",
@@ -22,6 +24,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
     "oxc-transform-react": "^0.152.0",
+    "oxfmt": "^0.73.0",
     "typescript": "^6.0.3",
     "vite": "^8.3.4"
   }

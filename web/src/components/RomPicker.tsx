@@ -131,8 +131,8 @@ export function RomPicker({ onRom, onError }: RomPickerProps) {
         <h2>Load a game</h2>
         <p>
           Pick a <code>.gb</code> or <code>.gbc</code> ROM — or a{" "}
-          <code>.zip</code> containing one. Nothing leaves your device: the
-          file is unpacked and stored in this browser's IndexedDB.
+          <code>.zip</code> containing one. Nothing leaves your device: the file
+          is unpacked and stored in this browser's IndexedDB.
         </p>
         {/* Only worth saying when it is true: a browser with no Compression
             Streams API cannot inflate a deflate entry, and finding that out by

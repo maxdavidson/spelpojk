@@ -69,7 +69,8 @@ function openDb(): Promise<IDBDatabase> {
       };
       resolve(db);
     };
-    request.onerror = () => reject(request.error ?? new Error("IndexedDB open failed"));
+    request.onerror = () =>
+      reject(request.error ?? new Error("IndexedDB open failed"));
   }).catch((error: unknown) => {
     // A failed open is not cached, so a later call can try again.
     connection = undefined;
@@ -94,19 +95,26 @@ function transact<T>(
       new Promise<T>((resolve, reject) => {
         const transaction = db.transaction(stores, mode);
         const request = body(transaction);
-        request.onerror = () => reject(request.error ?? new Error("IndexedDB request failed"));
+        request.onerror = () =>
+          reject(request.error ?? new Error("IndexedDB request failed"));
         // A failed request fires `error` on the transaction, then aborts it with
         // the request's error in `transaction.error`. Handling `abort` therefore
         // catches failures in any request in the transaction, not just `request`.
         transaction.onabort = () =>
-          reject(transaction.error ?? new Error("IndexedDB transaction was aborted"));
+          reject(
+            transaction.error ?? new Error("IndexedDB transaction was aborted"),
+          );
         transaction.oncomplete = () => resolve(request.result);
       }),
   );
 }
 
 /** FNV-1a over every byte, from two seeds in one pass. Not cryptographic. */
-function fnv1aPair(bytes: Uint8Array, seedA: number, seedB: number): [number, number] {
+function fnv1aPair(
+  bytes: Uint8Array,
+  seedA: number,
+  seedB: number,
+): [number, number] {
   // The lanes stay signed 32-bit values until the end. `Math.imul` already
   // keeps only the low 32 bits, so this is the same arithmetic as converting
   // with `>>> 0` on every step. This is an indexed loop, not for-of, because
@@ -135,13 +143,19 @@ export async function romId(bytes: Uint8Array): Promise<string> {
     const hex = (n: number) => n.toString(16).padStart(8, "0");
     return `fnv-${bytes.length}-${hex(a)}${hex(b)}`;
   }
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes as unknown as BufferSource);
+  const digest = await globalThis.crypto.subtle.digest(
+    "SHA-256",
+    bytes as unknown as BufferSource,
+  );
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
 }
 
-export async function saveRom(name: string, bytes: Uint8Array): Promise<string> {
+export async function saveRom(
+  name: string,
+  bytes: Uint8Array,
+): Promise<string> {
   const id = await romId(bytes);
   // Copy into a buffer of exactly this length. A view over a larger buffer
   // would be stored with all of that buffer.
@@ -180,7 +194,10 @@ export async function deleteRom(id: string): Promise<void> {
   });
 }
 
-export async function saveState(id: string, battery: Uint8Array): Promise<void> {
+export async function saveState(
+  id: string,
+  battery: Uint8Array,
+): Promise<void> {
   const copy = battery.slice();
   await transact(STORE_STATE, "readwrite", (tx) =>
     tx.objectStore(STORE_STATE).put({
@@ -198,5 +215,7 @@ export async function loadState(id: string): Promise<StoredState | undefined> {
 }
 
 export async function deleteState(id: string): Promise<void> {
-  await transact(STORE_STATE, "readwrite", (tx) => tx.objectStore(STORE_STATE).delete(id));
+  await transact(STORE_STATE, "readwrite", (tx) =>
+    tx.objectStore(STORE_STATE).delete(id),
+  );
 }

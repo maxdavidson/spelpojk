@@ -7,6 +7,10 @@
     "web",
     "wasm"
   ],
+  "scripts": {
+    "format": "cargo fmt --all && npm run format --workspace spelpojk-web",
+    "format:check": "cargo fmt --all -- --check && npm run format:check --workspace spelpojk-web"
+  },
   "allowScripts": {
     "fsevents@2.3.3": true
   }
