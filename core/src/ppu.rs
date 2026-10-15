@@ -387,7 +387,8 @@ impl PPU {
         self.wy_triggered = true;
       }
       if dot == 84 {
-        self.mode3 = Some(fifo::Mode3::new(&self.line_objects(lcdc, mem), mem));
+        let (objs, n) = self.line_objects(lcdc, mem);
+        self.mode3 = Some(fifo::Mode3::new(&objs[..n], mem));
       }
       let Self {
         mode3,
@@ -434,21 +435,29 @@ impl PPU {
   }
 
   /// The OAM scan's result: up to ten objects on this line, in OAM order.
-  fn line_objects(&self, lcdc: Lcdc, mem: &Memory) -> Vec<u8> {
+  /// Returned as a fixed array and its length: no allocation per line.
+  fn line_objects(&self, lcdc: Lcdc, mem: &Memory) -> ([u8; 10], usize) {
     let height: u8 = if lcdc.contains(Lcdc::TALL_SPRITES) {
       16
     } else {
       8
     };
-    (0..40u8)
-      .filter(|&i| {
-        self
-          .line
-          .wrapping_sub(mem.sprite(usize::from(i)).0.wrapping_sub(16))
-          < height
-      })
-      .take(10)
-      .collect()
+    let mut objs = [0u8; 10];
+    let mut n = 0;
+    for i in 0..40u8 {
+      if self
+        .line
+        .wrapping_sub(mem.sprite(usize::from(i)).0.wrapping_sub(16))
+        < height
+      {
+        objs[n] = i;
+        n += 1;
+        if n == objs.len() {
+          break;
+        }
+      }
+    }
+    (objs, n)
   }
 
   /// Snapshot the PPU's timing and line-buffer state.
