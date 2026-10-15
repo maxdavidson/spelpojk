@@ -1,0 +1,6 @@
+# Wasm features that the browser targets (latest stable Chrome and Safari,
+# macOS and iOS) support, and that stable Rust enables without an
+# unstable-feature warning. Threads (atomics), exception handling (needed for
+# panic=unwind), gc and wide-arithmetic are left out: see wasm/README.md.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "target-feature=+simd128,+tail-call,+extended-const"]

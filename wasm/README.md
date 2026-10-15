@@ -19,6 +19,26 @@ The `wasm-bindgen` CLI must match the crate's `wasm-bindgen` version exactly;
 the build checks this first. The `node` condition comes before `development`,
 so Node never gets the bundler glue.
 
+## Wasm features
+
+`.cargo/config.toml` enables `simd128`, `tail-call` and `extended-const`.
+Those are supported by the latest stable Chrome and Safari (macOS and iOS),
+and stable Rust accepts them without an unstable-feature warning. The output
+renders the same frames as the default build, and it is no faster on
+dmg-acid2 (SIMD only helps hand-written vector code).
+
+Left out, with reasons:
+
+- `atomics` (threads): needs a nightly toolchain and a shared-memory build;
+  stable Rust produces a non-shared memory.
+- `exception-handling`, and `panic = "unwind"`: stable emits no exception
+  instructions, so panics still abort. Unwinding needs a nightly toolchain
+  with `-Zbuild-std`, and the exnref form needs Node.js 22.22.3 or newer.
+- `relaxed-simd`, `memory64`, `multi-memory`: stable Safari only has them in
+  Technology Preview.
+- `gc`, `wide-arithmetic`: the flags are unstable on stable Rust, `gc` emits
+  nothing here, and `wide-arithmetic` has no browser data.
+
 ## API
 
 `Engine` mirrors the core:
