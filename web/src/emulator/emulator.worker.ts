@@ -8,7 +8,7 @@
  * wall-clock time that has elapsed (see `pacing.ts`). `requestAnimationFrame`
  * exists in dedicated workers, so the loop is driven the same way.
  */
-import type { Engine } from "spelpojk-wasm";
+import { Engine } from "spelpojk-wasm";
 import { AudioRing } from "../audio/ring";
 import { RING_FRAMES } from "../audio/constants";
 import { BUTTONS, type ButtonMask } from "./buttons";
@@ -16,7 +16,6 @@ import { CYCLES_PER_FRAME, SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
 import { FrameRenderer } from "./frameRenderer";
 import { Pacer } from "./pacing";
 import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
-import { loadWasm } from "./wasm";
 
 /**
  * The worker's global scope, typed by hand: the DOM library types `self` as a
@@ -48,8 +47,6 @@ let running = false;
 let frameRequest = 0;
 /** The last frame count presented, so a tick presents each frame once. */
 let presentedFrames = 0;
-/** The newest load request. An older load that finishes late is dropped. */
-let latestLoad = 0;
 
 function post(message: WorkerMessage, transfer: Transferable[] = []): void {
   scope.postMessage(message, transfer);
@@ -147,20 +144,13 @@ function setMask(mask: ButtonMask): void {
   }
 }
 
-async function load(
-  id: number,
-  rom: Uint8Array,
-  battery: Uint8Array | null,
-): Promise<void> {
+/**
+ * Replace the running game with a new one. Throws if the core cannot boot the
+ * ROM, and then the old game is left in place (paused).
+ */
+function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   pause();
-  const seq = ++latestLoad;
-  const wasm = await loadWasm();
-  const next = new wasm.Engine(rom);
-  if (seq !== latestLoad) {
-    next.free();
-    post({ type: "loaded", id });
-    return;
-  }
+  const next = new Engine(rom);
   if (battery) next.load_battery(battery);
   engine?.free();
   engine = next;
@@ -193,9 +183,11 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
       }
       break;
     case "load":
-      load(message.id, message.rom, message.battery).catch((cause: unknown) => {
+      try {
+        load(message.id, message.rom, message.battery);
+      } catch (cause) {
         post({ type: "error", id: message.id, message: errorText(cause) });
-      });
+      }
       break;
     case "start":
       start();
@@ -233,3 +225,7 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
       break;
   }
 };
+
+// Only now can the page's messages arrive: see the `ready` message.
+
+post({ type: "ready" });

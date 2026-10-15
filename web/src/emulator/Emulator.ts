@@ -32,6 +32,13 @@ interface Pending {
 export class Emulator {
   private readonly worker: Worker;
   private readonly handlers: EmulatorHandlers;
+  /** False until the worker says it can receive messages. */
+  private ready = false;
+  /** Messages sent before the worker was ready, in order. */
+  private readonly queued: {
+    message: HostMessage;
+    transfer: Transferable[];
+  }[] = [];
   private readonly pending = new Map<number, Pending>();
   private nextId = 1;
   private framesValue = 0;
@@ -149,6 +156,10 @@ export class Emulator {
   }
 
   private send(message: HostMessage, transfer: Transferable[] = []): void {
+    if (!this.ready) {
+      this.queued.push({ message, transfer });
+      return;
+    }
     this.worker.postMessage(message, transfer);
   }
 
@@ -166,6 +177,13 @@ export class Emulator {
 
   private receive(message: WorkerMessage): void {
     switch (message.type) {
+      case "ready":
+        this.ready = true;
+        for (const { message: queued, transfer } of this.queued) {
+          this.worker.postMessage(queued, transfer);
+        }
+        this.queued.length = 0;
+        return;
       case "state":
         this.framesValue = message.frames;
         this.writesValue = message.batteryWrites;

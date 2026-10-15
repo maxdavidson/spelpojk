@@ -50,6 +50,12 @@ export type WorkerMessage =
   | { type: "error"; id: number | null; message: string }
   /** Interleaved stereo samples. Sent only on the `page` route. */
   | { type: "audio"; samples: Float32Array }
+  /**
+   * The worker's message handler is set. The core is instantiated before that
+   * (the wasm loads at module evaluation), and messages sent before this point
+   * are dropped, so the page holds its messages until it arrives.
+   */
+  | { type: "ready" }
   /** Sent after every presented frame and after state changes. */
   | {
       type: "state";
