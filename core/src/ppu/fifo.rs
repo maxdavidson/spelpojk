@@ -141,6 +141,30 @@ impl<'de> serde::Deserialize<'de> for PendingQueue {
   }
 }
 
+/// The LCD registers mode 3 reads, sampled once per run of dots: memory
+/// cannot change between two dots of one tick, as the CPU only accesses
+/// it between ticks.
+#[derive(Clone, Copy)]
+struct Regs {
+  lcdc: Lcdc,
+  scx: u8,
+  scy: u8,
+  wx: u8,
+  cgb: bool,
+}
+
+impl Regs {
+  fn sample(mem: &Memory) -> Self {
+    Self {
+      lcdc: Lcdc::from_bits_truncate(mem.io_reg(reg::LCDC)),
+      scx: mem.io_reg(reg::SCX),
+      scy: mem.io_reg(reg::SCY),
+      wx: mem.io_reg(reg::WX),
+      cgb: mem.mode() == SystemMode::Cgb,
+    }
+  }
+}
+
 /// The fetcher's steps, one dot each. `HighT2` falls through to `Push`.
 const TILE_T1: u8 = 0;
 const HIGH_T2: u8 = 5;
@@ -253,34 +277,66 @@ impl Mode3 {
     if x < 0 { 0 } else { x as u8 }
   }
 
-  /// Run one dot. `ly` is the line, `window_y` the window's line counter
-  /// (incremented here when the window starts), `wy_triggered` the latched
-  /// WY condition, and `line` the framebuffer row to draw into.
-  pub(super) fn dot(
+  /// Run dots while the pipeline is busy (drawing, or colouring the last
+  /// pixels), at most `max`, and return how many ran. `start` is the line's
+  /// dot the run starts on; `m3_end` takes the dot after the one mode 3
+  /// ends on, if still unset. `ly` is the line, `window_y` the window's
+  /// line counter (incremented here when the window starts), `wy_triggered`
+  /// the latched WY condition, and `line` the framebuffer row to draw into.
+  ///
+  /// The palette-write glitch is cleared after each dot, as it lasts one.
+  #[allow(clippy::too_many_arguments)]
+  pub(super) fn run(
     &mut self,
+    max: u32,
+    start: u32,
+    m3_end: &mut u32,
+    ly: u8,
+    window_y: &mut u8,
+    wy_triggered: bool,
+    line: &mut [u16],
+    mem: &mut Memory,
+  ) -> u32 {
+    let r = Regs::sample(mem);
+    let mut n = 0;
+    while n < max && (!self.done || self.colouring()) {
+      self.dot(r, ly, window_y, wy_triggered, line, mem);
+      n += 1;
+      if self.done && *m3_end == u32::MAX {
+        *m3_end = start + n;
+      }
+      mem.clear_palette_glitch();
+    }
+    n
+  }
+
+  /// Run one dot.
+  fn dot(
+    &mut self,
+    r: Regs,
     ly: u8,
     window_y: &mut u8,
     wy_triggered: bool,
     line: &mut [u16],
     mem: &Memory,
   ) {
-    let cgb = mem.mode() == SystemMode::Cgb;
+    let cgb = r.cgb;
     self.colour_pending(cgb, line, mem);
     if self.done {
       return;
     }
-    let lcdc = Lcdc::from_bits_truncate(mem.io_reg(reg::LCDC));
+    let lcdc = r.lcdc;
 
     if self.stall > 0 {
       self.stall -= 1;
       return;
     }
     if let Some(f) = self.obj_fetch {
-      self.object_fetch_dot(f, ly, *window_y, mem);
+      self.object_fetch_dot(r, f, ly, *window_y, mem);
       return;
     }
 
-    self.check_window(lcdc, window_y, wy_triggered, cgb, mem);
+    self.check_window(r, window_y, wy_triggered);
 
     // Objects: drop the ones passed, then fetch one matching this X.
     let match_x = self.x_for_object_match();
@@ -296,19 +352,19 @@ impl Mode3 {
       // `during_object_fetch`): the CGB fetcher's X differs meanwhile.
       self.during_obj_fetch = true;
       if self.fetch < HIGH_T2 || self.bg_len == 0 {
-        self.advance_fetcher(ly, *window_y, cgb, mem);
+        self.advance_fetcher(r, ly, *window_y, mem);
         return;
       }
       let f = ObjFetch {
         dot: 0,
         obj: self.next_obj,
       };
-      self.object_fetch_dot(f, ly, *window_y, mem);
+      self.object_fetch_dot(r, f, ly, *window_y, mem);
       return;
     }
 
-    self.render_pixel(lcdc, cgb, mem);
-    self.advance_fetcher(ly, *window_y, cgb, mem);
+    self.render_pixel(r);
+    self.advance_fetcher(r, ly, *window_y, mem);
     if self.pos == 160 {
       self.done = true;
     }
@@ -318,29 +374,30 @@ impl Mode3 {
   /// the first two, the row overlaid on the object FIFO at the end.
   fn object_fetch_dot(
     &mut self,
+    r: Regs,
     mut f: ObjFetch,
     ly: u8,
     window_y: u8,
     mem: &Memory,
   ) {
     let (index, _) = self.objs[f.obj];
-    let cgb = mem.mode() == SystemMode::Cgb;
+    let cgb = r.cgb;
     match f.dot {
       0 => {
-        self.advance_fetcher(ly, window_y, cgb, mem);
+        self.advance_fetcher(r, ly, window_y, mem);
       }
       1 => {
-        self.advance_fetcher(ly, window_y, cgb, mem);
+        self.advance_fetcher(r, ly, window_y, mem);
         self.obj_flags = mem.sprite(usize::from(index)).3;
       }
       3 => {
         self.during_obj_fetch = false;
-        let addr = self.object_row_address(index, ly, mem);
+        let addr = self.object_row_address(r, index, ly, mem);
         self.obj_lo = mem
           .vram_at(usize::from(addr >> 13) as u8, usize::from(addr & 0x1FFF));
       }
       5 => {
-        let addr = self.object_row_address(index, ly, mem) + 1;
+        let addr = self.object_row_address(r, index, ly, mem) + 1;
         let hi = mem
           .vram_at(usize::from(addr >> 13) as u8, usize::from(addr & 0x1FFF));
         self.overlay_object(self.obj_lo, hi, index, cgb);
@@ -355,11 +412,16 @@ impl Mode3 {
   }
 
   /// VRAM address (bank in bit 13) of an object's row on this line.
-  fn object_row_address(&self, index: u8, ly: u8, mem: &Memory) -> u16 {
+  fn object_row_address(
+    &self,
+    r: Regs,
+    index: u8,
+    ly: u8,
+    mem: &Memory,
+  ) -> u16 {
     let (y, _, tile, _) = mem.sprite(usize::from(index));
     let flags = self.obj_flags;
-    let tall = Lcdc::from_bits_truncate(mem.io_reg(reg::LCDC))
-      .contains(Lcdc::TALL_SPRITES);
+    let tall = r.lcdc.contains(Lcdc::TALL_SPRITES);
     let mask = if tall { 0x0F } else { 0x07 };
     let mut row = ly.wrapping_sub(y.wrapping_sub(16)) & mask;
     if flags & 0x40 != 0 {
@@ -367,7 +429,7 @@ impl Mode3 {
     }
     let tile = if tall { tile & 0xFE } else { tile };
     let mut addr = u16::from(tile) * 16 + u16::from(row) * 2;
-    if mem.mode() == SystemMode::Cgb && flags & 0x08 != 0 {
+    if r.cgb && flags & 0x08 != 0 {
       addr += 0x2000;
     }
     addr
@@ -404,23 +466,17 @@ impl Mode3 {
   }
 
   /// Start the window when WX matches the next pixel.
-  fn check_window(
-    &mut self,
-    lcdc: Lcdc,
-    window_y: &mut u8,
-    wy_triggered: bool,
-    cgb: bool,
-    mem: &Memory,
-  ) {
-    if self.wx_triggered || !wy_triggered || !lcdc.contains(Lcdc::WINDOW_ON) {
+  fn check_window(&mut self, r: Regs, window_y: &mut u8, wy_triggered: bool) {
+    let cgb = r.cgb;
+    if self.wx_triggered || !wy_triggered || !r.lcdc.contains(Lcdc::WINDOW_ON) {
       return;
     }
-    let wx = mem.io_reg(reg::WX);
+    let wx = r.wx;
     let pos8 = self.pos as u8;
     let activate = if wx == 0 {
       // WX=0 starts the window at once, with SCX's fine scroll in play.
       self.pos == -7
-        || (self.pos == -16 && mem.io_reg(reg::SCX) & 7 != 0)
+        || (self.pos == -16 && r.scx & 7 != 0)
         || (-15..=-8).contains(&self.pos)
     } else {
       wx < 166 + u8::from(cgb) && wx == pos8.wrapping_add(7)
@@ -441,7 +497,8 @@ impl Mode3 {
   }
 
   /// Pop one pixel from the FIFOs and draw it if it is on screen.
-  fn render_pixel(&mut self, lcdc: Lcdc, cgb: bool, mem: &Memory) {
+  fn render_pixel(&mut self, r: Regs) {
+    let (lcdc, cgb) = (r.lcdc, r.cgb);
     // Nothing renders while an object at X=0 is still to be fetched.
     let objs_on = lcdc.contains(Lcdc::SPRITES_ON) || cgb;
     if objs_on && self.next_obj < self.n_objs && self.objs[self.next_obj].1 == 0
@@ -466,7 +523,7 @@ impl Mode3 {
     // SCX's fine scroll: positions -16 to -9 jump to -8 once their low
     // bits match SCX's.
     if (-16..=-9).contains(&self.pos) {
-      let scx = mem.io_reg(reg::SCX) & 7;
+      let scx = r.scx & 7;
       if (self.pos as u8) & 7 == scx
         || (self.window_fetching && (self.pos as u8) & 7 == 6 && scx == 7)
       {
@@ -544,8 +601,8 @@ impl Mode3 {
   }
 
   /// Advance the background/window fetcher by one dot.
-  fn advance_fetcher(&mut self, ly: u8, window_y: u8, cgb: bool, mem: &Memory) {
-    let lcdc = Lcdc::from_bits_truncate(mem.io_reg(reg::LCDC));
+  fn advance_fetcher(&mut self, r: Regs, ly: u8, window_y: u8, mem: &Memory) {
+    let (lcdc, cgb) = (r.lcdc, r.cgb);
     match self.fetch {
       0 => {
         if !lcdc.contains(Lcdc::WINDOW_ON) {
@@ -563,13 +620,13 @@ impl Mode3 {
         } else {
           0x1800
         };
-        let y = self.fetcher_y(ly, window_y, mem);
+        let y = self.fetcher_y(r, ly, window_y);
         let x = if self.window {
           self.window_tile_x
         } else if (-16..=-9).contains(&self.pos) {
-          mem.io_reg(reg::SCX) >> 3
+          r.scx >> 3
         } else {
-          let scx = i16::from(mem.io_reg(reg::SCX));
+          let scx = i16::from(r.scx);
           let adjust = i16::from(cgb && !self.during_obj_fetch);
           (((scx + self.pos + 8 - adjust) / 8) & 0x1F) as u8
         };
@@ -590,7 +647,7 @@ impl Mode3 {
         self.lo = mem_tile_byte(
           self.tile,
           self.attr,
-          self.fetcher_y(ly, window_y, mem),
+          self.fetcher_y(r, ly, window_y),
           0,
           lcdc,
           mem,
@@ -602,7 +659,7 @@ impl Mode3 {
           self.hi = mem_tile_byte(
             self.tile,
             self.attr,
-            self.fetcher_y(ly, window_y, mem),
+            self.fetcher_y(r, ly, window_y),
             1,
             lcdc,
             mem,
@@ -633,11 +690,11 @@ impl Mode3 {
   }
 
   /// The row the fetcher reads: the window's line counter, or LY + SCY.
-  fn fetcher_y(&self, ly: u8, window_y: u8, mem: &Memory) -> u8 {
+  fn fetcher_y(&self, r: Regs, ly: u8, window_y: u8) -> u8 {
     if self.window {
       window_y
     } else {
-      ly.wrapping_add(mem.io_reg(reg::SCY))
+      ly.wrapping_add(r.scy)
     }
   }
 }

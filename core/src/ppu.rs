@@ -404,17 +404,15 @@ impl PPU {
         window_y,
         wy_triggered,
         line,
+        m3_end,
         ..
       } = self;
       match mode3 {
         Some(m3) if !m3.done || m3.colouring() => {
           let row = usize::from(*line) * Framebuffer::WIDTH;
           let pixels = &mut framebuffer.back[row..row + Framebuffer::WIDTH];
-          m3.dot(*line, window_y, *wy_triggered, pixels, mem);
-          if m3.done && self.m3_end == u32::MAX {
-            self.m3_end = dot + 1;
-          }
-          n = 1;
+          n =
+            m3.run(n, dot, m3_end, *line, window_y, *wy_triggered, pixels, mem);
         }
         // Idle until mode 3 starts, or (pipeline done) to the line end.
         _ if dot < 84 => n = n.min(84 - dot),
