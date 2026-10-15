@@ -12,7 +12,7 @@ wasm-bindgen --target bundler --out-dir wasm \
 ```
 
 The `wasm-bindgen` CLI must match the crate's `wasm-bindgen` version
-exactly; `npm run build:wasm` in `web/` checks this.
+exactly; `npm run build` in this directory checks this.
 
 ## API
 

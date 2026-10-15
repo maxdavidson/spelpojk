@@ -5,16 +5,13 @@
   "type": "module",
   "description": "Browser frontend for the spelpojk Game Boy core",
   "scripts": {
-    "check:wasm-bindgen": "node -e \"const want='0.2.129'; const got=require('child_process').execSync('wasm-bindgen --version').toString().trim().split(' ')[1]; if (got!==want) { console.error('wasm-bindgen CLI '+got+' does not match the crate ('+want+'). Install with: cargo install wasm-bindgen-cli --version '+want+' --locked'); process.exit(1); }\"",
-    "build:wasm": "npm run check:wasm-bindgen && cd .. && cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --profile wasm-release && wasm-bindgen --target bundler --out-dir wasm target/wasm32-unknown-unknown/wasm-release/spelpojk_wasm.wasm",
-    "build:wasm:debug": "cd .. && cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --profile wasm-debug && wasm-bindgen --keep-debug --target bundler --out-dir wasm target/wasm32-unknown-unknown/wasm-debug/spelpojk_wasm.wasm",
-    "predev": "npm run build:wasm:debug",
-    "bench:wasm": "npm run check:wasm-bindgen && cd .. && cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --profile wasm-release && wasm-bindgen --target nodejs --out-dir web/.bench target/wasm32-unknown-unknown/wasm-release/spelpojk_wasm.wasm && cp web/.bench/spelpojk_wasm.js web/.bench/spelpojk_wasm.cjs && node web/scripts/bench-frames.mjs",
+    "predev": "npm run build:debug --workspace spelpojk-wasm",
     "dev": "vite",
-    "prebuild": "npm run build:wasm",
+    "prebuild": "npm run build --workspace spelpojk-wasm",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit"
+    "typecheck": "tsc -b --noEmit",
+    "bench:wasm": "npm run build:node --workspace spelpojk-wasm && node scripts/bench-frames.mjs"
   },
   "dependencies": {
     "react": "^19.3.0",

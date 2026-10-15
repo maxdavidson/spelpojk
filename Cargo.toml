@@ -49,8 +49,8 @@ opt-level = "s"
 # 60), which made it useless for watching the game run.
 #
 # `wasm-bindgen` strips debug sections unless told not to, so this profile is
-# only useful together with its `--keep-debug` flag -- see `web`'s
-# `build:wasm:debug` script.
+# only useful together with its `--keep-debug` flag -- see the
+# `build:debug` script in `wasm/package.json`.
 #
 # `split-debuginfo = "off"` is the load-bearing line: on wasm32 the only
 # supported mode is "off", and anything else errors or moves the DWARF out of
@@ -58,8 +58,8 @@ opt-level = "s"
 # the debuginfo being discarded even though it was generated.
 #
 # The artefact is about 7.5 MB, against about 515 KB for release, so it is for
-# local debugging and is never shipped. `build:wasm` and `build:wasm:debug` both
-# write to `wasm`, so running one replaces the other's output.
+# local debugging and is never shipped. `build` and `build:debug` both
+# write to `wasm/`, so running one replaces the other's output.
 [profile.wasm-debug]
 inherits = "release"
 debug = 2

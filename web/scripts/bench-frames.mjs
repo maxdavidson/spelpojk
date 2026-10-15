@@ -1,8 +1,8 @@
 // Frame-time baseline for the wasm core (micro-op plan, phase 0).
 //
-// Loads the node-target wasm glue that `npm run bench:wasm` writes to
-// web/.bench, runs `tick_to_vblank` for a fixed number of frames of
-// dmg-acid2, and prints the median and mean milliseconds per frame.
+// Loads the node-target wasm glue that `npm run build:node` (in wasm/)
+// writes to wasm/.bench, runs `tick_to_vblank` for a fixed number of frames
+// of dmg-acid2, and prints the median and mean milliseconds per frame.
 // Node's V8 is not a browser, so this is a baseline for relative change
 // (the phase 3 gate), not an absolute browser number.
 
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const here = fileURLToPath(new URL(".", import.meta.url));
-const { Engine } = require(`${here}../.bench/spelpojk_wasm.cjs`);
+const { Engine } = require(`${here}../../wasm/.bench/spelpojk_wasm.cjs`);
 
 const ROM = `${here}../../core/tests/roms/dmg-acid2.gb`;
 const WARMUP_FRAMES = 60;

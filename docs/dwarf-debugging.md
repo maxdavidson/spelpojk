@@ -40,7 +40,7 @@ npm run dev                  # predev builds the ~3 MB debug wasm, then serves i
 what you want while debugging. `npm run build` runs `prebuild` and ships the
 **release** wasm: the 83 KB one is what ships, and the 3 MB debug one is
 ~37x bigger and must not end up in a release bundle. Running `npx vite`
-directly skips both hooks and serves whatever `build:wasm*` left last.
+directly skips both hooks and serves whatever the glue build (`wasm/package.json`) left last.
 
 ## In Chrome
 

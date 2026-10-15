@@ -9,8 +9,8 @@
 /web/node_modules/
 /web/dist/
 /web/.vite/
-/web/.bench/
-# wasm-bindgen output, written by `npm run build:wasm` into the glue package.
+/wasm/.bench/
+# wasm-bindgen output, written by `npm run build` in the glue package (wasm/).
 /wasm/spelpojk_wasm*
 *.tsbuildinfo
 .claude/settings.local.json
