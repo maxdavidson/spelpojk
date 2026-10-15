@@ -12,7 +12,7 @@ server that lets an AI agent play and debug games.
 |---|---|
 | [`core/`](core/README.md) | `spelpojk`: the emulator. CPU, PPU, APU, timer, serial, DMA, mappers. No platform I/O. |
 | [`play/`](play/README.md) | `spelpojk-play`: desktop player (winit, pixels, cpal). |
-| [`wasm/`](wasm/README.md) | `spelpojk-wasm`: wasm-bindgen bridge over the core for browsers, and its generated glue (`spelpojk-wasm-glue`, an npm package). |
+| [`wasm/`](wasm/README.md) | `spelpojk-wasm`: wasm-bindgen bridge over the core for browsers. Its generated glue is the `spelpojk-wasm` npm package. |
 | [`web/`](web/README.md) | Browser player (React, Vite, AudioWorklet), an npm workspace. |
 | [`mcp/`](mcp/README.md) | `spelpojk-mcp`: headless MCP server for agents. |
 | [`docs/`](docs/) | Architecture, accuracy, and design history. |

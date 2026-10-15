@@ -26,6 +26,6 @@ export default defineConfig({
   },
   optimizeDeps: {
     // The generated wasm glue is plain ESM but not meant to be pre-bundled.
-    exclude: ["spelpojk-wasm-glue"],
+    exclude: ["spelpojk-wasm"],
   },
 });

@@ -31,7 +31,7 @@
  * clock here that nobody gets to negotiate with.
  */
 import { BUTTONS, type ButtonMask } from "./buttons";
-import type { Engine } from "spelpojk-wasm-glue";
+import type { Engine } from "spelpojk-wasm";
 import { loadWasm, type WasmModule } from "./wasm";
 
 /** Screen geometry, fixed by hardware. */

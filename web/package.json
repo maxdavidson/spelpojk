@@ -19,7 +19,7 @@
   "dependencies": {
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "spelpojk-wasm-glue": "*"
+    "spelpojk-wasm": "*"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

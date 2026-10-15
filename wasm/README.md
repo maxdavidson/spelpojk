@@ -3,7 +3,7 @@
 A `wasm-bindgen` bridge over the core for browser frontends. The browser
 player builds it (see [`web/`](../web/README.md)); you normally do not build
 it by hand. The generated glue is the
-`spelpojk-wasm-glue` npm package in this directory.
+`spelpojk-wasm` npm package in this directory.
 
 ```sh
 cargo build -p spelpojk-wasm --target wasm32-unknown-unknown --profile wasm-release
