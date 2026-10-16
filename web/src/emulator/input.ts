@@ -113,6 +113,7 @@ export class InputManager {
   };
   #listeners = new Set<(mask: ButtonMask) => void>();
   #padListeners = new Set<(pads: number) => void>();
+  #physicalListeners = new Set<() => void>();
   /** Pads connected at the last poll, for the connect indicator. */
   #padCount = 0;
   /** Animation-frame id of the poll, while a pad is connected. */
@@ -142,6 +143,7 @@ export class InputManager {
         return;
       }
       this.#set("keyboard", button, true);
+      this.#emitPhysical();
     };
     const onKeyUp = (event: KeyboardEvent) => {
       const button = buttonForKey(event);
@@ -280,6 +282,9 @@ export class InputManager {
         listener(connected);
       }
     }
+    if ((mask & ~this.#masks.gamepad) !== 0) {
+      this.#emitPhysical();
+    }
     if (mask !== this.#masks.gamepad) {
       this.#masks.gamepad = mask;
       this.#emit();
@@ -327,6 +332,21 @@ export class InputManager {
   onPadsChange(listener: (pads: number) => void): () => void {
     this.#padListeners.add(listener);
     return () => this.#padListeners.delete(listener);
+  }
+
+  /**
+   * Subscribe to a press from a physical device: a key, or a gamepad button or
+   * stick. Fired on the press, not on the release, and not for repeats.
+   */
+  onPhysicalInput(listener: () => void): () => void {
+    this.#physicalListeners.add(listener);
+    return () => this.#physicalListeners.delete(listener);
+  }
+
+  #emitPhysical(): void {
+    for (const listener of this.#physicalListeners) {
+      listener();
+    }
   }
 
   /** Controllers connected right now. */
