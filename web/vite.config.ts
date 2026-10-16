@@ -1,3 +1,4 @@
+import basicSsl from "@vitejs/plugin-basic-ssl";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
@@ -9,8 +10,13 @@ const isolation = {
   "Cross-Origin-Embedder-Policy": "require-corp",
 };
 
-export default defineConfig({
-  plugins: [react({ compiler: { logDiagnostics: true } })],
+export default defineConfig(({ mode }) => ({
+  plugins: [
+    react({ compiler: { logDiagnostics: true } }),
+    // `npm run dev:https` (mode `https`) serves a self-signed certificate, so a
+    // phone on the LAN gets a secure context, and with it SharedArrayBuffer.
+    ...(mode === "https" ? [basicSsl()] : []),
+  ],
   // A relative base keeps the built assets loadable from a file:// or subpath
   // deployment too.
   base: "./",
@@ -28,4 +34,4 @@ export default defineConfig({
     // The generated wasm glue is plain ESM but not meant to be pre-bundled.
     exclude: ["spelpojk-wasm"],
   },
-});
+}));

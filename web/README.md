@@ -16,6 +16,7 @@ npm install
 
 # From web/:
 npm run dev        # debug wasm build, then the Vite dev server
+npm run dev:https  # the same over HTTPS with a self-signed certificate, on the LAN
 npm run build      # release wasm build, typecheck, production bundle in dist/
 ```
 

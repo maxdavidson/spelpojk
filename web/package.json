@@ -7,6 +7,7 @@
   "scripts": {
     "predev": "npm run build:debug --workspace spelpojk-wasm",
     "dev": "vite",
+    "dev:https": "npm run predev && vite --mode https --host",
     "prebuild": "npm run build:release --workspace spelpojk-wasm",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
@@ -22,6 +23,7 @@
   "devDependencies": {
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
     "@vitejs/plugin-react": "^6.1.2",
     "oxc-transform-react": "^0.152.0",
     "oxfmt": "^0.73.0",
