@@ -126,6 +126,17 @@ pub(crate) struct APU {
   /// Mixed stereo frames (44.1 kHz `i16` L,R interleaved) since the
   /// last drain.
   samples: Vec<i16>,
+
+  // ---- Synthesis cache (not serialised; derived from the state above) ----
+  /// Whether `synth_gains` and `synth_budget` describe the current state.
+  /// Anything that changes a DAC level, a timer period or the channel gating
+  /// clears it; the next synthesis step refreshes it.
+  synth_valid: bool,
+  /// [`APU::mix_gains`] for the current state.
+  synth_gains: (u32, u32),
+  /// T-cycles that can be mixed in one step with no timer event inside and
+  /// no more than one resampler emit, at the end. Counts down as they run.
+  synth_budget: u32,
 }
 
 impl APU {
@@ -160,6 +171,9 @@ impl APU {
       mix_count: 0,
       res_acc: 0,
       samples: Vec::new(),
+      synth_valid: false,
+      synth_gains: (0, 0),
+      synth_budget: 0,
     }
   }
 
@@ -245,6 +259,7 @@ impl APU {
       0xFF10..=0xFF3F,
       "APU write out of range: {addr:#06X}"
     );
+    self.synth_valid = false;
     match addr {
       0xFF26 => {
         // NR52: only bit 7 is writable (power).
@@ -459,6 +474,7 @@ impl APU {
     if self.power && self.chan_on[2] {
       let end = self.master_now();
       while self.wave_next <= end {
+        self.synth_valid = false;
         let at = self.wave_next;
         self.step_wave();
         self.wave_last = at;
@@ -487,6 +503,7 @@ impl APU {
     while self.frame_cycles >= FRAME_STEP_CYCLES {
       self.frame_cycles -= FRAME_STEP_CYCLES;
       if self.power {
+        self.synth_valid = false;
         let step = self.frame_step;
         self.clock_frame_step(step);
       }
@@ -619,6 +636,7 @@ impl APU {
     self.mix_count = state.mix_count;
     self.res_acc = state.res_acc;
     self.samples = state.samples;
+    self.synth_valid = false;
   }
 }
 
