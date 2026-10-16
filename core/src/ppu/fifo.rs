@@ -51,6 +51,70 @@ struct Pending {
   age: u8,
 }
 
+/// A [`Pending`] pixel packed into a word, as the queue holds it: a word is
+/// cheaper to store and move than the struct, and colouring reads two
+/// fields. Bits: X 0-7, BG colour ID 8-9, BG palette 10-12, BG priority 13,
+/// drawn BG ID 14-15, object present 16, object ID 17-18, object palette
+/// 19-21, behind 22, OAM index 23-28.
+#[derive(Clone, Copy)]
+struct Packed(u32);
+
+impl Packed {
+  const OBJ: u32 = 1 << 16;
+
+  fn new(x: u8, bg: BgPx, bg_id: u8, obj: Option<ObjPx>) -> Packed {
+    let mut w = u32::from(x)
+      | u32::from(bg.id) << 8
+      | u32::from(bg.pal) << 10
+      | u32::from(bg.prio) << 13
+      | u32::from(bg_id) << 14;
+    if let Some(o) = obj {
+      w |= Packed::OBJ
+        | u32::from(o.id) << 17
+        | u32::from(o.pal) << 19
+        | u32::from(o.behind) << 22
+        | u32::from(o.oam) << 23;
+    }
+    Packed(w)
+  }
+
+  /// Pack a deserialized pixel, if each field fits its bits (all mode 3
+  /// ever stores do).
+  fn pack(p: &Pending) -> Option<Packed> {
+    let o = p.obj.unwrap_or_default();
+    let fits = p.bg.id < 4
+      && p.bg.pal < 8
+      && p.bg_id < 4
+      && o.id < 4
+      && o.pal < 8
+      && o.oam < 64;
+    fits.then(|| Packed::new(p.x, p.bg, p.bg_id, p.obj))
+  }
+
+  fn field(self, at: u32, bits: u32) -> u8 {
+    ((self.0 >> at) & ((1 << bits) - 1)) as u8
+  }
+
+  fn unpack(self, age: u8) -> Pending {
+    Pending {
+      x: self.field(0, 8),
+      bg: BgPx {
+        id: self.field(8, 2),
+        pal: self.field(10, 3),
+        prio: self.0 & 1 << 13 != 0,
+      },
+      bg_id: self.field(14, 2),
+      obj: (self.0 & Packed::OBJ != 0).then(|| ObjPx {
+        id: self.field(17, 2),
+        pal: self.field(19, 3),
+        behind: self.0 & 1 << 22 != 0,
+        oam: self.field(23, 6),
+      }),
+      age,
+    }
+  }
+}
+
 /// Pixels popped but not yet coloured: a slot per dot of the colour delay
 /// instead of a `Vec`, so colouring the oldest is no shift of the rest.
 ///
@@ -62,8 +126,8 @@ struct Pending {
 /// states are unchanged.
 #[derive(Clone, Debug, Default)]
 struct PendingQueue {
-  /// The pixels by `clock & 7` at their pop; `age` is unused here.
-  buf: [Pending; 8],
+  /// The pixels by `clock & 7` at their pop, packed (see [`Packed`]).
+  buf: [u32; 8],
   /// Bit `i`: slot `i` holds a pixel.
   full: u8,
   /// Dots since an arbitrary origin, wrapping.
@@ -79,15 +143,15 @@ impl PendingQueue {
   }
 
   /// Add a pixel popped now (age 0).
-  fn push(&mut self, p: Pending) {
+  fn push(&mut self, p: Packed) {
     let slot = self.clock & 7;
     debug_assert_eq!(self.full & (1 << slot), 0);
-    self.buf[usize::from(slot)] = p;
+    self.buf[usize::from(slot)] = p.0;
     self.full |= 1 << slot;
   }
 
   /// Advance a dot and take the pixel that is now old enough, if any.
-  fn tick(&mut self) -> Option<Pending> {
+  fn tick(&mut self) -> Option<Packed> {
     self.clock = self.clock.wrapping_add(1);
     let slot = self.clock.wrapping_sub(PendingQueue::DELAY) & 7;
     let bit = 1 << slot;
@@ -95,7 +159,7 @@ impl PendingQueue {
       return None;
     }
     self.full &= !bit;
-    Some(self.buf[usize::from(slot)])
+    Some(Packed(self.buf[usize::from(slot)]))
   }
 }
 
@@ -106,10 +170,8 @@ impl serde::Serialize for PendingQueue {
       .rev()
       .filter_map(|age| {
         let slot = self.clock.wrapping_sub(age) & 7;
-        (self.full & (1 << slot) != 0).then(|| Pending {
-          age,
-          ..self.buf[usize::from(slot)]
-        })
+        (self.full & (1 << slot) != 0)
+          .then(|| Packed(self.buf[usize::from(slot)]).unpack(age))
       })
       .collect();
     pixels.serialize(s)
@@ -125,7 +187,9 @@ impl<'de> serde::Deserialize<'de> for PendingQueue {
       if p.age >= PendingQueue::DELAY || q.full & (1 << slot) != 0 {
         return Err(serde::de::Error::custom("invalid pending pixel ages"));
       }
-      q.buf[usize::from(slot)] = p;
+      let packed = Packed::pack(&p)
+        .ok_or_else(|| serde::de::Error::custom("invalid pending pixel"))?;
+      q.buf[usize::from(slot)] = packed.0;
       q.full |= 1 << slot;
     }
     Ok(q)
@@ -556,13 +620,9 @@ impl Mode3 {
     }
     let draw_obj = obj.filter(|o| o.id != 0 && lcdc.contains(Lcdc::SPRITES_ON));
     let draw_obj = draw_obj.filter(|o| !(bg_id != 0 && (bg_prio || o.behind)));
-    self.pending.push(Pending {
-      x: self.lcd_x,
-      bg,
-      bg_id,
-      obj: draw_obj,
-      age: 0,
-    });
+    self
+      .pending
+      .push(Packed::new(self.lcd_x, bg, bg_id, draw_obj));
     self.pos += 1;
     self.lcd_x += 1;
   }
@@ -582,24 +642,24 @@ impl Mode3 {
     }
   }
 
-  fn colour(&self, p: Pending, cgb: bool, line: &mut [u16], mem: &Memory) {
-    let Pending {
-      x,
-      bg,
-      bg_id,
-      obj: draw_obj,
-      ..
-    } = p;
-    let color = match draw_obj {
-      Some(o) if cgb => mem.obj_palette_color(o.pal, o.id),
-      Some(o) => {
-        let pal = mem.palette(if o.pal != 0 { reg::OBP1 } else { reg::OBP0 });
-        DMG_GRAY[usize::from((pal >> (o.id * 2)) & 3)]
+  fn colour(&self, p: Packed, cgb: bool, line: &mut [u16], mem: &Memory) {
+    let color = if p.0 & Packed::OBJ != 0 {
+      let (pal, id) = (p.field(19, 3), p.field(17, 2));
+      if cgb {
+        mem.obj_palette_color(pal, id)
+      } else {
+        let pal = mem.palette(if pal != 0 { reg::OBP1 } else { reg::OBP0 });
+        DMG_GRAY[usize::from((pal >> (id * 2)) & 3)]
       }
-      None if cgb => mem.bg_palette_color(bg.pal, bg_id),
-      None => DMG_GRAY[usize::from((mem.palette(reg::BGP) >> (bg_id * 2)) & 3)],
+    } else {
+      let bg_id = p.field(14, 2);
+      if cgb {
+        mem.bg_palette_color(p.field(10, 3), bg_id)
+      } else {
+        DMG_GRAY[usize::from((mem.palette(reg::BGP) >> (bg_id * 2)) & 3)]
+      }
     };
-    if let Some(px) = line.get_mut(usize::from(x)) {
+    if let Some(px) = line.get_mut(usize::from(p.field(0, 8))) {
       *px = color;
     }
   }
