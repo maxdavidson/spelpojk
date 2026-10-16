@@ -6,7 +6,14 @@
  * main thread. Instead, the raw 16-bit BGR555 frame is uploaded unchanged into
  * an integer texture, and a fragment shader does the colour widening and the
  * nearest-neighbour sampling. Each frame is one texture upload and one draw.
+ *
+ * The optional frame blend mixes the frames of the last few emulated frames,
+ * weighted, to imitate the slow response of the Game Boy's LCD. The frames sit
+ * in a texture array used as a ring: each new frame overwrites the oldest layer,
+ * and the shader reads every layer with its weight. Nothing is copied, and a
+ * new set of weights needs no re-upload.
  */
+import { BLEND_HISTORY } from "./blend";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
 
 const VERTEX_SOURCE = `#version 300 es
@@ -21,18 +28,33 @@ void main() {
 const FRAGMENT_SOURCE = `#version 300 es
 precision highp float;
 precision highp int;
-precision highp usampler2D;
-uniform usampler2D u_frame;
+precision highp usampler2DArray;
+uniform usampler2DArray u_history;
+// Weight of each frame, index 0 the newest. Normalised on the CPU.
+uniform float u_weights[${BLEND_HISTORY}];
+// The layer the newest frame was written to.
+uniform int u_newest;
 in vec2 v_uv;
 out vec4 o_color;
-void main() {
-  ivec2 size = textureSize(u_frame, 0);
-  ivec2 texel = min(ivec2(v_uv * vec2(size)), size - ivec2(1));
-  uint pixel = texelFetch(u_frame, texel, 0).r;
+
+// One BGR555 pixel of one layer as a colour. Each 5-bit channel is widened to 8
+// bits: (v << 3) | (v >> 2), so 31 -> 255.
+vec3 colour(ivec2 texel, int layer) {
+  uint pixel = texelFetch(u_history, ivec3(texel, layer), 0).r;
   // BGR555: red in bits 0-4, green in 5-9, blue in 10-14.
   vec3 level = vec3(uvec3(pixel, pixel >> 5u, pixel >> 10u) & 31u);
-  // Widen each 5-bit channel to 8 bits: (v << 3) | (v >> 2), so 31 -> 255.
-  o_color = vec4((level * 8.0 + floor(level / 4.0)) / 255.0, 1.0);
+  return (level * 8.0 + floor(level / 4.0)) / 255.0;
+}
+
+void main() {
+  ivec2 size = textureSize(u_history, 0).xy;
+  ivec2 texel = min(ivec2(v_uv * vec2(size)), size - ivec2(1));
+  vec3 mixed = vec3(0.0);
+  for (int k = 0; k < ${BLEND_HISTORY}; k++) {
+    int layer = (u_newest - k + ${BLEND_HISTORY}) % ${BLEND_HISTORY};
+    mixed += u_weights[k] * colour(texel, layer);
+  }
+  o_color = vec4(mixed, 1.0);
 }`;
 
 /** Two triangles' worth of corners, as a strip covering clip space. */
@@ -93,7 +115,14 @@ export class FrameRenderer {
   #gl: WebGL2RenderingContext | null = null;
   #program: WebGLProgram | null = null;
   #buffer: WebGLBuffer | null = null;
+  /** One layer per recent frame; frame `n` lives in layer `n % BLEND_HISTORY`. */
   #texture: WebGLTexture | null = null;
+  #weightsLocation: WebGLUniformLocation | null = null;
+  #newestLocation: WebGLUniformLocation | null = null;
+  /** Frames drawn since the last `reset`. */
+  #frames = 0;
+  /** The weights as set, newest first; blank entries count as zero. */
+  #weights: number[] = [1];
 
   constructor(canvas: OffscreenCanvas) {
     this.#canvas = canvas;
@@ -104,25 +133,74 @@ export class FrameRenderer {
     this.#build();
   }
 
+  /**
+   * Mix each frame with the ones before it by these weights, newest first. They
+   * are normalised over the frames there are, so they need not sum to one; `[1]`
+   * is no blend at all.
+   */
+  setBlend(weights: readonly number[]): void {
+    this.#weights = weights.slice(0, BLEND_HISTORY);
+  }
+
+  /**
+   * Forget the frames before, so the next frame is not mixed with ones from an
+   * earlier game or state. Called after a load or a restore.
+   */
+  reset(): void {
+    this.#frames = 0;
+  }
+
   /** Upload one completed frame of BGR555 pixels and draw it. */
   draw(pixels: Uint16Array): void {
     const gl = this.#gl;
-    if (!gl || gl.isContextLost() || !this.#texture) {
+    const texture = this.#texture;
+    if (!gl || gl.isContextLost() || !texture) {
       return;
     }
-    gl.bindTexture(gl.TEXTURE_2D, this.#texture);
-    gl.texSubImage2D(
-      gl.TEXTURE_2D,
+    const newest = this.#frames % BLEND_HISTORY;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+    gl.texSubImage3D(
+      gl.TEXTURE_2D_ARRAY,
       0,
       0,
       0,
+      newest,
       SCREEN_WIDTH,
       SCREEN_HEIGHT,
+      1,
       gl.RED_INTEGER,
       gl.UNSIGNED_SHORT,
       pixels,
     );
+    gl.uniform1i(this.#newestLocation, newest);
+    gl.uniform1fv(this.#weightsLocation, this.#effectiveWeights());
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    this.#frames += 1;
+  }
+
+  /**
+   * The weights over the frames there are: the ones beyond them are zero, and
+   * the rest are scaled to sum to one.
+   */
+  #effectiveWeights(): Float32Array {
+    const available = Math.min(this.#frames + 1, BLEND_HISTORY);
+    const weights = new Float32Array(BLEND_HISTORY);
+    let total = 0;
+    for (let k = 0; k < available; k += 1) {
+      const weight = this.#weights[k] ?? 0;
+      weights[k] = weight;
+      total += weight;
+    }
+    if (total <= 0) {
+      weights.fill(0);
+      weights[0] = 1;
+      return weights;
+    }
+    for (let k = 0; k < available; k += 1) {
+      weights[k] = (weights[k] ?? 0) / total;
+    }
+    return weights;
   }
 
   /**
@@ -142,6 +220,8 @@ export class FrameRenderer {
     this.#program = null;
     this.#buffer = null;
     this.#texture = null;
+    this.#weightsLocation = null;
+    this.#newestLocation = null;
   }
 
   readonly #onLost = (event: Event): void => {
@@ -161,7 +241,9 @@ export class FrameRenderer {
 
     const program = link(gl);
     gl.useProgram(program);
-    gl.uniform1i(gl.getUniformLocation(program, "u_frame"), 0);
+    gl.uniform1i(gl.getUniformLocation(program, "u_history"), 0);
+    this.#weightsLocation = gl.getUniformLocation(program, "u_weights");
+    this.#newestLocation = gl.getUniformLocation(program, "u_newest");
     this.#program = program;
 
     const buffer = gl.createBuffer();
@@ -172,16 +254,25 @@ export class FrameRenderer {
     gl.enableVertexAttribArray(position);
     gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
 
-    // One 16-bit integer per pixel, read with texelFetch: integer textures
-    // cannot be filtered, and nearest-neighbour is what a pixel grid wants.
+    // One 16-bit integer per pixel per layer, read with texelFetch: integer
+    // textures cannot be filtered, and nearest-neighbour is what a pixel grid
+    // wants.
     const texture = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R16UI, SCREEN_WIDTH, SCREEN_HEIGHT);
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texStorage3D(
+      gl.TEXTURE_2D_ARRAY,
+      1,
+      gl.R16UI,
+      SCREEN_WIDTH,
+      SCREEN_HEIGHT,
+      BLEND_HISTORY,
+    );
     this.#texture = texture;
+    this.#frames = 0;
 
     gl.viewport(0, 0, this.#canvas.width, this.#canvas.height);
   }

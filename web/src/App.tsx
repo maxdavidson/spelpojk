@@ -26,6 +26,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioController, type AudioState } from "./emulator/audio";
 import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
+import { BLEND_MODES } from "./emulator/blend";
 import { InputManager } from "./emulator/input";
 import { Rumble } from "./haptics";
 import {
@@ -110,6 +111,16 @@ export function App() {
   const [audio] = useState(() => new AudioController());
   const [input] = useState(() => new InputManager());
   const [rumble] = useState(() => new Rumble());
+  // The frame blend mode, for the pause sheet. A ref too, since a new emulator
+  // reads it.
+  const [blendMode, setBlendMode] = useState(0);
+  const blendRef = useRef(0);
+  const cycleBlend = useCallback(() => {
+    const next = (blendRef.current + 1) % BLEND_MODES.length;
+    blendRef.current = next;
+    setBlendMode(next);
+    hostRef.current?.setBlend(BLEND_MODES[next]?.weights ?? [1]);
+  }, []);
 
   // ---- persistence ---------------------------------------------------------
 
@@ -208,6 +219,7 @@ export function App() {
             onRumble: (on) => rumble.set(on),
           });
           hostRef.current = host;
+          host.setBlend(BLEND_MODES[blendRef.current]?.weights ?? [1]);
         }
 
         // Boot the ROM with its battery, then resume the save state if there is
@@ -553,6 +565,9 @@ export function App() {
               )}
               <button className="btn-row" onClick={() => void resetGame()}>
                 Reset
+              </button>
+              <button className="btn-row" onClick={cycleBlend}>
+                Frame blend: {BLEND_MODES[blendMode]?.label}
               </button>
               {fullscreen.supported && (
                 <button className="btn-row" onClick={fullscreen.toggle}>

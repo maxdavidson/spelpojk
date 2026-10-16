@@ -35,6 +35,8 @@ const I16_TO_F32 = 1 / 32768;
 
 let engine: Engine | null = null;
 let renderer: FrameRenderer | null = null;
+/** The frame blend's weights, kept for a renderer made later. */
+let blendWeights: number[] = [1];
 let ring: AudioRing | null = null;
 let port: MessagePort | null = null;
 /** No worklet on the page: samples are posted to it instead. */
@@ -192,6 +194,7 @@ function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   engine?.free();
   engine = next;
   presentedFrames = next.framesCompleted();
+  renderer?.reset();
   pacer.reset();
   postState();
   post({ type: "loaded", id });
@@ -207,6 +210,7 @@ function restore(id: number, state: Uint8Array): void {
   }
   engine.loadState(state);
   presentedFrames = engine.framesCompleted();
+  renderer?.reset();
   present();
   postState();
   post({ type: "restored", id });
@@ -233,6 +237,7 @@ function snapshot(id: number): void {
 
 function init(canvas: OffscreenCanvas, audio: AudioEndpoint): void {
   renderer = new FrameRenderer(canvas);
+  renderer.setBlend(blendWeights);
   if (audio.kind === "sab") {
     ring = new AudioRing(audio.ring);
   } else if (audio.kind === "port") {
@@ -271,6 +276,10 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
       break;
     case "mask":
       setMask(message.mask);
+      break;
+    case "blend":
+      blendWeights = message.weights;
+      renderer?.setBlend(blendWeights);
       break;
     case "snapshot":
       try {

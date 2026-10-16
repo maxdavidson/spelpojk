@@ -148,6 +148,11 @@ export class Emulator {
     this.#send({ type: "mask", mask });
   }
 
+  /** Mix each frame with the ones before it by these weights, newest first. */
+  setBlend(weights: readonly number[]): void {
+    this.#send({ type: "blend", weights: [...weights] });
+  }
+
   /** Stop the worker's game and release it. */
   dispose(): void {
     this.#send({ type: "dispose" });

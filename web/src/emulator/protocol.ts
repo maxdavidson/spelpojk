@@ -38,6 +38,7 @@ export type HostMessage =
   | { type: "start" }
   | { type: "pause" }
   | { type: "mask"; mask: ButtonMask }
+  | { type: "blend"; weights: number[] }
   | { type: "snapshot"; id: number }
   | { type: "restore"; id: number; state: Uint8Array }
   | { type: "dispose" };
