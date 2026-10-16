@@ -1,58 +1,59 @@
 /*
- * The stylesheet. The page is the game: the picture fills the stage, and the
- * controls sit in the band the 160:144 picture leaves around it, so they never
- * cover it. Overlays (the library, the menu and errors) sit over the stage.
+ * The stylesheet. The page is the picture and its controls, edge to edge.
+ *
+ * The app is one fixed, full-screen grid. In portrait the picture is the full
+ * width, with Select and Start under it and the D-pad and the A/B pair filling
+ * the rest. In landscape the picture is centred at full height, with the D-pad
+ * and Select on the left and A/B and Start on the right. Overlays (the library,
+ * the menu and errors) cover the whole screen.
+ *
+ * Insets: the background is black to every edge, so the picture and the
+ * overlays use the full screen. Only the controls and the bar are kept clear of
+ * the notch, the rounded corners and the home indicator, through the safe-area
+ * constants below. `viewport-fit=cover` (index.html) is what makes them non-zero.
+ *
+ * Sizes come from the app's own box (container query units on `.app`), not from
+ * the viewport height units. On an installed iOS app those units leave out the
+ * safe areas (WebKit bug 254868), which would make the controls too tall.
  */
 
 :root {
   --bg: #0b0d10;
-  --panel-2: #1d2128;
+  --panel: #1d2128;
   --line: #2a3038;
   --text: #e6e9ee;
   --muted: #98a1ad;
   --accent: #7cc4ff;
   --danger: #ff7a7a;
 
-  --sab-top: env(safe-area-inset-top, 0px);
-  --sab-right: env(safe-area-inset-right, 0px);
-  --sab-bottom: env(safe-area-inset-bottom, 0px);
-  --sab-left: env(safe-area-inset-left, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
 
-  /* Visible height: `dvh` follows Safari's toolbars, `vh` is the fallback. */
-  --vh: 100vh;
+  /* Distance from a control to the screen's edge, and between rows. */
+  --edge: 12px;
+  --gap: 12px;
+  /* The smallest comfortable target on both platforms. */
+  --row: 44px;
 
-  /* The stage is the viewport less the safe areas. */
-  --stage-w: calc(100vw - var(--sab-left) - var(--sab-right));
-  --stage-h: calc(var(--vh) - var(--sab-top) - var(--sab-bottom));
-  /* The picture at the largest size that fits, in the Game Boy's 10:9 shape. */
-  --pic-w: min(var(--stage-w), var(--stage-h) * 10 / 9);
-  --pic-h: calc(var(--pic-w) * 9 / 10);
   /*
-   * The free band around the picture. The picture fills one axis exactly, so
-   * only one of the two margins can be non-zero: the larger is the band.
-   */
-  --band: max(
-    calc((var(--stage-w) - var(--pic-w)) / 2),
-    calc((var(--stage-h) - var(--pic-h)) / 2)
-  );
-  /* Distance from a control to the stage edge. */
-  --edge: clamp(10px, 3vmin, 24px);
-  /*
-   * Thumb button diameter. The D-pad is three cells and two seams deep, and must
-   * fit the band beside the picture. The bottom row is five cells and the gaps
-   * across the stage width. Never below the 44px both platforms treat as the
-   * smallest target, and capped so buttons do not dominate a large screen.
+   * A thumb button's diameter. The D-pad is three cells, the A/B pair two, and
+   * both sit in the row under the picture: the budget is their width beside each
+   * other, and their height under the picture (90cqw is the picture's height in
+   * portrait, since it is 10:9 of the full width). Never below 44px, capped at
+   * 68px. The `cq` units read the app's box, so they resolve where they are used.
    */
   --cell: clamp(
     44px,
     min(
-      calc((var(--band) - var(--edge) - 6px) / 3),
-      calc((var(--stage-w) - 2 * var(--edge) - 10px) / 5)
+      calc((100cqw - 2 * var(--edge) - 32px) / 5),
+      calc((100cqh - 90cqw - 144px) / 3)
     ),
     68px
   );
 
-  --ctrl-bg: color-mix(in srgb, var(--panel-2) 58%, transparent);
+  --ctrl-bg: color-mix(in srgb, var(--panel) 58%, transparent);
   --ctrl-line: color-mix(in srgb, var(--line) 72%, transparent);
   color-scheme: dark;
 }
@@ -68,18 +69,6 @@ body,
 #root {
   height: 100%;
   margin: 0;
-}
-
-@supports (height: 100dvh) {
-  :root {
-    --vh: 100dvh;
-  }
-
-  html,
-  body,
-  #root {
-    height: 100dvh;
-  }
 }
 
 body {
@@ -100,44 +89,96 @@ button {
   cursor: pointer;
 }
 
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* ---------------- shell ---------------- */
 
+/* Fixed to the viewport, so its height is the browser's own layout, not a unit
+   that an installed iOS app reports short. */
 .app {
   position: fixed;
   inset: 0;
-  padding: var(--sab-top) var(--sab-right) var(--sab-bottom) var(--sab-left);
+  container-type: size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-areas:
+    "bar bar"
+    "screen screen"
+    "select start"
+    "dpad face";
+  row-gap: var(--gap);
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   overflow: hidden;
-}
-
-.stage {
-  position: relative;
-  width: 100%;
-  height: 100%;
   background: #000;
 }
 
+/* Nearest-neighbour upscale: a Game Boy pixel stays a hard-edged square. */
 .screen {
+  grid-area: screen;
   display: block;
   width: 100%;
-  height: 100%;
+  height: auto;
   object-fit: contain;
-  /* Nearest-neighbour upscale: a Game Boy pixel stays a hard-edged square. */
   image-rendering: pixelated;
   touch-action: none;
 }
 
-/* ---------------- menu button ---------------- */
+@media (orientation: landscape) {
+  :root {
+    /* Beside the picture, each side column is what is left of the width, and
+       the D-pad needs three cells across it. Height is the rows above Select. */
+    --cell: clamp(
+      44px,
+      min(
+        calc((100cqw - 100cqh * 10 / 9 - 64px) / 6),
+        calc((100cqh - 76px) / 3)
+      ),
+      68px
+    );
+  }
+
+  .app {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "dpad screen face"
+      "select screen start";
+    row-gap: 0;
+  }
+
+  /* The picture is the full height, and 10:9 of it wide. */
+  .screen {
+    width: calc(100cqh * 10 / 9);
+    height: 100%;
+    justify-self: center;
+  }
+}
+
+/* ---------------- top bar ---------------- */
+
+/* Portrait: a row above the picture. Landscape: over the top-left corner, since
+   the picture takes the full height there. */
+.bar {
+  grid-area: bar;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--row);
+  padding: 0 var(--edge);
+}
 
 .menu-button {
-  position: absolute;
-  z-index: 3;
-  top: var(--edge);
-  left: var(--edge);
-  width: 44px;
-  height: 44px;
+  width: var(--row);
+  height: var(--row);
   padding: 0;
   display: grid;
   place-items: center;
+  flex: none;
   font-size: 20px;
   line-height: 1;
   background: var(--ctrl-bg);
@@ -145,77 +186,40 @@ button {
   border-radius: 12px;
 }
 
-/* ---------------- touch controls ---------------- */
-
-/* Covers the whole stage, so it must not take presses meant for the picture:
-   only the groups below re-enable pointer events. */
-.controls {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  pointer-events: none;
-}
-
-.controls > * {
-  position: absolute;
-  pointer-events: auto;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-/* Select and Start: a pair across the top right in portrait, where the picture
-   leaves a band, and one on each side of the picture in landscape, in the upper
-   part of the side margins where a thumb can reach from its resting cluster. */
-.select,
-.start {
-  top: var(--edge);
-  width: 72px;
-  height: 44px;
-  border-radius: 999px;
-  font-size: 11px;
+/* The sound prompt: a tap is needed before the speaker can start. */
+.chip {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.start {
-  right: var(--edge);
-}
-
-.select {
-  right: calc(var(--edge) + 72px + 8px);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  border-radius: 999px;
 }
 
 @media (orientation: landscape) {
-  .select,
-  .start {
-    top: calc(var(--stage-h) * 0.28);
+  .bar {
+    grid-area: auto;
+    position: absolute;
+    top: calc(var(--safe-top) + var(--edge));
+    left: calc(var(--safe-left) + var(--edge));
+    z-index: 3;
+    min-height: 0;
+    padding: 0;
   }
-
-  .select {
-    right: auto;
-    left: var(--edge);
-  }
 }
 
-.dpad {
-  left: var(--edge);
-  bottom: var(--edge);
-  display: grid;
-  grid-template-columns: repeat(3, var(--cell));
-  grid-template-rows: repeat(3, var(--cell));
-  gap: 3px;
+/* ---------------- touch controls ---------------- */
+
+/* A plain wrapper: its buttons become grid items of `.app`, so they can sit in
+   the areas above. */
+.controls {
+  display: contents;
 }
 
-.face {
-  right: var(--edge);
-  bottom: var(--edge);
-  display: grid;
-  grid-template-columns: repeat(2, var(--cell));
-  grid-template-rows: repeat(2, var(--cell));
-  gap: 4px;
-}
-
+/* Every control is a button-like pad. Pointer events are handled in
+   TouchControls; these rules only size and place them. */
 .pad {
   display: grid;
   place-items: center;
@@ -225,14 +229,65 @@ button {
   background: var(--ctrl-bg);
   border: 1px solid var(--ctrl-line);
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   transition:
     transform 60ms ease,
     filter 60ms ease,
     box-shadow 60ms ease;
 }
 
+/* Select and Start: a pair under the picture in portrait, on the inner side of
+   the side columns in landscape. */
+.select,
+.start {
+  align-self: center;
+  width: 76px;
+  height: var(--row);
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.select {
+  grid-area: select;
+  justify-self: end;
+  margin-right: 10px;
+}
+
+.start {
+  grid-area: start;
+  justify-self: start;
+  margin-left: 10px;
+}
+
+.dpad {
+  grid-area: dpad;
+  justify-self: start;
+  align-self: end;
+  margin: 0 0 var(--edge) var(--edge);
+  display: grid;
+  grid-template-columns: repeat(3, var(--cell));
+  grid-template-rows: repeat(3, var(--cell));
+  gap: 4px;
+}
+
+.face {
+  grid-area: face;
+  justify-self: end;
+  align-self: end;
+  margin: 0 var(--edge) var(--edge) 0;
+  display: grid;
+  grid-template-columns: repeat(2, var(--cell));
+  grid-template-rows: repeat(2, var(--cell));
+  gap: 6px;
+}
+
 .dpad .pad {
-  border-radius: 9px;
+  border-radius: 10px;
   font-size: calc(var(--cell) * 0.34);
 }
 
@@ -268,6 +323,20 @@ button {
   grid-area: 2 / 1;
 }
 
+@media (orientation: landscape) {
+  .select {
+    justify-self: start;
+    margin: 0 0 var(--edge) var(--edge);
+    align-self: end;
+  }
+
+  .start {
+    justify-self: end;
+    margin: 0 var(--edge) var(--edge) 0;
+    align-self: end;
+  }
+}
+
 /* Driven by data-held rather than :active alone, so a button held by one finger
    stays lit while another finger presses elsewhere. */
 .pad[data-held="true"],
@@ -281,53 +350,110 @@ button {
 
 /* ---------------- overlays ---------------- */
 
+/* Covers the whole screen, the insets included, and keeps its content clear of
+   them. `margin: auto` on the child centres it, and when it is taller than the
+   screen it scrolls from the top rather than being cut off. */
 .overlay {
   position: absolute;
   inset: 0;
   z-index: 5;
   display: grid;
-  place-items: center;
-  padding: 24px;
+  padding: calc(var(--safe-top) + 16px) calc(var(--safe-right) + 16px)
+    calc(var(--safe-bottom) + 16px) calc(var(--safe-left) + 16px);
   overflow: auto;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+}
+
+.overlay.library {
+  background: var(--bg);
 }
 
 .overlay > * {
+  margin: auto;
+}
+
+.sheet {
   width: 100%;
-  max-width: 520px;
+  max-width: 460px;
   text-align: center;
 }
 
-.overlay h2 {
-  margin: 0 0 8px;
+.sheet h2 {
+  margin: 0 0 4px;
   font-size: 20px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.overlay p {
-  margin: 0 0 16px;
+.sheet p {
+  margin: 0 0 20px;
   color: var(--muted);
 }
 
-.overlay .note {
+.sheet .note {
   margin: -8px 0 16px;
   font-size: 13px;
-  opacity: 0.85;
 }
 
-.menu-actions {
+/* One full-width row per action, each a large target. */
+.menu-list {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  flex-direction: column;
   gap: 8px;
 }
+
+.btn-row,
+.btn-primary {
+  min-height: 52px;
+  padding: 0 18px;
+  font-size: 17px;
+  border-radius: 14px;
+}
+
+.btn-row {
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #04121f;
+  border: 0;
+  font-weight: 600;
+}
+
+.btn-primary:disabled,
+.btn-row:disabled {
+  opacity: 0.5;
+}
+
+.btn-danger {
+  color: var(--danger);
+}
+
+/* A small square action, such as deleting a library entry. */
+.btn-icon {
+  width: var(--row);
+  height: var(--row);
+  padding: 0;
+  flex: none;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--muted);
+}
+
+/* ---------------- library ---------------- */
 
 .dropzone {
   border: 2px dashed var(--line);
   border-radius: 14px;
-  padding: 32px 16px;
+  padding: 20px 16px;
+}
+
+.dropzone .btn-primary {
+  width: 100%;
 }
 
 .dropzone[data-over="true"] {
@@ -335,7 +461,7 @@ button {
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
-.overlay .section-title {
+.section-title {
   margin: 24px 0 8px;
   font-size: 16px;
 }
@@ -346,24 +472,23 @@ button {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  max-height: 46vh;
-  overflow: auto;
+  gap: 8px;
   text-align: left;
 }
 
 .rom-list li {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  background: var(--panel-2);
+  gap: 8px;
+  padding: 8px 8px 8px 14px;
+  background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 14px;
 }
 
 .rom-list .name {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -375,40 +500,15 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-.btn-ghost {
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px 14px;
-}
-
-.btn-ghost:hover {
-  border-color: var(--accent);
-}
-
-.btn-primary {
-  background: var(--accent);
-  color: #04121f;
-  border: 0;
-  border-radius: 8px;
-  padding: 10px 18px;
-  font-weight: 600;
+.rom-list .play {
+  min-height: var(--row);
+  min-width: 76px;
+  font-size: 15px;
+  border-radius: 12px;
 }
 
 .error {
   color: var(--danger);
-  font-size: 13px;
+  font-size: 14px;
   white-space: pre-wrap;
-}
-
-/* The sound prompt: a tap is needed before the speaker can start. */
-.chip {
-  min-height: 36px;
-  padding: 0 14px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
-  border-radius: 999px;
 }

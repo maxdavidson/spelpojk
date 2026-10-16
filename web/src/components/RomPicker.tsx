@@ -118,7 +118,7 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
 
   return (
     <div
-      className="overlay"
+      className="overlay library"
       onDragOver={(event) => {
         event.preventDefault();
         setDragging(true);
@@ -142,7 +142,7 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
         }
       }}
     >
-      <div>
+      <div className="sheet">
         <h2>Load a game</h2>
         <p>
           Pick a <code>.gb</code> or <code>.gbc</code> ROM — or a{" "}
@@ -198,7 +198,7 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
                   </span>
                   <span className="meta">{formatSize(rom.size)}</span>
                   <button
-                    className="btn-ghost"
+                    className="btn-primary play"
                     aria-label={`Play ${rom.name}`}
                     onClick={() => {
                       onGesture();
@@ -209,7 +209,7 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
                     Play
                   </button>
                   <button
-                    className="btn-ghost"
+                    className="btn-icon"
                     aria-label={`Delete ${rom.name}`}
                     onClick={() => remove(rom.id)}
                   >

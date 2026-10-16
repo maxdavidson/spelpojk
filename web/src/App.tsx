@@ -400,13 +400,29 @@ export function App() {
     setMuted(audio.muted);
   }, [audio]);
 
+  /**
+   * Leave the game for the library. The battery is written first, and the
+   * worker keeps its last frame behind the library overlay.
+   */
+  const quitToLibrary = useCallback(() => {
+    romTicketRef.current += 1;
+    // The flush reads the ROM key and asks the worker for the save before this
+    // returns, so retiring the game right after it is safe.
+    void flushBattery();
+    retireGame();
+    setMenuOpen(false);
+    setPaused(false);
+    setFps(0);
+    setStatus("idle");
+    setTitle(null);
+  }, [flushBattery, retireGame]);
+
   return (
-    <div className="app">
-      <main className="stage">
-        <Screen onCanvas={onCanvas} />
-        {title && (
-          <>
-            <TouchControls onPress={onPress} />
+    <main className="app">
+      <Screen onCanvas={onCanvas} />
+      {title && (
+        <>
+          <header className="bar">
             <button
               className="menu-button"
               aria-label="Menu"
@@ -415,78 +431,83 @@ export function App() {
             >
               ☰
             </button>
+            {status === "running" && muted && (
+              <button className="chip" onClick={toggleMute}>
+                Muted · tap to unmute
+              </button>
+            )}
             {status === "running" && audioState !== "running" && (
               <button className="chip" onClick={() => audio.unlock()}>
                 Tap for sound
               </button>
             )}
-          </>
-        )}
-        {!title && (
-          <RomPicker
-            onGesture={() => audio.unlock()}
-            onRom={(name, bytes) => void startRom(name, bytes)}
-            onError={setError}
-          />
-        )}
-        {title && (paused || menuOpen) && (
-          <div className="overlay">
-            <div>
-              <h2>{title}</h2>
-              <p>
-                {paused ? "Paused" : "Playing"}
-                {fps > 0 ? ` · ${fps} fps` : null}
-                {pads > 0 ? " · gamepad connected" : null}
-              </p>
-              <div className="menu-actions">
-                {paused ? (
-                  <>
-                    <button className="btn-primary" onClick={togglePause}>
-                      Resume
-                    </button>
-                    <button className="btn-ghost" onClick={stepOnce}>
-                      Step frame
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      className="btn-primary"
-                      onClick={() => setMenuOpen(false)}
-                    >
-                      Close
-                    </button>
-                    <button className="btn-ghost" onClick={togglePause}>
-                      Pause
-                    </button>
-                  </>
-                )}
-                <button className="btn-ghost" onClick={toggleMute}>
-                  {muted ? "Unmute" : "Mute"}
+          </header>
+          <TouchControls onPress={onPress} />
+        </>
+      )}
+      {!title && (
+        <RomPicker
+          onGesture={() => audio.unlock()}
+          onRom={(name, bytes) => void startRom(name, bytes)}
+          onError={setError}
+        />
+      )}
+      {title && (paused || menuOpen) && (
+        <div className="overlay">
+          <div className="sheet">
+            <h2>{title}</h2>
+            <p className="status">
+              {paused ? "Paused" : "Playing"}
+              {fps > 0 ? ` · ${fps} fps` : null}
+              {pads > 0 ? " · controller connected" : null}
+            </p>
+            <div className="menu-list">
+              <button className="btn-primary" onClick={togglePause}>
+                {paused ? "Resume" : "Pause"}
+              </button>
+              {paused && (
+                <button className="btn-row" onClick={stepOnce}>
+                  Step one frame
                 </button>
-                {fullscreen.supported && (
-                  <button className="btn-ghost" onClick={fullscreen.toggle}>
-                    {fullscreen.state === "on"
-                      ? "Exit fullscreen"
-                      : "Fullscreen"}
-                  </button>
-                )}
-              </div>
+              )}
+              <button className="btn-row" onClick={toggleMute}>
+                {muted ? "Unmute" : "Mute"}
+              </button>
+              {!paused && audioState !== "running" && (
+                <button className="btn-row" onClick={() => audio.unlock()}>
+                  Turn sound on
+                </button>
+              )}
+              {fullscreen.supported && (
+                <button className="btn-row" onClick={fullscreen.toggle}>
+                  {fullscreen.state === "on" ? "Exit fullscreen" : "Fullscreen"}
+                </button>
+              )}
+              <button className="btn-row btn-danger" onClick={quitToLibrary}>
+                Quit to library
+              </button>
+              {!paused && (
+                <button className="btn-row" onClick={() => setMenuOpen(false)}>
+                  Back to game
+                </button>
+              )}
             </div>
           </div>
-        )}
-        {error && (
-          <div className="overlay">
-            <div>
-              <h2>Something went wrong</h2>
-              <p className="error">{error}</p>
-              <button className="btn-ghost" onClick={() => setError(null)}>
+        </div>
+      )}
+      {error && (
+        <div className="overlay">
+          <div className="sheet">
+            <h2>Something went wrong</h2>
+            <p className="error">{error}</p>
+            <div className="menu-list">
+              <button className="btn-row" onClick={() => setError(null)}>
                 Dismiss
               </button>
             </div>
           </div>
-        )}
-      </main>
-    </div>
+        </div>
+      )}
+    </main>
   );
 }
