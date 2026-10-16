@@ -44,11 +44,23 @@ Left out, with reasons:
 - `gc`, `wide-arithmetic`: the flags are unstable on stable Rust, `gc` emits
   nothing here, and `wide-arithmetic` has no browser data.
 
-## Size
+## Size and speed
 
-The shipped `.wasm` is about 67 KB, down from 105 KB: the name and producers
-sections are removed, and `wasm-opt -Oz` runs last (about 10% on the code).
-The debug build keeps names and DWARF, so it is much larger.
+The shipped `.wasm` is about 74 KB (it was 68 KB before the `wasm-release`
+profile moved from opt-level `s` to 3, which is about 11% faster in V8). The name
+and producers sections are removed, and `wasm-opt` runs last. It runs
+`--flatten --rereloop -Oz`: that is 8% smaller than the raw module and as fast
+as it, whereas plain `-Oz`, `-Os`, `-O2` and `-O3` shrink it by about the same
+but run 4-7% slower in V8. Measured on Node 26 only; Safari and Firefox have not
+been measured. See `docs/benchmarking.md` for how to measure.
+
+Things measured and left alone (no speed change within about 1%, or a bad
+size trade): `simd128` and `tail-call` (the module is 2% smaller and runs the
+same without them, so they could be dropped to widen browser support), fat or
+thin LTO, `-C llvm-args=-inline-threshold=` below 1000, `panic = "abort"`
+(already the behaviour), the wasm stack size (the 1 MiB default; the engine
+needs more than 64 KiB and works with 256 KiB), `-C relocation-model`,
+`--lto-O3`. The debug build keeps names and DWARF, so it is much larger.
 
 ## API
 

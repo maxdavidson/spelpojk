@@ -23,7 +23,7 @@ Native (the `bench` profile inherits `release`: fat LTO, one codegen unit):
 
     cargo bench -p spelpojk --bench engine -- [--json] [filter]
 
-Wasm (shipped `wasm-release` profile, size-optimised, then `wasm-opt -Oz`):
+Wasm (shipped `wasm-release` profile, opt-level 3, then `wasm-opt --flatten --rereloop -Oz`):
 
     npm run build:release --workspace spelpojk-wasm
     npm run bench --workspace spelpojk-wasm -- [--json] [--dist debug|release] [--dist-dir <path>] [filter]
