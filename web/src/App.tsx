@@ -522,13 +522,6 @@ export function App() {
               <MenuIcon />
             </button>
             <div className="bar-status">
-              <button
-                className="icon-button"
-                aria-label={muted ? "Unmute" : "Mute"}
-                onClick={toggleMute}
-              >
-                <SpeakerIcon muted={muted} />
-              </button>
               {status === "running" && audioState !== "running" && (
                 <button className="chip" onClick={() => audio.unlock()}>
                   Tap for sound
@@ -539,6 +532,13 @@ export function App() {
                   {fps} fps
                 </span>
               )}
+              <button
+                className="icon-button"
+                aria-label={muted ? "Unmute" : "Mute"}
+                onClick={toggleMute}
+              >
+                <SpeakerIcon muted={muted} />
+              </button>
             </div>
           </header>
           <TouchControls onPress={onPress} />
