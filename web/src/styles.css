@@ -58,17 +58,32 @@
   color-scheme: dark;
 }
 
+/*
+ * Native feel: nothing on the page is selectable, and no long-press menu or
+ * callout appears. The WebKit prefixes are still needed on iOS.
+ */
 * {
   box-sizing: border-box;
-  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
 }
 
+/*
+ * No pinch-zoom or double-tap zoom anywhere: `touch-action: none` on the app,
+ * and `pan-y` on the scrolling overlays, which still scroll vertically. The
+ * scroll container is what decides, so the page itself never pans or bounces.
+ */
 html,
 body,
 #root {
   height: 100%;
   margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
 }
 
 body {
@@ -113,6 +128,7 @@ button {
   row-gap: var(--gap);
   padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   overflow: hidden;
+  touch-action: none;
   background: #000;
 }
 
@@ -361,6 +377,7 @@ button {
   padding: calc(var(--safe-top) + 16px) calc(var(--safe-right) + 16px)
     calc(var(--safe-bottom) + 16px) calc(var(--safe-left) + 16px);
   overflow: auto;
+  touch-action: pan-y;
   background: color-mix(in srgb, var(--bg) 94%, transparent);
 }
 

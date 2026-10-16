@@ -1,12 +1,15 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
+import { disableBrowserGestures } from "./gestures";
 import "./styles.css";
 
 const container = document.getElementById("root");
 if (!container) {
   throw new Error("#root is missing from index.html");
 }
+
+disableBrowserGestures();
 
 // Offline support. The service worker is generated at build time only, so dev
 // is never cached. It is registered by hand so that an update waits until the
