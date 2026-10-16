@@ -143,6 +143,44 @@ pub struct PPU {
   /// (Pan Docs "VRAM DMA (CGB)", HDMA mode 2: one 16-byte transfer per
   /// `HBlank`).
   hdma_prev_hblank: bool,
+
+  /// What the last full evaluation of the per-tick outputs saw (see
+  /// [`TailCache`]). Derived state: not saved, reset on restore.
+  tail: TailCache,
+}
+
+/// The inputs of the last full evaluation of a tick's outputs (LY, STAT,
+/// the STAT interrupt line, the bus locks, the OAM bug row, HDMA pacing),
+/// and the dot until which they stay the same for those inputs.
+///
+/// Beyond dot 88 the outputs depend on the dot only through comparisons
+/// with the line's mode 3 end (`m3_end`, plus the STAT lag, plus 4), so up
+/// to the next of those the outputs are a function of the line, `m3_end`,
+/// LYC and the STAT byte alone. With those unchanged and no STAT write
+/// glitch pending, a tick repeats the outputs already published: the STAT
+/// interrupt condition is the latched line level, so no edge can occur.
+#[derive(Clone, Copy)]
+struct TailCache {
+  /// First dot the outputs may differ at; 0 when nothing is cached.
+  until: u32,
+  line: u8,
+  m3_end: u32,
+  lyc: u8,
+  /// The STAT byte as the evaluation stored it.
+  stat: u8,
+  /// The LY value it published.
+  ly_reg: u8,
+}
+
+impl TailCache {
+  const NONE: TailCache = TailCache {
+    until: 0,
+    line: 0,
+    m3_end: 0,
+    lyc: 0,
+    stat: 0,
+    ly_reg: 0,
+  };
 }
 
 bitflags! {
@@ -175,6 +213,7 @@ impl PPU {
       wy_triggered: false,
       mode3: None,
       m3_end: u32::MAX,
+      tail: TailCache::NONE,
     }
   }
 
@@ -211,7 +250,7 @@ impl PPU {
     // screen, then rebooting into the GBC-only screen). Pan Docs LCDC:
     // "Setting [bit 7] to 0 turns both [LCD and PPU] off"; "When the
     // LCDC goes from ON to OFF, LY is reset to 0".
-    if !Lcdc::from_bits_truncate(mem.read(reg::LCDC)).contains(Lcdc::LCD_ON) {
+    if !Lcdc::from_bits_truncate(mem.io_reg(reg::LCDC)).contains(Lcdc::LCD_ON) {
       self.line = 0;
       self.scanline_cycles = 4;
       self.window_y = 0xFF;
@@ -219,27 +258,52 @@ impl PPU {
       self.mode3 = None;
       self.m3_end = u32::MAX;
       self.hdma_prev_hblank = false;
+      self.tail = TailCache::NONE;
       mem.set_ppu_locks(PpuLocks::default());
       mem.set_oam_bug_row(None);
       self.first_line_after_on = true;
-      mem.write(reg::LY, 0);
+      mem.set_io_reg(reg::LY, 0);
       // The mode bits (STAT 1:0) read 0 while the PPU is disabled (Pan Docs
       // STAT: the mode "Reports 0 instead when the PPU is disabled"). Without
       // this they freeze at their last value, and a ROM that polls for mode
       // 0 or 1 (`ldh a,(STAT); and 2; jr nz`) spins forever. SM8300's VRAM
       // routine does exactly that with the LCD off.
-      let stat = mem.read(reg::STAT) & !0b11;
-      mem.write(reg::STAT, stat);
+      let stat = (mem.io_reg(reg::STAT) | 0x80) & !0b11;
+      mem.set_io_reg(reg::STAT, stat);
       // The LY=LYC flag keeps its value while the LCD is off, and so does its
       // part of the STAT interrupt line: turning the LCD on with the flag
       // still set is no rising edge (Mooneye stat_lyc_onoff).
       self.stat_irq_line = stat & 0x44 == 0x44;
       return;
     }
-    for _ in 0..cycles.0 {
-      self.dot(mem);
+    let mut left = cycles.0;
+    while left > 0 {
+      left -= self.dots(left, mem);
     }
 
+    // Taken every tick: the glitch lasts until the PPU's next tick.
+    let stat_glitch = mem.take_stat_write_glitch();
+    // A tick of under a line cannot leave a line and come back to it, so on
+    // the cached line the dot has only moved forward since the evaluation.
+    let t = self.tail;
+    if !stat_glitch
+      && cycles.0 < CYCLES_PER_SCANLINE
+      && self.scanline_cycles < t.until
+      && self.line == t.line
+      && self.m3_end == t.m3_end
+      && mem.io_reg(reg::LYC) == t.lyc
+      && mem.io_reg(reg::STAT) == t.stat
+    {
+      mem.set_io_reg(reg::LY, t.ly_reg);
+      return;
+    }
+    self.publish(stat_glitch, mem);
+  }
+
+  /// Publish the tick's outputs: LY, STAT and its interrupt, the bus locks,
+  /// the OAM bug row and HDMA's `HBlank` pacing. `stat_glitch` is the DMG
+  /// STAT write glitch taken for this tick.
+  fn publish(&mut self, stat_glitch: bool, mem: &mut Memory) {
     let ly = self.line;
     let in_vbl = self.line >= 144;
 
@@ -250,7 +314,7 @@ impl PPU {
     } else {
       ly
     };
-    mem.write(reg::LY, ly_reg);
+    mem.set_io_reg(reg::LY, ly_reg);
 
     // STAT (0xFF41) mode machine: 456 dots a line. Visible lines: mode 2
     // (OAM scan, dots 0-79), mode 3 (drawing, from dot 80 until the pixel
@@ -283,7 +347,7 @@ impl PPU {
     } else {
       0
     };
-    let lyc = mem.read(reg::LYC);
+    let lyc = mem.io_reg(reg::LYC);
     // The line LYC is compared with. Line 153 compares as 153, then as no
     // line, then as 0 (SameBoy display.c, the LY=153 quirk). The flag sees
     // the comparison 4 dots after the interrupt does.
@@ -294,12 +358,12 @@ impl PPU {
       _ => Some(ly),
     };
     let lyc_eq = dot >= 4 && compared(dot - 4) == Some(lyc);
-    let mut stat = mem.read(reg::STAT) & 0b1111_1000;
+    let mut stat = (mem.io_reg(reg::STAT) | 0x80) & 0b1111_1000;
     stat |= vis_mode & 0x03;
     if lyc_eq {
       stat |= 0x04;
     }
-    mem.write(reg::STAT, stat);
+    mem.set_io_reg(reg::STAT, stat);
 
     // STAT interrupt (IF bit 1): the level is latched on its rising edge.
     // The STAT mode-1 source starts 4 dots into line 144, after the VBlank
@@ -329,8 +393,7 @@ impl PPU {
     // The DMG STAT write bug: a STAT write sets every source for a moment,
     // so HBlank, VBlank or LY=LYC raise the interrupt whatever their enable
     // bits (SameBoy `GB_CONFLICT_STAT_DMG`).
-    let glitch = mem.take_stat_write_glitch()
-      && (lyc_irq || raw_mode == 0 || raw_mode == 1);
+    let glitch = stat_glitch && (lyc_irq || raw_mode == 0 || raw_mode == 1);
     if (cond || glitch) && !self.stat_irq_line {
       mem.request_interrupt(Interrupts::STAT);
     }
@@ -369,25 +432,54 @@ impl PPU {
       mem.set_hdma_hblank_pending(true);
     }
     self.hdma_prev_hblank = now_hblank;
+
+    // From dot 88 every comparison above with a fixed dot is settled; the
+    // ones left are with mode 3's end, through `vis_dot < end`, `dot < end`
+    // and `lock_end`. Until the next of those the outputs only change with
+    // the inputs `TailCache` records.
+    let until = if dot < 88 {
+      0
+    } else {
+      [end, end.saturating_add(vlag), lock_end]
+        .into_iter()
+        .filter(|&b| b > dot)
+        .fold(CYCLES_PER_SCANLINE, u32::min)
+    };
+    self.tail = TailCache {
+      until,
+      line: ly,
+      m3_end: end,
+      lyc,
+      stat,
+      ly_reg,
+    };
   }
 
-  /// One dot of the line: the WY check at the line start, mode 3's pixel
-  /// pipeline from dot 84, and the move to the next line.
-  fn dot(&mut self, mem: &mut Memory) {
+  /// Run up to `max` (at least 1) dots of the line and return how many ran:
+  /// the WY check at the line start, mode 3's pixel pipeline from dot 84,
+  /// and the move to the next line.
+  ///
+  /// Mode 3 runs a dot per call. The dots around it, where the pipeline is
+  /// idle, run as one span up to dot 84 or the line end: memory cannot
+  /// change within a tick, so each of those dots would repeat the same
+  /// idempotent WY check and palette-glitch clear and nothing else.
+  fn dots(&mut self, max: u32, mem: &mut Memory) -> u32 {
     let dot = self.scanline_cycles;
+    let mut n = (CYCLES_PER_SCANLINE - dot).min(max);
     if self.line < 144 {
-      let lcdc = Lcdc::from_bits_truncate(mem.read(reg::LCDC));
+      let lcdc = Lcdc::from_bits_truncate(mem.io_reg(reg::LCDC));
       if dot == 0 {
         self.m3_end = u32::MAX;
       }
       // The WY condition latches once LY has matched WY in the frame, with
       // the window enabled (Pan Docs "Window"). A late WY or LCDC write is
       // seen on the same line (SameBoy `wy_check` after the write).
-      if lcdc.contains(Lcdc::WINDOW_ON) && mem.read(reg::WY) == self.line {
+      if lcdc.contains(Lcdc::WINDOW_ON) && mem.io_reg(reg::WY) == self.line {
         self.wy_triggered = true;
       }
       if dot == 84 {
-        self.mode3 = Some(fifo::Mode3::new(&self.line_objects(lcdc, mem), mem));
+        let (objs, n) = self.line_objects(lcdc, mem);
+        self.mode3 = Some(fifo::Mode3::new(&objs[..n], mem));
       }
       let Self {
         mode3,
@@ -395,23 +487,25 @@ impl PPU {
         window_y,
         wy_triggered,
         line,
+        m3_end,
         ..
       } = self;
-      if let Some(m3) = mode3 {
-        if !m3.done || m3.colouring() {
+      match mode3 {
+        Some(m3) if !m3.done || m3.colouring() => {
           let row = usize::from(*line) * Framebuffer::WIDTH;
           let pixels = &mut framebuffer.back[row..row + Framebuffer::WIDTH];
-          m3.dot(*line, window_y, *wy_triggered, pixels, mem);
-          if m3.done && self.m3_end == u32::MAX {
-            self.m3_end = dot + 1;
-          }
+          n =
+            m3.run(n, dot, m3_end, *line, window_y, *wy_triggered, pixels, mem);
         }
+        // Idle until mode 3 starts, or (pipeline done) to the line end.
+        _ if dot < 84 => n = n.min(84 - dot),
+        _ => {}
       }
     }
     mem.clear_palette_glitch();
-    self.scanline_cycles += 1;
+    self.scanline_cycles += n;
     if self.scanline_cycles < CYCLES_PER_SCANLINE {
-      return;
+      return n;
     }
     self.scanline_cycles = 0;
     self.mode3 = None;
@@ -431,24 +525,33 @@ impl PPU {
       self.window_y = 0xFF;
       self.wy_triggered = false;
     }
+    n
   }
 
   /// The OAM scan's result: up to ten objects on this line, in OAM order.
-  fn line_objects(&self, lcdc: Lcdc, mem: &Memory) -> Vec<u8> {
+  /// Returned as a fixed array and its length: no allocation per line.
+  fn line_objects(&self, lcdc: Lcdc, mem: &Memory) -> ([u8; 10], usize) {
     let height: u8 = if lcdc.contains(Lcdc::TALL_SPRITES) {
       16
     } else {
       8
     };
-    (0..40u8)
-      .filter(|&i| {
-        self
-          .line
-          .wrapping_sub(mem.sprite(usize::from(i)).0.wrapping_sub(16))
-          < height
-      })
-      .take(10)
-      .collect()
+    let mut objs = [0u8; 10];
+    let mut n = 0;
+    for i in 0..40u8 {
+      if self
+        .line
+        .wrapping_sub(mem.sprite(usize::from(i)).0.wrapping_sub(16))
+        < height
+      {
+        objs[n] = i;
+        n += 1;
+        if n == objs.len() {
+          break;
+        }
+      }
+    }
+    (objs, n)
   }
 
   /// Snapshot the PPU's timing and line-buffer state.
@@ -527,6 +630,7 @@ impl PPU {
     self.first_line_after_on = state.first_line_after_on;
     self.hdma_prev_hblank = state.hdma_prev_hblank;
     self.vblanks = state.vblanks;
+    self.tail = TailCache::NONE;
   }
 }
 
