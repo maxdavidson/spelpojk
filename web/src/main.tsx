@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { disableBrowserGestures } from "./gestures";
+import { trackPresses } from "./press";
 import "./styles.css";
 
 const container = document.getElementById("root");
@@ -10,6 +11,7 @@ if (!container) {
 }
 
 disableBrowserGestures();
+trackPresses();
 
 // Offline support. The service worker is generated at build time only, so dev
 // is never cached. It is registered by hand so that an update waits until the
