@@ -241,14 +241,26 @@ button {
 }
 
 @media (orientation: landscape) {
+  /* The bar's two halves go to opposite corners: the menu top-left, the sound
+     and frame rate top-right. Both sit on the app, so the bar itself is not a box. */
   .bar {
-    grid-area: auto;
+    display: contents;
+  }
+
+  .menu-button,
+  .bar-status {
     position: absolute;
     top: calc(var(--safe-top) + var(--edge));
-    left: calc(var(--safe-left) + var(--edge));
     z-index: 3;
-    min-height: 0;
-    padding: 0;
+  }
+
+  .menu-button {
+    left: calc(var(--safe-left) + var(--edge));
+  }
+
+  .bar-status {
+    right: calc(var(--safe-right) + var(--edge));
+    margin-left: 0;
   }
 }
 
