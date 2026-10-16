@@ -18,7 +18,8 @@
  */
 
 :root {
-  --bg: #0b0d10;
+  /* The page and the overlays: pure black, the same as the game's surround. */
+  --bg: #000;
   --panel: #1d2128;
   --line: #2a3038;
   --text: #e6e9ee;
@@ -109,7 +110,8 @@
 /*
  * No pinch-zoom or double-tap zoom anywhere: `touch-action: none` on the app,
  * and `pan-y` on the scrolling overlays, which still scroll vertically. The
- * scroll container is what decides, so the page itself never pans or bounces.
+ * scroll container is what decides, so the game's page never pans or bounces.
+ * The library is the exception: it scrolls as the page does (see below).
  */
 html,
 body,
@@ -464,14 +466,14 @@ button {
    them. `margin: auto` on the child centres it, and when it is taller than the
    screen it scrolls from the top rather than being cut off. */
 .overlay {
-  position: absolute;
+  position: fixed;
   inset: 0;
   z-index: 5;
   display: grid;
   /* One column as wide as the overlay, so long text cannot widen a sheet. */
   grid-template-columns: minmax(0, 1fr);
-  padding: calc(var(--safe-top) + 16px) calc(var(--safe-right) + 16px)
-    calc(var(--safe-bottom) + 16px) calc(var(--safe-left) + 16px);
+  padding: max(var(--safe-top), 16px) max(var(--safe-right), 16px)
+    max(var(--safe-bottom), 16px) max(var(--safe-left), 16px);
   overflow: auto;
   touch-action: pan-y;
   background: color-mix(in srgb, var(--bg) 94%, transparent);
@@ -556,9 +558,40 @@ button {
 /* The library fills the screen and starts at the top, not in the middle. */
 /* The library: a full-screen overlay. */
 .overlay.library {
+  position: relative;
+  inset: auto;
+  min-height: 100dvh;
+  overflow: visible;
+  padding-top: 0;
   place-items: start center;
   align-content: start;
   background: var(--bg);
+}
+
+/* The library is the only thing on screen, so the picture behind it is hidden. It
+   would otherwise sit in the grid below the list, and show at the end of the
+   scroll. */
+.app:has(> .overlay.library) .screen {
+  display: none;
+}
+
+/* The library scrolls as the page does, with the browser's own scrolling and
+   momentum, not inside a box of its own. Only while it is shown: the game's page
+   stays fixed, with its touch-action locked. */
+html:has(.overlay.library),
+html:has(.overlay.library) body,
+html:has(.overlay.library) #root {
+  height: auto;
+  overflow: visible;
+  touch-action: pan-y;
+}
+
+.app:has(> .overlay.library) {
+  position: relative;
+  inset: auto;
+  container-type: normal;
+  overflow: visible;
+  touch-action: pan-y;
 }
 
 .overlay.library > .library-page {
@@ -579,12 +612,25 @@ button {
 }
 
 .library-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   min-height: var(--row);
-  margin-bottom: 16px;
+  /* Its background hides the list as it scrolls beneath; the spacing above and
+     below is inside the bar, so the bar itself reaches the top of the screen. */
+  /* Full width, to the screen's edges: the sides of the page's padding are taken
+     back, and the same padding is put inside the bar, so the title still lines up. */
+  margin-inline: calc(-1 * max(var(--safe-left), 16px))
+    calc(-1 * max(var(--safe-right), 16px));
+  padding: var(--edge-top) max(var(--safe-right), 16px) 16px
+    max(var(--safe-left), 16px);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 
 .brand {
@@ -606,7 +652,7 @@ button {
   border-radius: 12px;
 }
 
-.empty {
+p.empty {
   margin: 48px 0 0;
   text-align: center;
   color: var(--muted);
@@ -623,6 +669,8 @@ button {
 
 /* A row's content: its picture, its name and details, and its right side. */
 .rom {
+  /* The row's height: the feature icons' column, so the picture fills the card. */
+  --rom-h: 78px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -635,6 +683,7 @@ button {
   display: flex;
   align-items: center;
   gap: 10px;
+  height: var(--rom-h);
 }
 
 /* The specs: one pill each, stacked and right-aligned, all the same width. */
@@ -835,9 +884,8 @@ button {
 /* A ROM's automatic save picture, at the start of its row. */
 .rom-thumb {
   flex: none;
-  width: 56px;
-  height: auto;
-  aspect-ratio: 10 / 9;
+  height: var(--rom-h);
+  width: calc(var(--rom-h) * 10 / 9);
   border-radius: 6px;
   background: #000;
   image-rendering: pixelated;
