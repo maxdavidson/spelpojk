@@ -99,13 +99,16 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  /* Pure black: iOS paints the area outside the viewport's safe zones from the
+     page background, and a grey here shows as a band around the game. */
+  background: #000;
   overflow: hidden;
   overscroll-behavior: none;
   touch-action: none;
 }
 
 body {
-  background: var(--bg);
+  background: #000;
   color: var(--text);
   font:
     15px/1.4 system-ui,
