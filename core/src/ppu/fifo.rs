@@ -316,15 +316,34 @@ impl Mode3 {
     if self.done {
       return;
     }
-    let lcdc = r.lcdc;
-
     if self.stall > 0 {
       self.stall -= 1;
       return;
     }
+    // One call site for the fetcher, so that it inlines into the loop.
+    if self.step(r, ly, window_y, wy_triggered, mem) {
+      self.advance_fetcher(r, ly, *window_y, mem);
+    }
+    // Only drawing a pixel moves `pos`, and it is checked here after the
+    // dot's fetcher step.
+    if self.pos == 160 {
+      self.done = true;
+    }
+  }
+
+  /// The dot's object fetch, object wait or pixel. Returns whether the
+  /// background fetcher then advances this dot.
+  fn step(
+    &mut self,
+    r: Regs,
+    ly: u8,
+    window_y: &mut u8,
+    wy_triggered: bool,
+    mem: &Memory,
+  ) -> bool {
+    let (lcdc, cgb) = (r.lcdc, r.cgb);
     if let Some(f) = self.obj_fetch {
-      self.object_fetch_dot(r, f, ly, *window_y, mem);
-      return;
+      return self.object_fetch_dot(r, f, ly, mem);
     }
 
     self.check_window(r, window_y, wy_triggered);
@@ -343,42 +362,37 @@ impl Mode3 {
       // `during_object_fetch`): the CGB fetcher's X differs meanwhile.
       self.during_obj_fetch = true;
       if self.fetch < HIGH_T2 || self.bg_len == 0 {
-        self.advance_fetcher(r, ly, *window_y, mem);
-        return;
+        return true;
       }
       let f = ObjFetch {
         dot: 0,
         obj: self.next_obj,
       };
-      self.object_fetch_dot(r, f, ly, *window_y, mem);
-      return;
+      return self.object_fetch_dot(r, f, ly, mem);
     }
 
     self.render_pixel(r);
-    self.advance_fetcher(r, ly, *window_y, mem);
-    if self.pos == 160 {
-      self.done = true;
-    }
+    true
   }
 
   /// One dot of an object fetch: six dots, the fetcher still running on
-  /// the first two, the row overlaid on the object FIFO at the end.
+  /// the first two (the caller advances it when this returns true), the
+  /// row overlaid on the object FIFO at the end.
   fn object_fetch_dot(
     &mut self,
     r: Regs,
     mut f: ObjFetch,
     ly: u8,
-    window_y: u8,
     mem: &Memory,
-  ) {
+  ) -> bool {
     let (index, _) = self.objs[f.obj];
     let cgb = r.cgb;
+    let mut advance = false;
     match f.dot {
-      0 => {
-        self.advance_fetcher(r, ly, window_y, mem);
-      }
+      0 => advance = true,
       1 => {
-        self.advance_fetcher(r, ly, window_y, mem);
+        // The fetcher's step reads no object state, so it can follow this.
+        advance = true;
         self.obj_flags = mem.sprite(usize::from(index)).3;
       }
       3 => {
@@ -394,12 +408,13 @@ impl Mode3 {
         self.overlay_object(self.obj_lo, hi, index, cgb);
         self.next_obj += 1;
         self.obj_fetch = None;
-        return;
+        return false;
       }
       _ => {}
     }
     f.dot += 1;
     self.obj_fetch = Some(f);
+    advance
   }
 
   /// VRAM address (bank in bit 13) of an object's row on this line.
@@ -590,6 +605,9 @@ impl Mode3 {
   }
 
   /// Advance the background/window fetcher by one dot.
+  // Inlined into the dot loop it is faster on wasm and slower natively
+  // (measured: about -8% and +4% a frame).
+  #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
   fn advance_fetcher(&mut self, r: Regs, ly: u8, window_y: u8, mem: &Memory) {
     let (lcdc, cgb) = (r.lcdc, r.cgb);
     match self.fetch {
