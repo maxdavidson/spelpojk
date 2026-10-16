@@ -524,7 +524,7 @@ export function App() {
               </button>
             </div>
           </header>
-          <TouchControls onPress={onPress} />
+          <TouchControls onPress={onPress} input={input} />
         </>
       )}
       {!title && (

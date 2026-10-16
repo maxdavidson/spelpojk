@@ -1,11 +1,11 @@
 /*
  * The stylesheet. The page is the picture and its controls, edge to edge.
  *
- * The app is one fixed, full-screen grid. In portrait the picture is the full
- * width, with Select and Start under it and the D-pad and the A/B pair filling
- * the rest. In landscape the picture is centred at full height, with the D-pad
- * and Select on the left and A/B and Start on the right. Overlays (the library,
- * the menu and errors) cover the whole screen.
+ * The app is one fixed, full-screen layout: the picture under the bar, the full
+ * width in portrait and centred at full height in landscape. The on-screen
+ * controls are not part of it. They lie translucent over the corners of the
+ * screen, and hide while a keyboard or a gamepad is in use. Overlays (the
+ * library, the menu and errors) cover the whole screen.
  *
  * Insets: the background is black to every edge, so the picture and the
  * overlays use the full screen. Only the controls and the bar are kept clear of
@@ -31,6 +31,13 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
 
+  /* Spacing from each edge that respects the safe area. A margin is never added
+     to an inset: the larger of the two is used, so they do not stack. */
+  --edge-top: max(var(--safe-top), var(--edge));
+  --edge-right: max(var(--safe-right), var(--edge));
+  --edge-bottom: max(var(--safe-bottom), var(--edge));
+  --edge-left: max(var(--safe-left), var(--edge));
+
   /* Distance from a control to the screen's edge, and between rows. */
   --edge: 12px;
   --gap: 12px;
@@ -38,42 +45,52 @@
   --row: 44px;
 
   /*
-   * The touch controls. Every button is the same size, --key: the D-pad's keys,
-   * the A and B buttons, and the square the D-pad's arrows sit in. The `cq` units
-   * read the app's box, so they resolve where they are used. In portrait the
-   * D-pad (three keys and a gap) and the A/B pair (two keys and a gap) share one
-   * row, with Select and Start side by side beneath them. The width budget is
-   * five keys and their gaps. The height budget is what is left under the picture
-   * (90cqw is the picture's height in portrait, 10:9 of the full width) after the
-   * bar, the Select/Start row and the gaps. Nothing goes below 44px.
+   * The on-screen controls. One key size in both orientations, so the pads match
+   * when the phone turns. In portrait the D-pad (three keys) and the A/B pair
+   * (two and a half keys) sit side by side, with 12px at each edge and 10px
+   * between them: 5.5 keys and 50px must fit the width. That is 64px at 402px,
+   * the iPhone 17 Pro. Never smaller than a finger's target. A and B are a
+   * quarter larger than the other keys.
    */
-  --key: clamp(
-    44px,
-    min(
-      calc((100cqw - 2 * var(--edge) - 24px) / 5),
-      calc((100cqh - 90cqw - 136px) / 3)
-    ),
-    84px
-  );
+  --key: clamp(44px, calc((100vw - 50px) / 5.5), 64px);
 
-  /*
-   * A and B. Larger than the keys, as far as the row and the screen allow: 1.5
-   * keys, or what fits beside the D-pad, or what the D-pad's height allows (the
-   * diagonal pair is 1.5 buttons tall).
-   */
-  --ab: clamp(
-    44px,
-    min(
-      calc(var(--key) * 1.5),
-      calc((100cqw - 2 * var(--edge) - 3 * var(--key) - 24px) / 2),
-      calc((3 * var(--key) + 4px) / 1.5)
-    ),
-    110px
-  );
+  --ab: calc(var(--key) * 1.25);
+
+  /* The pads' look: a dark, translucent fill and a light outline, so a pad reads
+     over the black around the picture and over the picture itself. */
+  --pad-fill: rgba(16, 18, 22, 0.55);
+  --pad-line: rgba(255, 255, 255, 0.45);
+  --pad-ink: rgba(255, 255, 255, 0.9);
+  /* How solid the controls are while showing: a third of the way to opaque, so
+     the picture reads through them. */
+  --controls-opacity: 0.4;
 
   --ctrl-bg: color-mix(in srgb, var(--panel) 58%, transparent);
   --ctrl-line: color-mix(in srgb, var(--line) 72%, transparent);
   color-scheme: dark;
+}
+
+/*
+ * In portrait the keys also have to fit under the picture, to the bottom of what
+ * the browser shows: the picture is 0.9 of the width, under the bar and the top
+ * inset, and the D-pad, the gap and the Select/Start row sit below it. In a
+ * browser tab, where the toolbar takes the bottom of the screen, this gives the
+ * smaller size.
+ */
+@media (orientation: portrait) {
+  :root {
+    --key: clamp(
+      44px,
+      min(
+        calc((100vw - 50px) / 5.5),
+        calc(
+          (100dvh - var(--edge-top) - var(--edge-bottom) - 56px - 90vw - 76px) /
+            3
+        )
+      ),
+      64px
+    );
+  }
 }
 
 /*
@@ -139,15 +156,11 @@ button {
   inset: 0;
   container-type: size;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   grid-template-areas:
-    "bar bar bar"
-    "screen screen screen"
-    "dpad . face"
-    "system system system";
-  row-gap: var(--gap);
-  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+    "bar"
+    "screen";
   overflow: hidden;
   touch-action: none;
   background: #000;
@@ -156,6 +169,7 @@ button {
 /* Nearest-neighbour upscale: a Game Boy pixel stays a hard-edged square. */
 .screen {
   grid-area: screen;
+  align-self: start;
   display: block;
   width: 100%;
   height: auto;
@@ -165,32 +179,10 @@ button {
 }
 
 @media (orientation: landscape) {
-  :root {
-    /* Each side column is half of what the picture leaves. The D-pad needs three
-       keys and two gaps across it, and the height is the rows above Select. */
-    --side: calc((100cqw - 100cqh * 10 / 9) / 2);
-    --key: clamp(
-      44px,
-      min(
-        calc((var(--side) - var(--edge) - 16px) / 3),
-        calc((100cqh - 76px) / 3)
-      ),
-      84px
-    );
-    --ab: clamp(
-      44px,
-      min(calc(var(--key) * 1.5), calc((var(--side) - var(--edge) - 16px) / 2)),
-      110px
-    );
-  }
-
   .app {
-    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
-    grid-template-areas:
-      "dpad screen face"
-      "select screen start";
-    row-gap: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "screen";
   }
 
   /* The picture is the full height, and 10:9 of it wide. */
@@ -212,8 +204,11 @@ button {
   justify-content: space-between;
   gap: 8px;
   min-height: var(--row);
-  /* The same distance from the top edge as the Select/Start row keeps from the bottom. */
-  padding: var(--edge) var(--edge) 0;
+  /* The bar keeps clear of the notch and the rounded corners. The picture does
+     not: it takes the whole screen, and only the bar and the controls are inset.
+     The gap under the icons matches the gap above them, so the bar sits evenly
+     between the top edge and the picture. */
+  padding: var(--edge-top) var(--edge-right) var(--edge) var(--edge-left);
 }
 
 /* Square buttons with an SVG icon: the menu and the mute toggle. */
@@ -278,26 +273,91 @@ button {
   .menu-button,
   .bar-status {
     position: absolute;
-    top: calc(var(--safe-top) + var(--edge));
+    top: var(--edge-top);
     z-index: 3;
   }
 
   .menu-button {
-    left: calc(var(--safe-left) + var(--edge));
+    left: var(--edge-left);
   }
 
   .bar-status {
-    right: calc(var(--safe-right) + var(--edge));
+    right: var(--edge-right);
     margin-left: 0;
   }
 }
 
 /* ---------------- touch controls ---------------- */
 
-/* A plain wrapper: its buttons become grid items of `.app`, so they can sit in
-   the areas above. */
+/* A layer over the whole picture, inside the safe area. Only the pads take
+   pointer events, so the picture beneath them keeps the rest. */
 .controls {
-  display: contents;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: var(--controls-opacity);
+  transition: opacity 600ms ease;
+}
+
+.controls[hidden] {
+  display: none;
+}
+
+/* Landscape only: the pads lie over the picture there, so they fade after a while
+   without a touch. In portrait they sit in the black below it, and fading would
+   only leave an empty space. Faded, nothing is pressable, so a touch on the
+   screen only brings the controls back and presses nothing. */
+@media (orientation: landscape) {
+  .controls[data-faded="true"] {
+    opacity: 0;
+  }
+
+  .controls[data-faded="true"],
+  .controls[data-faded="true"] * {
+    pointer-events: none;
+  }
+}
+
+/* Portrait: Select and Start along the bottom, centred, with the D-pad and the
+   A/B pair above them. Landscape: the D-pad and A/B along the bottom corners, and
+   Select and Start centred along the bottom between them. */
+.dpad,
+.face,
+.system {
+  position: absolute;
+  pointer-events: auto;
+}
+
+.dpad {
+  left: var(--edge-left);
+  bottom: calc(var(--edge-bottom) + var(--edge) + 32px);
+  display: grid;
+  grid-template-columns: repeat(3, var(--key));
+  grid-template-rows: repeat(3, var(--key));
+  gap: 4px;
+}
+
+.face {
+  right: var(--edge-right);
+  bottom: calc(var(--edge-bottom) + var(--edge) + 32px);
+  width: calc(var(--ab) * 2 + 8px);
+  height: calc(var(--ab) * 1.5 + 4px);
+}
+
+.system {
+  left: 50%;
+  bottom: var(--edge-bottom);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 12px;
+}
+
+@media (orientation: landscape) {
+  .dpad,
+  .face {
+    bottom: var(--edge-bottom);
+  }
 }
 
 /* The switch that iOS ticks for: over the whole pad, invisible, taking the tap. */
@@ -310,7 +370,7 @@ button {
   opacity: 0;
 }
 
-/* Every control is a button-like pad. Pointer events are handled in
+/* Every control is a translucent pad. Pointer events are handled in
    TouchControls; these rules only size and place them. */
 .pad {
   position: relative;
@@ -318,9 +378,9 @@ button {
   place-items: center;
   padding: 0;
   line-height: 1;
-  color: var(--muted);
-  background: var(--ctrl-bg);
-  border: 1px solid var(--ctrl-line);
+  color: var(--pad-ink);
+  background: var(--pad-fill);
+  border: 1px solid var(--pad-line);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -329,18 +389,6 @@ button {
     transform 60ms ease,
     filter 60ms ease,
     box-shadow 60ms ease;
-}
-
-/* Select and Start: a pair under the picture in portrait, on the inner side of
-   the side columns in landscape. */
-.system {
-  grid-area: system;
-  align-self: end;
-  margin-bottom: var(--edge);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 12px;
 }
 
 .select,
@@ -355,29 +403,8 @@ button {
   text-transform: uppercase;
 }
 
-.dpad {
-  grid-area: dpad;
-  justify-self: start;
-  align-self: end;
-  margin: 0 0 0 var(--edge);
-  display: grid;
-  grid-template-columns: repeat(3, var(--key));
-  grid-template-rows: repeat(3, var(--key));
-  gap: 4px;
-}
-
-.face {
-  grid-area: face;
-  justify-self: end;
-  align-self: end;
-  margin: 0 var(--edge) 0 0;
-  position: relative;
-  width: calc(var(--ab) * 2 + 8px);
-  height: calc(var(--ab) * 1.5 + 4px);
-}
-
 .dpad .pad {
-  border-radius: 10px;
+  border-radius: 14px;
   font-size: calc(var(--key) * 0.34);
 }
 
@@ -400,9 +427,15 @@ button {
 /* A sits above-right of B, as on the hardware. */
 .face .pad {
   border-radius: 50%;
-  color: var(--text);
   font-size: calc(var(--ab) * 0.36);
   font-weight: 700;
+}
+
+.face .a,
+.face .b {
+  position: absolute;
+  width: var(--ab);
+  height: var(--ab);
 }
 
 .face .a {
@@ -413,46 +446,6 @@ button {
 .face .b {
   left: 0;
   bottom: 0;
-}
-
-.face .a,
-.face .b {
-  position: absolute;
-  width: var(--ab);
-  height: var(--ab);
-}
-
-@media (orientation: landscape) {
-  /* In the side columns, Select and Start are two grid items again, and the
-     D-pad and A/B keep a gap above them. */
-  .system {
-    display: contents;
-  }
-
-  .dpad {
-    margin: 0 0 var(--edge) var(--edge);
-  }
-
-  .face {
-    margin: 0 var(--edge) var(--edge) 0;
-  }
-
-  .select,
-  .start {
-    align-self: end;
-  }
-
-  .select {
-    grid-area: select;
-    justify-self: start;
-    margin: 0 0 var(--edge) var(--edge);
-  }
-
-  .start {
-    grid-area: start;
-    justify-self: end;
-    margin: 0 var(--edge) var(--edge) 0;
-  }
 }
 
 /* Driven by data-held alone: it follows the finger, so the highlight goes when

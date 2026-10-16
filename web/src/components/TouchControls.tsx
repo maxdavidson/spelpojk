@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../emulator/buttons";
+import type { InputManager } from "../emulator/input";
 import { tick } from "../haptics";
 
 /**
@@ -105,9 +106,69 @@ function buttonsAt(
   return found;
 }
 
+/** How long the controls stay solid after the last touch, in milliseconds. */
+const FADE_AFTER_MS = 6000;
+
 /**
- * The on-screen controls. They sit in the band around the picture, never over
- * it. The placement is in styles.css.
+ * Whether the on-screen controls show, and whether they have faded. They hide
+ * while a keyboard or a gamepad is in use, and while a gamepad is connected at
+ * all. A touch on the screen shows them again, so a keyboard on an iPad still
+ * leaves the pad to a finger. With no touch for a while they fade, and a finger
+ * held down keeps them up.
+ */
+function useControlsVisible(input: InputManager): {
+  visible: boolean;
+  faded: boolean;
+} {
+  const [visible, setVisible] = useState(() => input.connectedPads === 0);
+  const [faded, setFaded] = useState(false);
+  useEffect(() => {
+    // Listened for on the window: hidden controls take no pointer events.
+    let touching = 0;
+    let timer = 0;
+    const armFade = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setFaded(true), FADE_AFTER_MS);
+    };
+    const onDown = (event: PointerEvent) => {
+      if (event.pointerType !== "touch") {
+        return;
+      }
+      touching += 1;
+      window.clearTimeout(timer);
+      setFaded(false);
+      setVisible(true);
+    };
+    const onUp = (event: PointerEvent) => {
+      if (event.pointerType !== "touch") {
+        return;
+      }
+      touching = Math.max(0, touching - 1);
+      if (touching === 0) {
+        armFade();
+      }
+    };
+    armFade();
+    window.addEventListener("pointerdown", onDown);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    const stopPhysical = input.onPhysicalInput(() => setVisible(false));
+    const stopPads = input.onPadsChange((pads) => setVisible(pads === 0));
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      stopPhysical();
+      stopPads();
+    };
+  }, [input]);
+  return { visible, faded };
+}
+
+/**
+ * The on-screen controls, translucent and over the corners of the picture. The
+ * placement and the look are in styles.css.
  *
  * A finger holds whatever is under it. Sliding onto a button presses it, and
  * sliding off releases it, as on a physical pad. The D-pad takes its direction
@@ -118,9 +179,12 @@ function buttonsAt(
  */
 export function TouchControls({
   onPress,
+  input,
 }: {
   onPress: (button: Button, pressed: boolean) => void;
+  input: InputManager;
 }) {
+  const { visible, faded } = useControlsVisible(input);
   const controlsRef = useRef<HTMLDivElement>(null);
   const dpadRef = useRef<HTMLDivElement>(null);
   // The buttons each finger holds right now, by pointer.
@@ -236,10 +300,29 @@ export function TouchControls({
     [onPress],
   );
 
+  // Hiding the controls lets go of whatever they still hold.
+  useEffect(() => {
+    if (visible) {
+      return;
+    }
+    fingers.current.clear();
+    for (const button of holders.current.keys()) {
+      onPress(button, false);
+    }
+    holders.current.clear();
+    setHeldMask(0);
+  }, [visible, onPress]);
+
   const isHeld = (button: Button) => (heldMask & (1 << button)) !== 0;
 
   return (
-    <div className="controls" ref={controlsRef} onPointerDown={onPointerDown}>
+    <div
+      className="controls"
+      ref={controlsRef}
+      hidden={!visible}
+      data-faded={faded}
+      onPointerDown={onPointerDown}
+    >
       <div className="system">
         <Pad
           button={Button.Select}
