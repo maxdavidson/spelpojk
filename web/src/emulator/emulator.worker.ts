@@ -11,7 +11,7 @@
  */
 import initWasm, { Engine } from "spelpojk-wasm";
 import { AudioRing } from "../audio/ring";
-import { AUDIO_PUMP_MS, RING_FRAMES } from "../audio/constants";
+import { RING_FRAMES } from "../audio/constants";
 import type { ButtonMask } from "./buttons";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
 import { FrameRenderer } from "./frameRenderer";
@@ -48,8 +48,6 @@ const samplesI16 = new Int16Array(RING_FRAMES * 2);
 const samplesF32 = new Float32Array(RING_FRAMES * 2);
 let running = false;
 let frameRequest = 0;
-/** The timer that runs the core and pumps the audio. */
-let advanceTimer = 0;
 /** The last frame count presented, so a frame is presented once. */
 let presentedFrames = 0;
 
@@ -119,19 +117,21 @@ function pumpAudio(): void {
 }
 
 /**
- * Run the core for the time that has elapsed, and pump its samples out. This
- * runs on a timer, not per animation frame: a frame's worth of samples queued
- * behind the ring would be heard a frame late, after the picture.
+ * One display tick, at the time the display shows it: run the core up to that
+ * time, pump its samples out, and present the frame it has completed. The frame
+ * is then exactly the one due at that tick, not one finished somewhere between
+ * two ticks, so the picture keeps the display's rhythm.
  */
-function advance(): void {
+function tick(time: number): void {
   if (!engine) {
     return;
   }
-  const owed = pacer.owed(performance.now());
+  const owed = pacer.owed(time);
   if (owed > 0) {
     engine.tickCycles(owed);
     pumpAudio();
   }
+  frame();
 }
 
 /** Present a frame once, when it completes, at the display's rate. */
@@ -147,8 +147,8 @@ function frame(): void {
   }
 }
 
-function loop(): void {
-  frame();
+function loop(time: number): void {
+  tick(time);
   if (running) {
     frameRequest = scope.requestAnimationFrame(loop);
   }
@@ -161,7 +161,6 @@ function start(): void {
   running = true;
   pacer.reset();
   frameRequest = scope.requestAnimationFrame(loop);
-  advanceTimer = setInterval(advance, AUDIO_PUMP_MS);
 }
 
 function pause(): void {
@@ -170,8 +169,6 @@ function pause(): void {
     scope.cancelAnimationFrame(frameRequest);
   }
   frameRequest = 0;
-  clearInterval(advanceTimer);
-  advanceTimer = 0;
 }
 
 function setMask(mask: ButtonMask): void {
