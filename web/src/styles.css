@@ -558,38 +558,65 @@ button {
   box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 80%, transparent);
 }
 
-/* A small square action, such as deleting a library entry. */
-.btn-icon {
-  width: var(--row);
-  height: var(--row);
-  padding: 0;
-  flex: none;
-  background: transparent;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  color: var(--muted);
-}
-
 /* ---------------- library ---------------- */
 
-.dropzone {
-  border: 2px dashed var(--line);
-  border-radius: 14px;
-  padding: 20px 16px;
+/* The library fills the screen and starts at the top, not in the middle. */
+/* The library: a full-screen overlay. */
+.overlay.library {
+  place-items: start center;
+  align-content: start;
+  background: var(--bg);
 }
 
-.dropzone .btn-primary {
+.overlay.library > .library-page {
+  margin: 0 auto;
+}
+
+.library-page {
   width: 100%;
+  max-width: 520px;
+  text-align: left;
 }
 
-.dropzone[data-over="true"] {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+/* While a file is dragged over the page, outline the whole page. */
+.library-page[data-over="true"] {
+  outline: 2px dashed var(--accent);
+  outline-offset: 8px;
+  border-radius: 14px;
 }
 
-.section-title {
-  margin: 24px 0 8px;
+.library-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: var(--row);
+  margin-bottom: 16px;
+}
+
+.brand {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.library-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.library-actions .btn-primary {
+  min-height: var(--row);
+  padding: 0 16px;
   font-size: 16px;
+  border-radius: 12px;
+}
+
+.empty {
+  margin: 48px 0 0;
+  text-align: center;
+  color: var(--muted);
 }
 
 .rom-list {
@@ -599,38 +626,234 @@ button {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* A row's content: its picture, its name and details, and its right side. */
+.rom {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+}
+
+/* The right side: the specs as pills, then the features, each in a column. */
+.rom-side {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* The specs: one pill each, stacked and right-aligned, all the same width. */
+.rom-pills {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.rom-pill {
+  box-sizing: border-box;
+  width: 84px;
+  height: 16px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A spec the cartridge does not have, such as no RAM: dimmed, not removed. */
+.rom-pill.off {
+  color: var(--line);
+}
+
+/* The row's features: three fixed slots in a column, dimmed when absent. */
+.rom-features {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.rom-feature {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  color: var(--line);
+}
+
+.rom-feature.on {
+  color: var(--text);
+}
+
+.rom-feature .icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* The About sheet's key to the feature icons. */
+.legend {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   text-align: left;
 }
 
-.rom-list li {
+.legend li {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 8px 8px 14px;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.legend .icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--text);
+}
+
+/* A swipeable row: the front slides left over the action behind it. */
+.swipe {
+  position: relative;
+  overflow: hidden;
   border-radius: 14px;
 }
 
-.rom-list .name {
+.swipe-action {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 96px;
+  display: flex;
+}
+
+.swipe-delete {
+  flex: 1;
+  padding: 0;
+  color: #1a0505;
+  background: var(--danger);
+  border: 0;
+  font-weight: 600;
+}
+
+/* Hidden while the row is closed, so its corners cannot show through. */
+.swipe[data-open="false"] .swipe-action {
+  visibility: hidden;
+}
+
+.swipe-front {
+  position: relative;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  touch-action: pan-y;
+  transition: transform 160ms ease;
+}
+
+.swipe-front[data-dragging="true"] {
+  transition: none;
+}
+
+.swipe-front:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Deleting asks first, in a line under the row. */
+.confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-size: 14px;
+}
+
+/* The confirmation: the game's name on its own line, cut short with an ellipsis,
+   and the question under it. */
+.confirm-text {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.confirm-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.confirm-question {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.confirm .btn-row {
+  min-height: var(--row);
+  padding: 0 14px;
+  font-size: 15px;
+  border-radius: 12px;
+}
+
+/* The text beside the picture: it shrinks and truncates rather than pushing the row. */
+.rom-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rom .name,
+.rom .meta {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.rom-list .meta {
+.rom .name {
+  font-weight: 600;
+}
+
+.rom .meta {
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
-.rom-list .play {
-  min-height: var(--row);
-  min-width: 76px;
-  font-size: 15px;
-  border-radius: 12px;
+/* A ROM's automatic save picture, at the start of its row. */
+.rom-thumb {
+  flex: none;
+  width: 56px;
+  height: auto;
+  aspect-ratio: 10 / 9;
+  border-radius: 6px;
+  background: #000;
+  image-rendering: pixelated;
+}
+
+/* A ROM with no save yet: the same space, left empty. */
+.rom-thumb.empty {
+  border: 1px dashed var(--line);
+  background: transparent;
 }
 
 .error {

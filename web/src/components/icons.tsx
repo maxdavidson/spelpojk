@@ -1,5 +1,5 @@
 /**
- * The bar's icons, as inline SVG. They take the button's colour through
+ * The icons, as inline SVG. They take the button's colour through
  * `currentColor`, so they need no icon font or image, and the styling lives in
  * styles.css (`.icon`).
  */
@@ -36,6 +36,66 @@ export function SpeakerIcon({ muted }: { muted: boolean }) {
           <path d="M18.5 6.5a8 8 0 0 1 0 11" />
         </>
       )}
+    </svg>
+  );
+}
+
+/** A circle with an "i": about the page. */
+export function InfoIcon() {
+  return (
+    <svg
+      className="icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v6M12 7.5v.5" />
+    </svg>
+  );
+}
+
+/** A battery: this cartridge keeps its save in battery-backed RAM. */
+export function BatteryIcon() {
+  return (
+    <svg
+      className="icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="3" y="7" width="16" height="10" rx="2" />
+      <path d="M21 10v4M7 10v4M11 10v4" />
+    </svg>
+  );
+}
+
+/** A clock: the cartridge has a real-time clock. */
+export function ClockIcon() {
+  return (
+    <svg
+      className="icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
+/** A phone with vibration lines: the cartridge has a rumble motor. */
+export function VibrateIcon() {
+  return (
+    <svg
+      className="icon"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <rect x="7" y="3" width="10" height="18" rx="2" />
+      <path d="M3 8v8M21 8v8" />
     </svg>
   );
 }
