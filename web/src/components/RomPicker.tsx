@@ -21,6 +21,11 @@ import {
 import { canInflateZips, readRomFromFile } from "../emulator/zip";
 
 interface RomPickerProps {
+  /**
+   * Called synchronously from the tap that opens the picker or plays a stored
+   * ROM, so audio can start inside the gesture (see `App.tsx`).
+   */
+  onGesture: () => void;
   onRom: (name: string, bytes: Uint8Array) => void;
   onError: (message: string) => void;
 }
@@ -35,7 +40,7 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function RomPicker({ onRom, onError }: RomPickerProps) {
+export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
   const [roms, setRoms] = useState<StoredRom[]>([]);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -172,7 +177,11 @@ export function RomPicker({ onRom, onError }: RomPickerProps) {
           <button
             className="btn-primary"
             disabled={busy}
-            onClick={() => inputRef.current?.click()}
+            onClick={() => {
+              // The gesture covers the audio start; the picker opens after it.
+              onGesture();
+              inputRef.current?.click();
+            }}
           >
             {busy ? "Loading…" : "Choose ROM file"}
           </button>
@@ -191,7 +200,10 @@ export function RomPicker({ onRom, onError }: RomPickerProps) {
                   <button
                     className="btn-ghost"
                     aria-label={`Play ${rom.name}`}
-                    onClick={() => void loadStored(rom.id)}
+                    onClick={() => {
+                      onGesture();
+                      void loadStored(rom.id);
+                    }}
                     disabled={busy}
                   >
                     Play

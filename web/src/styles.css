@@ -400,3 +400,15 @@ button {
   font-size: 13px;
   white-space: pre-wrap;
 }
+
+/* The sound prompt: a tap is needed before the speaker can start. */
+.chip {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  border-radius: 999px;
+}

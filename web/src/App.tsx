@@ -11,8 +11,10 @@
  * Things worth knowing before changing this file:
  *
  *  1. An AudioContext can only start from a user gesture (iOS), and an `await`
- *     ends that gesture's chain. `startRom` therefore resumes audio before its
- *     first await of its own.
+ *     ends that gesture's chain. The taps that start a game (the picker button,
+ *     a library Play) call `audio.unlock()` before anything else, and `startRom`
+ *     never waits for the context itself. A ROM read from a file takes longer
+ *     than the gesture lasts, so a wait on audio here would hang the game.
  *  2. The canvas can be transferred to the worker only once, so the worker is
  *     created on the first ROM start and reused for every ROM after that.
  *  3. Hiding the page pauses the emulator. The battery save is flushed when
@@ -20,7 +22,7 @@
  *     the tab right after a save point does not lose it.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AudioController } from "./emulator/audio";
+import { AudioController, type AudioState } from "./emulator/audio";
 import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
 import { InputManager } from "./emulator/input";
@@ -82,6 +84,7 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
+  const [audioState, setAudioState] = useState<AudioState>("none");
   const [paused, setPaused] = useState(false);
   const [fps, setFps] = useState(0);
   const [pads, setPads] = useState(0);
@@ -154,9 +157,10 @@ export function App() {
       setError(null);
       setTitle(name);
       try {
-        // Resume audio before the first await: an iOS context must be
-        // started from inside the gesture, and `await` breaks that chain.
-        await audio.resume();
+        // The graph is built here; the context was unlocked by the tap that
+        // led to this call. Waiting for the graph does not wait on the gesture.
+        audio.unlock();
+        await audio.ready();
         if (!isCurrent()) {
           return;
         }
@@ -246,6 +250,14 @@ export function App() {
       detach();
     };
   }, [input]);
+
+  // The context can stop without a tap (a call, a lock screen, an iOS audio
+  // interruption), and then it only restarts from a tap. The state drives the
+  // "Tap for sound" chip.
+  useEffect(() => {
+    setAudioState(audio.state);
+    return audio.onStateChange(setAudioState);
+  }, [audio]);
 
   // Teardown on unmount. Bumping the ticket keeps a ROM that is still loading
   // from attaching after this point. The battery is flushed before the worker
@@ -364,7 +376,8 @@ export function App() {
       return;
     }
     if (paused) {
-      void audio.resume();
+      // A tap, so the context may be restarted here.
+      audio.unlock();
       host.start();
       setPaused(false);
       setStatus("running");
@@ -402,10 +415,16 @@ export function App() {
             >
               ☰
             </button>
+            {status === "running" && audioState !== "running" && (
+              <button className="chip" onClick={() => audio.unlock()}>
+                Tap for sound
+              </button>
+            )}
           </>
         )}
         {!title && (
           <RomPicker
+            onGesture={() => audio.unlock()}
             onRom={(name, bytes) => void startRom(name, bytes)}
             onError={setError}
           />

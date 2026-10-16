@@ -15,8 +15,10 @@
  *    feeds the node. The node runs on the main thread, so it stutters under
  *    load, and it is deprecated. It is the only route an insecure origin has.
  *
- * On iOS the context must start inside a user gesture, and an `await` ends the
- * gesture, so `resume` starts the context before its first await.
+ * On iOS the context may only start inside a user gesture. `unlock` therefore
+ * has to be called synchronously from the tap, before any `await`. Nothing
+ * waits for the context to run: iOS leaves its `resume()` promise pending until
+ * a gesture arrives, so awaiting it would stall the game as well as the sound.
  */
 import workletUrl from "../audio/worklet.ts?worker&url";
 import {
@@ -31,6 +33,17 @@ import {
   createSharedAudioRing,
 } from "../audio/ring";
 import type { AudioEndpoint } from "./protocol";
+
+/** The context's state, or `none` before the first `unlock`. */
+export type AudioState = AudioContextState | "none";
+
+/**
+ * Safari's Audio Session API, typed by hand: the DOM library does not describe
+ * it. Only `type` is used.
+ */
+interface NavigatorWithSession extends Navigator {
+  audioSession?: { type: string };
+}
 
 /**
  * Whether the worker and the worklet can share memory. SharedArrayBuffer needs
@@ -50,15 +63,19 @@ export class AudioController {
   /** The ring the ScriptProcessor route drains. */
   #pageRing: AudioRing | null = null;
   #endpoint: AudioEndpoint | null = null;
+  /** Settles when the graph exists and `#endpoint` is set. Needs no gesture. */
+  #graph: Promise<void> = Promise.resolve();
   #mutedValue = false;
+  #listeners = new Set<(state: AudioState) => void>();
 
   /**
-   * Create the graph, or resume it if it exists. Must be called from a user
-   * gesture on iOS.
+   * Create the graph on first use, and ask the context to run. Call it
+   * synchronously inside a user gesture, before any `await`. Calling it again
+   * only asks a suspended or interrupted context to run again.
    */
-  async resume(): Promise<void> {
+  unlock(): void {
     if (this.#context) {
-      await this.#context.resume();
+      this.#start(this.#context);
       return;
     }
 
@@ -67,19 +84,65 @@ export class AudioController {
       (window as unknown as { webkitAudioContext?: typeof AudioContext })
         .webkitAudioContext;
     if (!Ctor) {
-      throw new Error("This browser has no Web Audio support");
+      this.#graph = Promise.reject(
+        new Error("This browser has no Web Audio support"),
+      );
+      // Handled here, so the rejection is reported to whoever awaits `ready`
+      // and not as an unhandled one.
+      this.#graph.catch(() => undefined);
+      return;
     }
     const context = new Ctor({ sampleRate: SAMPLE_RATE });
     const gain = context.createGain();
     gain.gain.value = this.#mutedValue ? 0 : 1;
     gain.connect(context.destination);
+    context.onstatechange = () => this.#emit(context.state);
     this.#context = context;
     this.#gain = gain;
 
-    // Started before the first await: iOS honours the start only inside the
-    // gesture's own handler.
-    const starting = context.resume();
+    // Web Audio defaults to the "ambient" session, which the silent switch
+    // mutes. "playback" is what a media app uses, so a game is not silenced by
+    // the switch. Browsers without the API keep their default.
+    const session = (navigator as NavigatorWithSession).audioSession;
+    if (session) {
+      session.type = "playback";
+    }
 
+    this.#start(context);
+    this.#graph = this.#build(context, gain);
+    this.#emit(context.state);
+  }
+
+  /**
+   * Settles once the audio graph exists and the worker has an endpoint. It does
+   * not wait for the context to be running.
+   */
+  ready(): Promise<void> {
+    return this.#graph;
+  }
+
+  /** The current state of the context. */
+  get state(): AudioState {
+    return this.#context?.state ?? "none";
+  }
+
+  /** Subscribe to state changes. Returns an unsubscribe function. */
+  onStateChange(listener: (state: AudioState) => void): () => void {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  /** Ask a context to run. Its promise is left pending on purpose (see above). */
+  #start(context: AudioContext): void {
+    if (context.state === "running") {
+      return;
+    }
+    context.resume().catch((error: unknown) => {
+      console.warn("audio context did not start", error);
+    });
+  }
+
+  async #build(context: AudioContext, gain: GainNode): Promise<void> {
     // AudioWorklet exists only in a secure context. A worklet that is present
     // but cannot load (a blocked module URL, say) falls back the same way, with
     // a warning, rather than stopping the game.
@@ -103,7 +166,6 @@ export class AudioController {
     } else {
       this.#startScriptProcessor(context, gain);
     }
-    await starting;
   }
 
   #startWorklet(context: AudioContext, gain: GainNode): void {
@@ -181,13 +243,22 @@ export class AudioController {
     await this.#context?.suspend();
   }
 
+  #emit(state: AudioState): void {
+    for (const listener of this.#listeners) {
+      listener(state);
+    }
+  }
+
   /** Tear down the graph. The context is closed, not just suspended. */
   async dispose(): Promise<void> {
-    // Drop the references before awaiting close(), so a resume() still waiting
-    // on addModule sees its context has been abandoned.
+    // Drop the references before awaiting close(), so a build still waiting on
+    // addModule sees its context has been abandoned.
     const context = this.#context;
     this.#context = null;
     this.#endpoint = null;
+    if (context) {
+      context.onstatechange = null;
+    }
     this.#node?.disconnect();
     this.#node = null;
     if (this.#script) {
