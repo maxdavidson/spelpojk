@@ -122,11 +122,6 @@ export class Emulator {
     this.#send({ type: "pause" });
   }
 
-  /** Advance exactly one emulated frame. Used while paused. */
-  stepFrame(): void {
-    this.#send({ type: "step" });
-  }
-
   /** Write the whole held-button mask to the core. */
   setMask(mask: ButtonMask): void {
     this.#send({ type: "mask", mask });

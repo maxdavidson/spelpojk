@@ -188,18 +188,28 @@ button {
   padding: 0 var(--edge);
 }
 
-.menu-button {
+/* Square buttons with an SVG icon: the menu and the mute toggle. */
+.icon-button {
   width: var(--row);
   height: var(--row);
   padding: 0;
   display: grid;
   place-items: center;
   flex: none;
-  font-size: 20px;
-  line-height: 1;
+  color: var(--text);
   background: var(--ctrl-bg);
   border: 1px solid var(--ctrl-line);
   border-radius: 12px;
+}
+
+.icon {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* Status on the right of the bar: sound prompts, then the frame rate. */

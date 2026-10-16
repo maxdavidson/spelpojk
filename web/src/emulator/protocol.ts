@@ -37,7 +37,6 @@ export type HostMessage =
     }
   | { type: "start" }
   | { type: "pause" }
-  | { type: "step" }
   | { type: "mask"; mask: ButtonMask }
   | { type: "save"; id: number }
   | { type: "dispose" };

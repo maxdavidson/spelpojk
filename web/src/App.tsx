@@ -29,6 +29,7 @@ import { InputManager } from "./emulator/input";
 import { deleteState, loadState, romId, saveState } from "./emulator/storage";
 import { RomPicker } from "./components/RomPicker";
 import { Screen } from "./components/Screen";
+import { MenuIcon, SpeakerIcon } from "./components/icons";
 import { TouchControls } from "./components/TouchControls";
 import { useFullscreen } from "./components/useFullscreen";
 
@@ -401,11 +402,6 @@ export function App() {
     setMenuOpen(true);
   }, [pauseGame]);
 
-  /** Advance exactly one emulated frame while paused. */
-  const stepOnce = useCallback(() => {
-    hostRef.current?.stepFrame();
-  }, []);
-
   const toggleMute = useCallback(() => {
     audio.setMuted(!audio.muted);
     setMuted(audio.muted);
@@ -435,19 +431,21 @@ export function App() {
         <>
           <header className="bar">
             <button
-              className="menu-button"
+              className="icon-button menu-button"
               aria-label="Menu"
               aria-expanded={menuOpen}
               onClick={openMenu}
             >
-              ☰
+              <MenuIcon />
             </button>
             <div className="bar-status">
-              {status === "running" && muted && (
-                <button className="chip" onClick={toggleMute}>
-                  Muted · tap to unmute
-                </button>
-              )}
+              <button
+                className="icon-button"
+                aria-label={muted ? "Unmute" : "Mute"}
+                onClick={toggleMute}
+              >
+                <SpeakerIcon muted={muted} />
+              </button>
               {status === "running" && audioState !== "running" && (
                 <button className="chip" onClick={() => audio.unlock()}>
                   Tap for sound
@@ -481,12 +479,6 @@ export function App() {
             <div className="menu-list">
               <button className="btn-primary" onClick={resumeGame}>
                 Resume
-              </button>
-              <button className="btn-row" onClick={stepOnce}>
-                Step one frame
-              </button>
-              <button className="btn-row" onClick={toggleMute}>
-                {muted ? "Unmute" : "Mute"}
               </button>
               {fullscreen.supported && (
                 <button className="btn-row" onClick={fullscreen.toggle}>

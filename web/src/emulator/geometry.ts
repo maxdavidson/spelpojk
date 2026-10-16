@@ -14,9 +14,6 @@ export const SCREEN_HEIGHT = 144;
  */
 export const MASTER_CLOCK = 4_194_304;
 
-/** One emulated frame: 154 lines x 456 dots. */
-export const CYCLES_PER_FRAME = 154 * 456;
-
 /**
  * Longest catch-up allowed, in emulated milliseconds. After a stall — a GC
  * pause, a tab that was hidden, a phone that locked — the elapsed time since

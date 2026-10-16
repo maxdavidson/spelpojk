@@ -12,7 +12,7 @@ import initWasm, { Engine } from "spelpojk-wasm";
 import { AudioRing } from "../audio/ring";
 import { RING_FRAMES } from "../audio/constants";
 import type { ButtonMask } from "./buttons";
-import { CYCLES_PER_FRAME, SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
+import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
 import { FrameRenderer } from "./frameRenderer";
 import { Pacer } from "./pacing";
 import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
@@ -217,16 +217,6 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
       break;
     case "pause":
       pause();
-      postState();
-      break;
-    case "step":
-      if (!engine) {
-        break;
-      }
-      engine.tickCycles(CYCLES_PER_FRAME);
-      presentedFrames = engine.framesCompleted();
-      pumpAudio();
-      present();
       postState();
       break;
     case "mask":
