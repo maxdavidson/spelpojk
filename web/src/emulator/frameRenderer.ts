@@ -8,7 +8,8 @@
  * nearest-neighbour sampling. Each frame is one texture upload and one draw.
  *
  * The optional frame blend mixes the frames of the last few emulated frames,
- * weighted, to imitate the slow response of the Game Boy's LCD. The frames sit
+ * weighted, in linear light, to imitate the slow response of the Game Boy's LCD.
+ * The frames sit
  * in a texture array used as a ring: each new frame overwrites the oldest layer,
  * and the shader reads every layer with its weight. Nothing is copied, and a
  * new set of weights needs no re-upload.
@@ -37,8 +38,22 @@ uniform int u_newest;
 in vec2 v_uv;
 out vec4 o_color;
 
-// One BGR555 pixel of one layer as a colour. Each 5-bit channel is widened to 8
-// bits: (v << 3) | (v >> 2), so 31 -> 255.
+// The sRGB transfer function, exact. The canvas is sRGB, so a widened level is
+// an sRGB value, and light is only linear once it is decoded.
+vec3 toLinear(vec3 c) {
+  return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+}
+
+vec3 toSRGB(vec3 l) {
+  return mix(
+    l * 12.92,
+    1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055,
+    step(0.0031308, l)
+  );
+}
+
+// One BGR555 pixel of one layer as an sRGB colour. Each 5-bit channel is widened
+// to 8 bits: (v << 3) | (v >> 2), so 31 -> 255.
 vec3 colour(ivec2 texel, int layer) {
   uint pixel = texelFetch(u_history, ivec3(texel, layer), 0).r;
   // BGR555: red in bits 0-4, green in 5-9, blue in 10-14.
@@ -49,12 +64,14 @@ vec3 colour(ivec2 texel, int layer) {
 void main() {
   ivec2 size = textureSize(u_history, 0).xy;
   ivec2 texel = min(ivec2(v_uv * vec2(size)), size - ivec2(1));
+  // The frames are mixed as light, which the eye integrates over time, and only
+  // then encoded for the canvas. With weights [1] the round trip is the identity.
   vec3 mixed = vec3(0.0);
   for (int k = 0; k < ${BLEND_HISTORY}; k++) {
     int layer = (u_newest - k + ${BLEND_HISTORY}) % ${BLEND_HISTORY};
-    mixed += u_weights[k] * colour(texel, layer);
+    mixed += u_weights[k] * toLinear(colour(texel, layer));
   }
-  o_color = vec4(mixed, 1.0);
+  o_color = vec4(toSRGB(mixed), 1.0);
 }`;
 
 /** Two triangles' worth of corners, as a strip covering clip space. */
