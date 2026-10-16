@@ -129,7 +129,8 @@ export class InputManager {
 
     const onKeyDown = (event: KeyboardEvent) => {
       const button = buttonForKey(event);
-      if (!button) {
+      // Button.Right is 0, so test for "no mapping", not for falsy.
+      if (button === undefined) {
         return;
       }
       // Prevent the page from scrolling on arrow keys and Space-ish keys,
@@ -144,7 +145,7 @@ export class InputManager {
     };
     const onKeyUp = (event: KeyboardEvent) => {
       const button = buttonForKey(event);
-      if (!button) {
+      if (button === undefined) {
         return;
       }
       event.preventDefault();
