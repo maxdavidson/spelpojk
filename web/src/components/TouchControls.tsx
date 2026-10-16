@@ -2,6 +2,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../emulator/buttons";
 import { tick } from "../haptics";
 
+/**
+ * The D-pad's dead zone: within this distance of its centre, as a share of its
+ * half-size, a finger presses nothing. Small, so a finger sliding across the
+ * middle switches from one side to the other without a pause.
+ */
+const DPAD_DEADZONE = 0.12;
+/**
+ * The angle, as a ratio, that separates one direction from two. Closer to an
+ * axis than 30 degrees is that direction alone; between 30 and 60 degrees is a
+ * diagonal, both directions at once.
+ */
+const DPAD_DIAGONAL = Math.tan(Math.PI / 6);
+
 /** Marks a checkbox as a `switch`, the control iOS gives haptic feedback for. */
 function markSwitch(input: HTMLInputElement | null): void {
   input?.setAttribute("switch", "");
@@ -12,7 +25,8 @@ function markSwitch(input: HTMLInputElement | null): void {
  *
  * iOS ticks for a real tap on a `switch` checkbox (see haptics.ts), so the
  * checkbox covers the pad and takes the tap. It is never seen, focused or read.
- * Presses are tracked per pointer in TouchControls, not by the pad itself.
+ * Which pad a finger is on is worked out from the finger's position, in
+ * TouchControls, not from the element the touch started on.
  */
 function Pad({
   button,
@@ -50,22 +64,68 @@ function Pad({
 }
 
 /**
+ * The buttons under a point. The D-pad reads a direction from where the point
+ * is inside it, so a point between two arms is two directions. Any other pad is
+ * the one under the point, if there is one.
+ */
+function buttonsAt(
+  x: number,
+  y: number,
+  controls: HTMLElement,
+  dpad: HTMLElement,
+): Set<Button> {
+  const found = new Set<Button>();
+  const box = dpad.getBoundingClientRect();
+  if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) {
+    const hx = (x - (box.left + box.width / 2)) / (box.width / 2);
+    const hy = (y - (box.top + box.height / 2)) / (box.height / 2);
+    if (Math.hypot(hx, hy) < DPAD_DEADZONE) {
+      return found;
+    }
+    const ax = Math.abs(hx);
+    const ay = Math.abs(hy);
+    const horizontal = ay <= ax * DPAD_DIAGONAL;
+    const vertical = ax <= ay * DPAD_DIAGONAL;
+    if (horizontal) {
+      found.add(hx < 0 ? Button.Left : Button.Right);
+    } else if (vertical) {
+      found.add(hy < 0 ? Button.Up : Button.Down);
+    } else {
+      found.add(hx < 0 ? Button.Left : Button.Right);
+      found.add(hy < 0 ? Button.Up : Button.Down);
+    }
+    return found;
+  }
+  const pad = document
+    .elementFromPoint(x, y)
+    ?.closest<HTMLElement>("[data-button]");
+  if (pad && controls.contains(pad)) {
+    found.add(Number(pad.dataset.button) as Button);
+  }
+  return found;
+}
+
+/**
  * The on-screen controls. They sit in the band around the picture, never over
  * it. The placement is in styles.css.
  *
- * Presses are tracked per pointer, with no pointer capture: capture would move
- * the tap's click off the switch, and the switch is what makes the tick. A
- * finger keeps the button it went down on, even if it slides onto another pad,
- * which is what a diagonal walk needs.
+ * A finger holds whatever is under it. Sliding onto a button presses it, and
+ * sliding off releases it, as on a physical pad. The D-pad takes its direction
+ * from the finger's place within it, so diagonals are two directions at once.
+ * Presses are followed by position, not by the element a touch began on, so a
+ * finger can slide onto any button. Fingers that start on the picture press
+ * nothing.
  */
 export function TouchControls({
   onPress,
 }: {
   onPress: (button: Button, pressed: boolean) => void;
 }) {
-  // The button each pointer holds, until that pointer lifts.
-  const pointers = useRef(new Map<number, Button>());
-  // How many pointers hold each button, so a second finger on a pad does not
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const dpadRef = useRef<HTMLDivElement>(null);
+  // The buttons each finger holds right now, by pointer.
+  const fingers = useRef(new Map<number, Set<Button>>());
+  // How many fingers hold each button, so a second finger on a pad does not
   // release the first.
   const holders = useRef(new Map<Button, number>());
   // The buttons held, one bit each (`1 << button`), for the pads' `held` state.
@@ -98,45 +158,71 @@ export function TouchControls({
     [onPress],
   );
 
+  /** Make a finger hold exactly the buttons under it at this point. */
+  const follow = useCallback(
+    (finger: number, x: number, y: number) => {
+      const controls = controlsRef.current;
+      const dpad = dpadRef.current;
+      const held = fingers.current.get(finger);
+      if (!controls || !dpad || !held) {
+        return;
+      }
+      const next = buttonsAt(x, y, controls, dpad);
+      for (const button of next) {
+        if (!held.has(button)) {
+          press(button);
+        }
+      }
+      for (const button of held) {
+        if (!next.has(button)) {
+          release(button);
+        }
+      }
+      fingers.current.set(finger, next);
+    },
+    [press, release],
+  );
+
   const onPointerDown = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       // Left button only, so a middle click does not press a pad.
       if (event.button !== 0 && event.pointerType === "mouse") {
         return;
       }
-      const target = event.target;
-      if (!(target instanceof Element)) {
+      if (fingers.current.has(event.pointerId)) {
         return;
       }
-      const pad = target.closest<HTMLElement>("[data-button]");
-      if (!pad || pointers.current.has(event.pointerId)) {
-        return;
-      }
-      const button = Number(pad.dataset.button) as Button;
-      pointers.current.set(event.pointerId, button);
-      press(button);
+      fingers.current.set(event.pointerId, new Set());
+      follow(event.pointerId, event.clientX, event.clientY);
     },
-    [press],
+    [follow],
   );
 
-  // A finger can lift anywhere, including off the controls, so the lift is
+  // A finger moves and lifts anywhere, including off the controls, so both are
   // listened for on the window.
   useEffect(() => {
+    const move = (event: PointerEvent) => {
+      follow(event.pointerId, event.clientX, event.clientY);
+    };
     const lift = (event: PointerEvent) => {
-      const button = pointers.current.get(event.pointerId);
-      if (button === undefined) {
+      const held = fingers.current.get(event.pointerId);
+      if (!held) {
         return;
       }
-      pointers.current.delete(event.pointerId);
-      release(button);
+      fingers.current.delete(event.pointerId);
+      for (const button of held) {
+        release(button);
+      }
     };
+    window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", lift);
     window.addEventListener("pointercancel", lift);
     return () => {
+      window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", lift);
       window.removeEventListener("pointercancel", lift);
     };
-  }, [release]);
+  }, [follow, release]);
 
   // Unmounting (the game is left) releases whatever is still held.
   useEffect(
@@ -145,7 +231,7 @@ export function TouchControls({
         onPress(button, false);
       }
       holders.current.clear();
-      pointers.current.clear();
+      fingers.current.clear();
     },
     [onPress],
   );
@@ -153,25 +239,27 @@ export function TouchControls({
   const isHeld = (button: Button) => (heldMask & (1 << button)) !== 0;
 
   return (
-    <div className="controls" onPointerDown={onPointerDown}>
-      <Pad
-        button={Button.Select}
-        label="Select"
-        className="select"
-        held={isHeld(Button.Select)}
-      >
-        Select
-      </Pad>
-      <Pad
-        button={Button.Start}
-        label="Start"
-        className="start"
-        held={isHeld(Button.Start)}
-      >
-        Start
-      </Pad>
+    <div className="controls" ref={controlsRef} onPointerDown={onPointerDown}>
+      <div className="system">
+        <Pad
+          button={Button.Select}
+          label="Select"
+          className="select"
+          held={isHeld(Button.Select)}
+        >
+          Select
+        </Pad>
+        <Pad
+          button={Button.Start}
+          label="Start"
+          className="start"
+          held={isHeld(Button.Start)}
+        >
+          Start
+        </Pad>
+      </div>
 
-      <div className="dpad" aria-label="Direction pad">
+      <div className="dpad" ref={dpadRef} aria-label="Direction pad">
         <Pad
           button={Button.Up}
           label="Up"

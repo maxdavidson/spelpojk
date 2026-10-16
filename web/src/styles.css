@@ -38,32 +38,37 @@
   --row: 44px;
 
   /*
-   * The touch controls. The `cq` units read the app's box, so they resolve where
-   * they are used. In portrait the A/B pair and the D-pad share the row under the
-   * picture, so their widths share a budget (--bud). A/B are --face across; the
-   * D-pad is a cross, with arms --arm long and --thick across. Each group stays
-   * within its half of the screen and within the height under the picture (90cqw
-   * is the picture's height in portrait, 10:9 of the full width). Nothing goes
-   * below 44px.
+   * The touch controls. Every button is the same size, --key: the D-pad's keys,
+   * the A and B buttons, and the square the D-pad's arrows sit in. The `cq` units
+   * read the app's box, so they resolve where they are used. In portrait the
+   * D-pad (three keys and a gap) and the A/B pair (two keys and a gap) share one
+   * row, with Select and Start side by side beneath them. The width budget is
+   * five keys and their gaps. The height budget is what is left under the picture
+   * (90cqw is the picture's height in portrait, 10:9 of the full width) after the
+   * bar, the Select/Start row and the gaps. Nothing goes below 44px.
    */
-  --bud: calc(100cqw - 2 * var(--edge) - 8px);
-  --face: clamp(
+  --key: clamp(
     44px,
     min(
-      calc(var(--bud) * 0.23),
-      calc((50cqw - var(--edge) - 6px) / 2),
-      calc((100cqh - 90cqw - 142px) / 2)
+      calc((100cqw - 2 * var(--edge) - 24px) / 5),
+      calc((100cqh - 90cqw - 136px) / 3)
+    ),
+    84px
+  );
+
+  /*
+   * A and B. Larger than the keys, as far as the row and the screen allow: 1.5
+   * keys, or what fits beside the D-pad, or what the D-pad's height allows (the
+   * diagonal pair is 1.5 buttons tall).
+   */
+  --ab: clamp(
+    44px,
+    min(
+      calc(var(--key) * 1.5),
+      calc((100cqw - 2 * var(--edge) - 3 * var(--key) - 24px) / 2),
+      calc((3 * var(--key) + 4px) / 1.5)
     ),
     110px
-  );
-  --thick: clamp(44px, calc(var(--face) * 0.7), 80px);
-  --arm: clamp(
-    44px,
-    min(
-      calc((var(--bud) - 2 * var(--face) - 14px - var(--thick)) / 2),
-      calc((100cqh - 90cqw - 144px - var(--thick)) / 2)
-    ),
-    96px
   );
 
   --ctrl-bg: color-mix(in srgb, var(--panel) 58%, transparent);
@@ -131,13 +136,13 @@ button {
   inset: 0;
   container-type: size;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
   grid-template-areas:
-    "bar bar"
-    "screen screen"
-    "select start"
-    "dpad face";
+    "bar bar bar"
+    "screen screen screen"
+    "dpad . face"
+    "system system system";
   row-gap: var(--gap);
   padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   overflow: hidden;
@@ -158,15 +163,21 @@ button {
 
 @media (orientation: landscape) {
   :root {
-    /* Each side column is half of what the picture leaves, and its group has
-       the column less the edge and a gap to the picture. */
+    /* Each side column is half of what the picture leaves. The D-pad needs three
+       keys and two gaps across it, and the height is the rows above Select. */
     --side: calc((100cqw - 100cqh * 10 / 9) / 2);
-    --face: clamp(44px, calc((var(--side) - var(--edge) - 14px) / 2), 110px);
-    --thick: clamp(44px, calc(var(--face) * 0.7), 80px);
-    --arm: clamp(
+    --key: clamp(
       44px,
-      calc((var(--side) - var(--edge) - 16px - var(--thick)) / 2),
-      96px
+      min(
+        calc((var(--side) - var(--edge) - 16px) / 3),
+        calc((100cqh - 76px) / 3)
+      ),
+      84px
+    );
+    --ab: clamp(
+      44px,
+      min(calc(var(--key) * 1.5), calc((var(--side) - var(--edge) - 16px) / 2)),
+      110px
     );
   }
 
@@ -198,7 +209,8 @@ button {
   justify-content: space-between;
   gap: 8px;
   min-height: var(--row);
-  padding: 0 var(--edge);
+  /* The same distance from the top edge as the Select/Start row keeps from the bottom. */
+  padding: var(--edge) var(--edge) 0;
 }
 
 /* Square buttons with an SVG icon: the menu and the mute toggle. */
@@ -318,38 +330,36 @@ button {
 
 /* Select and Start: a pair under the picture in portrait, on the inner side of
    the side columns in landscape. */
+.system {
+  grid-area: system;
+  align-self: end;
+  margin-bottom: var(--edge);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}
+
 .select,
 .start {
-  align-self: center;
-  width: 88px;
-  height: 48px;
+  min-width: 64px;
+  height: 32px;
+  padding: 0 12px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-}
-
-.select {
-  grid-area: select;
-  justify-self: end;
-  margin-right: 10px;
-}
-
-.start {
-  grid-area: start;
-  justify-self: start;
-  margin-left: 10px;
 }
 
 .dpad {
   grid-area: dpad;
   justify-self: start;
   align-self: end;
-  margin: 0 0 var(--edge) var(--edge);
+  margin: 0 0 0 var(--edge);
   display: grid;
-  grid-template-columns: var(--arm) var(--thick) var(--arm);
-  grid-template-rows: var(--arm) var(--thick) var(--arm);
+  grid-template-columns: repeat(3, var(--key));
+  grid-template-rows: repeat(3, var(--key));
   gap: 4px;
 }
 
@@ -357,16 +367,15 @@ button {
   grid-area: face;
   justify-self: end;
   align-self: end;
-  margin: 0 var(--edge) var(--edge) 0;
-  display: grid;
-  grid-template-columns: repeat(2, var(--face));
-  grid-template-rows: repeat(2, var(--face));
-  gap: 6px;
+  margin: 0 var(--edge) 0 0;
+  position: relative;
+  width: calc(var(--ab) * 2 + 8px);
+  height: calc(var(--ab) * 1.5 + 4px);
 }
 
 .dpad .pad {
   border-radius: 10px;
-  font-size: calc(min(var(--arm), var(--thick)) * 0.34);
+  font-size: calc(var(--key) * 0.34);
 }
 
 .dpad .up {
@@ -389,36 +398,63 @@ button {
 .face .pad {
   border-radius: 50%;
   color: var(--text);
-  font-size: calc(var(--face) * 0.36);
+  font-size: calc(var(--ab) * 0.36);
   font-weight: 700;
 }
 
 .face .a {
-  grid-area: 1 / 2;
+  top: 0;
+  right: 0;
 }
 
 .face .b {
-  grid-area: 2 / 1;
+  left: 0;
+  bottom: 0;
+}
+
+.face .a,
+.face .b {
+  position: absolute;
+  width: var(--ab);
+  height: var(--ab);
 }
 
 @media (orientation: landscape) {
+  /* In the side columns, Select and Start are two grid items again, and the
+     D-pad and A/B keep a gap above them. */
+  .system {
+    display: contents;
+  }
+
+  .dpad {
+    margin: 0 0 var(--edge) var(--edge);
+  }
+
+  .face {
+    margin: 0 var(--edge) var(--edge) 0;
+  }
+
+  .select,
+  .start {
+    align-self: end;
+  }
+
   .select {
+    grid-area: select;
     justify-self: start;
     margin: 0 0 var(--edge) var(--edge);
-    align-self: end;
   }
 
   .start {
+    grid-area: start;
     justify-self: end;
     margin: 0 var(--edge) var(--edge) 0;
-    align-self: end;
   }
 }
 
-/* Driven by data-held rather than :active alone, so a button held by one finger
-   stays lit while another finger presses elsewhere. */
-.pad[data-held="true"],
-.pad:active {
+/* Driven by data-held alone: it follows the finger, so the highlight goes when
+   the finger leaves a button. :active would stay on the element the touch began on. */
+.pad[data-held="true"] {
   transform: scale(0.94);
   filter: brightness(1.4);
   box-shadow:
