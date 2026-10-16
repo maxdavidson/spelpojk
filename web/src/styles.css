@@ -38,19 +38,32 @@
   --row: 44px;
 
   /*
-   * A thumb button's diameter. The D-pad is three cells, the A/B pair two, and
-   * both sit in the row under the picture: the budget is their width beside each
-   * other, and their height under the picture (90cqw is the picture's height in
-   * portrait, since it is 10:9 of the full width). Never below 44px, capped at
-   * 68px. The `cq` units read the app's box, so they resolve where they are used.
+   * The touch controls. The `cq` units read the app's box, so they resolve where
+   * they are used. In portrait the A/B pair and the D-pad share the row under the
+   * picture, so their widths share a budget (--bud). A/B are --face across; the
+   * D-pad is a cross, with arms --arm long and --thick across. Each group stays
+   * within its half of the screen and within the height under the picture (90cqw
+   * is the picture's height in portrait, 10:9 of the full width). Nothing goes
+   * below 44px.
    */
-  --cell: clamp(
+  --bud: calc(100cqw - 2 * var(--edge) - 8px);
+  --face: clamp(
     44px,
     min(
-      calc((100cqw - 2 * var(--edge) - 32px) / 5),
-      calc((100cqh - 90cqw - 144px) / 3)
+      calc(var(--bud) * 0.23),
+      calc((50cqw - var(--edge) - 6px) / 2),
+      calc((100cqh - 90cqw - 142px) / 2)
     ),
-    68px
+    110px
+  );
+  --thick: clamp(44px, calc(var(--face) * 0.7), 80px);
+  --arm: clamp(
+    44px,
+    min(
+      calc((var(--bud) - 2 * var(--face) - 14px - var(--thick)) / 2),
+      calc((100cqh - 90cqw - 144px - var(--thick)) / 2)
+    ),
+    96px
   );
 
   --ctrl-bg: color-mix(in srgb, var(--panel) 58%, transparent);
@@ -145,15 +158,15 @@ button {
 
 @media (orientation: landscape) {
   :root {
-    /* Beside the picture, each side column is what is left of the width, and
-       the D-pad needs three cells across it. Height is the rows above Select. */
-    --cell: clamp(
+    /* Each side column is half of what the picture leaves, and its group has
+       the column less the edge and a gap to the picture. */
+    --side: calc((100cqw - 100cqh * 10 / 9) / 2);
+    --face: clamp(44px, calc((var(--side) - var(--edge) - 14px) / 2), 110px);
+    --thick: clamp(44px, calc(var(--face) * 0.7), 80px);
+    --arm: clamp(
       44px,
-      min(
-        calc((100cqw - 100cqh * 10 / 9 - 64px) / 6),
-        calc((100cqh - 76px) / 3)
-      ),
-      68px
+      calc((var(--side) - var(--edge) - 16px - var(--thick)) / 2),
+      96px
     );
   }
 
@@ -308,8 +321,8 @@ button {
 .select,
 .start {
   align-self: center;
-  width: 76px;
-  height: var(--row);
+  width: 88px;
+  height: 48px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
@@ -335,8 +348,8 @@ button {
   align-self: end;
   margin: 0 0 var(--edge) var(--edge);
   display: grid;
-  grid-template-columns: repeat(3, var(--cell));
-  grid-template-rows: repeat(3, var(--cell));
+  grid-template-columns: var(--arm) var(--thick) var(--arm);
+  grid-template-rows: var(--arm) var(--thick) var(--arm);
   gap: 4px;
 }
 
@@ -346,14 +359,14 @@ button {
   align-self: end;
   margin: 0 var(--edge) var(--edge) 0;
   display: grid;
-  grid-template-columns: repeat(2, var(--cell));
-  grid-template-rows: repeat(2, var(--cell));
+  grid-template-columns: repeat(2, var(--face));
+  grid-template-rows: repeat(2, var(--face));
   gap: 6px;
 }
 
 .dpad .pad {
   border-radius: 10px;
-  font-size: calc(var(--cell) * 0.34);
+  font-size: calc(min(var(--arm), var(--thick)) * 0.34);
 }
 
 .dpad .up {
@@ -376,7 +389,7 @@ button {
 .face .pad {
   border-radius: 50%;
   color: var(--text);
-  font-size: calc(var(--cell) * 0.36);
+  font-size: calc(var(--face) * 0.36);
   font-weight: 700;
 }
 
