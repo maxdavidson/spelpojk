@@ -202,6 +202,22 @@ button {
   border-radius: 12px;
 }
 
+/* Status on the right of the bar: sound prompts, then the frame rate. */
+.bar-status {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fps {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* The sound prompt: a tap is needed before the speaker can start. */
 .chip {
   min-height: 36px;

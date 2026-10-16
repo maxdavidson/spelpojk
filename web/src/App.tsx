@@ -147,6 +147,17 @@ export function App() {
     romKeyRef.current = null;
   }, []);
 
+  /**
+   * Stop the game and its sound. The menu and the hidden-tab pause both use it,
+   * so a paused game never keeps its sound running.
+   */
+  const pauseGame = useCallback(() => {
+    hostRef.current?.pause();
+    void audio.suspend();
+    setPaused(true);
+    setStatus((current) => (current === "running" ? "paused" : current));
+  }, [audio]);
+
   // ---- ROM loading ---------------------------------------------------------
 
   const startRom = useCallback(
@@ -318,9 +329,7 @@ export function App() {
         return;
       }
       void flushBattery();
-      hostRef.current?.pause();
-      setPaused(true);
-      setStatus((current) => (current === "running" ? "paused" : current));
+      pauseGame();
     };
     const onPageHide = () => void flushBattery();
     window.addEventListener("pagehide", onPageHide);
@@ -329,7 +338,7 @@ export function App() {
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("visibilitychange", onHidden);
     };
-  }, [flushBattery]);
+  }, [flushBattery, pauseGame]);
 
   // Frame-rate readout. Measures the emulator's own frame counter against a
   // fresh window each interval: comparing against the *cumulative* elapsed
@@ -370,25 +379,27 @@ export function App() {
     [input],
   );
 
-  const togglePause = useCallback(() => {
+  const resumeGame = useCallback(() => {
     const host = hostRef.current;
     if (!host || !romKeyRef.current) {
       return;
     }
-    if (paused) {
-      // A tap, so the context may be restarted here.
-      audio.unlock();
-      host.start();
-      setPaused(false);
-      setStatus("running");
-      setMenuOpen(false);
-    } else {
-      host.pause();
-      void audio.suspend();
-      setPaused(true);
-      setStatus("paused");
+    // A tap, so the context may be restarted here.
+    audio.unlock();
+    host.start();
+    setPaused(false);
+    setStatus("running");
+    setMenuOpen(false);
+  }, [audio]);
+
+  /** Opening the menu pauses the game, so nothing runs behind it. */
+  const openMenu = useCallback(() => {
+    if (!romKeyRef.current) {
+      return;
     }
-  }, [audio, paused]);
+    pauseGame();
+    setMenuOpen(true);
+  }, [pauseGame]);
 
   /** Advance exactly one emulated frame while paused. */
   const stepOnce = useCallback(() => {
@@ -427,20 +438,27 @@ export function App() {
               className="menu-button"
               aria-label="Menu"
               aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((open) => !open)}
+              onClick={openMenu}
             >
               ☰
             </button>
-            {status === "running" && muted && (
-              <button className="chip" onClick={toggleMute}>
-                Muted · tap to unmute
-              </button>
-            )}
-            {status === "running" && audioState !== "running" && (
-              <button className="chip" onClick={() => audio.unlock()}>
-                Tap for sound
-              </button>
-            )}
+            <div className="bar-status">
+              {status === "running" && muted && (
+                <button className="chip" onClick={toggleMute}>
+                  Muted · tap to unmute
+                </button>
+              )}
+              {status === "running" && audioState !== "running" && (
+                <button className="chip" onClick={() => audio.unlock()}>
+                  Tap for sound
+                </button>
+              )}
+              {status === "running" && fps > 0 && (
+                <span className="fps" aria-label="Frame rate">
+                  {fps} fps
+                </span>
+              )}
+            </div>
           </header>
           <TouchControls onPress={onPress} />
         </>
@@ -457,27 +475,19 @@ export function App() {
           <div className="sheet">
             <h2>{title}</h2>
             <p className="status">
-              {paused ? "Paused" : "Playing"}
-              {fps > 0 ? ` · ${fps} fps` : null}
+              Paused
               {pads > 0 ? " · controller connected" : null}
             </p>
             <div className="menu-list">
-              <button className="btn-primary" onClick={togglePause}>
-                {paused ? "Resume" : "Pause"}
+              <button className="btn-primary" onClick={resumeGame}>
+                Resume
               </button>
-              {paused && (
-                <button className="btn-row" onClick={stepOnce}>
-                  Step one frame
-                </button>
-              )}
+              <button className="btn-row" onClick={stepOnce}>
+                Step one frame
+              </button>
               <button className="btn-row" onClick={toggleMute}>
                 {muted ? "Unmute" : "Mute"}
               </button>
-              {!paused && audioState !== "running" && (
-                <button className="btn-row" onClick={() => audio.unlock()}>
-                  Turn sound on
-                </button>
-              )}
               {fullscreen.supported && (
                 <button className="btn-row" onClick={fullscreen.toggle}>
                   {fullscreen.state === "on" ? "Exit fullscreen" : "Fullscreen"}
@@ -486,11 +496,6 @@ export function App() {
               <button className="btn-row btn-danger" onClick={quitToLibrary}>
                 Quit to library
               </button>
-              {!paused && (
-                <button className="btn-row" onClick={() => setMenuOpen(false)}>
-                  Back to game
-                </button>
-              )}
             </div>
           </div>
         </div>
