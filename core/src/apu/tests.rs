@@ -422,3 +422,31 @@ fn batched_synthesis_matches_per_cycle_reference() {
     }
   }
 }
+
+/// Ticking is lazy for the oscillators; the CGB PCM readback, computed from
+/// the pending T-cycles, must equal what a catch-up would give.
+#[test]
+fn pcm_with_pending_cycles_matches_caught_up_state() {
+  let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+  for _ in 0..200 {
+    let mut apu = APU::new(SystemMode::Cgb);
+    apu.write(0xFF26, 0x80);
+    for addr in [
+      0xFF12, 0xFF17, 0xFF21, 0xFF13, 0xFF18, 0xFF22, 0xFF11, 0xFF16,
+    ] {
+      apu.write(addr, xorshift(&mut seed).to_le_bytes()[0] | 0x08);
+    }
+    for addr in [0xFF14, 0xFF19, 0xFF23] {
+      apu.write(addr, 0x80 | (xorshift(&mut seed).to_le_bytes()[0] & 0x07));
+    }
+    for _ in 0..20 {
+      for _ in 0..(xorshift(&mut seed) % 40) {
+        apu.tick(TCycles(4));
+      }
+      let lazy = [apu.pcm(0xFF76), apu.pcm(0xFF77)];
+      let mut caught_up = apu.clone();
+      caught_up.flush_synth();
+      assert_eq!(lazy, [caught_up.pcm(0xFF76), caught_up.pcm(0xFF77)]);
+    }
+  }
+}

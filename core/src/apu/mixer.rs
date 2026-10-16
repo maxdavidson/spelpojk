@@ -1,8 +1,14 @@
-use super::{APU, MAX_PENDING_SAMPLES};
+use super::{APU, MAX_PENDING_SAMPLES, MAX_SPAN};
 
 impl APU {
   /// Current 4-bit DAC value (0-15) for a channel. Silent when off.
   pub(super) fn dac(&self, ch: usize) -> u32 {
+    self.dac_at(ch, self.sq_step[ch & 1], self.lfsr)
+  }
+
+  /// [`APU::dac`] with the oscillator positions given: the square duty step
+  /// (used by CH1 and CH2) and the noise LFSR.
+  fn dac_at(&self, ch: usize, sq_step: u8, lfsr: u16) -> u32 {
     if !self.chan_on[ch] {
       return 0;
     }
@@ -12,7 +18,7 @@ impl APU {
         let duty = usize::from((self.regs[Self::idx(nrx1)] >> 6) & 3);
         // Step 0 is the leftmost bit: duty 0 is high only on step 7 (Pan Docs
         // "Square wave" waveforms; SameBoy `duties`).
-        let high = u32::from((Self::DUTY[duty] >> (7 - self.sq_step[ch])) & 1);
+        let high = u32::from((Self::DUTY[duty] >> (7 - sq_step)) & 1);
         high * u32::from(self.env_vol[ch])
       }
       2 => {
@@ -31,7 +37,7 @@ impl APU {
       // and the volume when it is 0 (Pan Docs "Audio Details" "Noise
       // channel (CH4)": the LFSR is shifted right and "bit 0 selects
       // between 0 and the chosen volume").
-      _ => u32::from(self.lfsr & 1 == 0) * u32::from(self.env_vol[3]),
+      _ => u32::from(lfsr & 1 == 0) * u32::from(self.env_vol[3]),
     }
   }
 
@@ -40,7 +46,35 @@ impl APU {
   /// nibble); PCM34 packs ch3 and ch4. Read-only — the bus serves these
   /// in CGB mode so tests can observe the APU's internal state.
   pub(crate) fn pcm(&self, address: u16) -> u8 {
-    let nibble = |ch: usize| (self.dac(ch) & 0x0F) as u8;
+    // The oscillator positions as the pending (not yet synthesised)
+    // T-cycles leave them; nothing else the DAC reads is behind.
+    let pending = self.pending;
+    let square = |ch: usize| {
+      let mut step = self.sq_step[ch];
+      if self.power && self.chan_on[ch] && pending > 0 {
+        let first = self.sq_countdown(ch);
+        if pending >= first {
+          let steps = 1 + (pending - first) / self.square_period(ch);
+          step = ((u32::from(step) + steps) & 7) as u8;
+        }
+      }
+      step
+    };
+    let noise = || {
+      let mut lfsr = self.lfsr;
+      if self.power && self.chan_on[3] {
+        let shifts = (self.noise_m_acc + pending) / self.noise_period();
+        for _ in 0..shifts {
+          lfsr = self.lfsr_shifted(lfsr);
+        }
+      }
+      lfsr
+    };
+    let nibble = |ch: usize| {
+      let sq = if ch < 2 { square(ch) } else { 0 };
+      let lfsr = if ch == 3 { noise() } else { self.lfsr };
+      (self.dac_at(ch, sq, lfsr) & 0x0F) as u8
+    };
     if address == 0xFF76 {
       nibble(0) | (nibble(1) << 4)
     } else {
@@ -83,46 +117,69 @@ impl APU {
     )
   }
 
-  /// Mix `cycles` T-cycles that all share the `gains` from
-  /// [`APU::mix_gains`], then emit a stereo sample if the 44.1 kHz clock
-  /// crossed one. The caller keeps `cycles` within [`APU::cycles_to_emit`],
-  /// so at most one sample falls in the span, on its last cycle.
-  /// Returns whether a sample was emitted.
-  pub(super) fn mix_span(
-    &mut self,
-    (gain_l, gain_r): (u32, u32),
-    cycles: u32,
-  ) -> bool {
-    self.mix_sum_l += gain_l * cycles;
-    self.mix_sum_r += gain_r * cycles;
-    self.mix_count += cycles;
-    self.res_acc += 44_100 * cycles;
-    let mut emitted = false;
-    while self.res_acc >= 4_194_304 {
-      emitted = true;
-      self.res_acc -= 4_194_304;
-      let n = self.mix_count.max(1);
-      let avg_l = self.mix_sum_l / n;
-      let avg_r = self.mix_sum_r / n;
-      self.mix_sum_l = 0;
-      self.mix_sum_r = 0;
-      self.mix_count = 0;
-      // Each `avg` cannot exceed 480 = 4ch × 15 × 8, so this always fits; saturate anyway.
-      let l = i16::try_from(avg_l * 32_767 / 480).unwrap_or(i16::MAX);
-      let r = i16::try_from(avg_r * 32_767 / 480).unwrap_or(i16::MAX);
-      self.samples.push(l);
-      self.samples.push(r);
+  /// Mix `cycles` T-cycles (at most [`MAX_SPAN`]) that all share the `gains`
+  /// from [`APU::mix_gains`], emitting a stereo sample for each time the
+  /// 44.1 kHz clock crosses one inside the span. The first emit averages
+  /// over what the window had already gathered; the next ones are whole
+  /// windows of constant gain, so they equal the gain itself; the tail
+  /// restarts the window.
+  pub(super) fn mix_span(&mut self, (gain_l, gain_r): (u32, u32), cycles: u32) {
+    let acc = self.res_acc + 44_100 * cycles;
+    let emits = acc / 4_194_304;
+    if emits == 0 {
+      self.mix_sum_l += gain_l * cycles;
+      self.mix_sum_r += gain_r * cycles;
+      self.mix_count += cycles;
+      self.res_acc = acc;
+    } else {
+      // The first emit lands `first` cycles in; after the last, the
+      // remainder in `res_acc` counts the cycles since (it is below one
+      // cycle's 44_100 right after an emit).
+      let first = self.cycles_to_emit();
+      let n = (self.mix_count + first).max(1);
+      let avg_l = (self.mix_sum_l + gain_l * first) / n;
+      let avg_r = (self.mix_sum_r + gain_r * first) / n;
+      self.push_frames(avg_l, avg_r, 1);
+      if emits > 1 {
+        self.push_frames(gain_l, gain_r, (emits - 1) as usize);
+      }
+      self.res_acc = acc - emits * 4_194_304;
+      let tail = self.res_acc / 44_100;
+      self.mix_sum_l = gain_l * tail;
+      self.mix_sum_r = gain_r * tail;
+      self.mix_count = tail;
     }
-    // Bound stalled-consumer growth; drop oldest whole frames first. Trim to
-    // half the cap, not to the cap: a trim to the cap would memmove the whole
-    // buffer on every sample once full. Both the cap and its half are even and
-    // pushes/consumes stay paired, so the trim keeps frame alignment.
+    // Bound stalled-consumer growth; drop oldest whole frames first.
+    self.trim_samples();
+  }
+
+  /// Queue `count` identical output frames from per-side averages, trimming
+  /// as a push at a time would.
+  fn push_frames(&mut self, avg_l: u32, avg_r: u32, mut count: usize) {
+    // Each `avg` cannot exceed 480 = 4ch × 15 × 8, so this always fits; saturate anyway.
+    let l = i16::try_from(avg_l * 32_767 / 480).unwrap_or(i16::MAX);
+    let r = i16::try_from(avg_r * 32_767 / 480).unwrap_or(i16::MAX);
+    while count > 0 {
+      // Frames that fit before the cap is passed (one more, then it trims).
+      let room = MAX_PENDING_SAMPLES.saturating_sub(self.samples.len()) / 2 + 1;
+      let now = count.min(room);
+      self
+        .samples
+        .extend(std::iter::repeat_n([l, r], now).flatten());
+      count -= now;
+      self.trim_samples();
+    }
+  }
+
+  /// Trim to half the cap, not to the cap: a trim to the cap would memmove the
+  /// whole buffer on every sample once full. Both the cap and its half are
+  /// even and pushes/consumes stay paired, so the trim keeps frame alignment.
+  fn trim_samples(&mut self) {
     if self.samples.len() > MAX_PENDING_SAMPLES {
       let keep = MAX_PENDING_SAMPLES / 2;
       let excess = self.samples.len() - keep;
       self.samples.drain(..excess);
     }
-    emitted
   }
 
   /// Recompute [`APU::synth_gains`] and [`APU::synth_budget`] from the state.
@@ -133,7 +190,7 @@ impl APU {
       u32::MAX
     };
     self.synth_gains = self.mix_gains();
-    self.synth_budget = timers.saturating_sub(1).min(self.cycles_to_emit());
+    self.synth_budget = timers.saturating_sub(1).min(MAX_SPAN);
     self.synth_valid = true;
   }
 
@@ -167,9 +224,7 @@ impl APU {
         self.advance_timers(cycles);
       }
       self.synth_budget -= cycles;
-      if self.mix_span(self.synth_gains, cycles) {
-        self.synth_valid = false;
-      }
+      self.mix_span(self.synth_gains, cycles);
       return;
     }
     self.synth_valid = false;
@@ -189,15 +244,12 @@ impl APU {
       };
       // Cycles before the next timer event (the event itself is the cycle
       // `timers` counts), capped at the next emit and at what is left.
-      let span = timers
-        .saturating_sub(1)
-        .min(self.cycles_to_emit())
-        .min(remaining);
+      let span = timers.saturating_sub(1).min(MAX_SPAN).min(remaining);
       if span > 0 {
         if self.power {
           self.advance_timers(span);
         }
-        let _ = self.mix_span(gains, span);
+        self.mix_span(gains, span);
         remaining -= span;
       } else {
         if self.power {
@@ -207,7 +259,7 @@ impl APU {
             gains = self.mix_gains();
           }
         }
-        let _ = self.mix_span(gains, 1);
+        self.mix_span(gains, 1);
         remaining -= 1;
       }
     }
@@ -226,7 +278,7 @@ impl APU {
           gains = self.mix_gains();
         }
       }
-      let _ = self.mix_span(gains, 1);
+      self.mix_span(gains, 1);
     }
   }
 
@@ -234,6 +286,7 @@ impl APU {
   /// accumulated since the last call. Frontends call this once per frame
   /// (~735 frames).
   pub fn take_samples(&mut self) -> Vec<i16> {
+    self.flush_synth();
     std::mem::take(&mut self.samples)
   }
 
@@ -241,13 +294,15 @@ impl APU {
   /// Hosts that copy on their own schedule (e.g. a browser worklet feed)
   /// read from here and release with [`APU::consume_samples`]: one host
   /// copy, zero core-side allocation after warmup.
-  pub fn audio_buffer(&self) -> &[i16] {
+  pub fn audio_buffer(&mut self) -> &[i16] {
+    self.flush_synth();
     &self.samples
   }
 
   /// Drop the first `frames` pending stereo frames (saturates at the
   /// buffered amount). Pairs with [`APU::audio_buffer`].
   pub fn consume_samples(&mut self, frames: usize) {
+    self.flush_synth();
     let n = frames.saturating_mul(2).min(self.samples.len());
     self.samples.drain(..n);
   }

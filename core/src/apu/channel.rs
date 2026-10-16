@@ -337,7 +337,6 @@ impl APU {
     if !self.chan_on[3] {
       return false;
     }
-    let nr43 = self.regs[Self::idx(0xFF22)];
     let period = self.noise_period();
     // `period` is in master clocks and `tick` advances one master clock
     // per call, so the accumulator steps by 1 (cf. the square channels).
@@ -345,14 +344,21 @@ impl APU {
     self.noise_m_acc += 1;
     while self.noise_m_acc >= period {
       self.noise_m_acc -= period;
-      let bit = (self.lfsr & 1) ^ ((self.lfsr >> 1) & 1);
-      self.lfsr = (self.lfsr >> 1) | (bit << 14);
-      if nr43 & 0x08 != 0 {
-        // 7-bit mode: feedback also lands in bit 6.
-        self.lfsr = (self.lfsr & !(1 << 6)) | (bit << 6);
-      }
+      self.lfsr = self.lfsr_shifted(self.lfsr);
     }
     self.lfsr & 1 != low_before
+  }
+
+  /// `lfsr` after one noise shift with the current NR43 width.
+  pub(super) fn lfsr_shifted(&self, lfsr: u16) -> u16 {
+    let bit = (lfsr & 1) ^ ((lfsr >> 1) & 1);
+    let shifted = (lfsr >> 1) | (bit << 14);
+    if self.regs[Self::idx(0xFF22)] & 0x08 != 0 {
+      // 7-bit mode: feedback also lands in bit 6.
+      (shifted & !(1 << 6)) | (bit << 6)
+    } else {
+      shifted
+    }
   }
 
   /// T-cycles until the next square duty step or noise LFSR shift, counting
@@ -378,7 +384,7 @@ impl APU {
   }
 
   /// T-cycles until square `ch` steps, counting the cycle as 1.
-  fn sq_countdown(&self, ch: usize) -> u32 {
+  pub(super) fn sq_countdown(&self, ch: usize) -> u32 {
     if self.sq_timer[ch] == 0 {
       self.square_period(ch)
     } else {

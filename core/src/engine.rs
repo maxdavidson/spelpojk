@@ -160,12 +160,12 @@ impl Engine {
   /// Copy out what is needed, then release with
   /// [`Engine::consume_audio`]. Steady-state cost is one host copy and
   /// no core allocation (the APU buffer persists and is bounded).
-  pub fn audio_buffer(&self) -> &[i16] {
+  pub fn audio_buffer(&mut self) -> &[i16] {
     self.apu.audio_buffer()
   }
 
   /// Pending stereo frames (pairs) in [`Engine::audio_buffer`].
-  pub fn audio_frames_available(&self) -> usize {
+  pub fn audio_frames_available(&mut self) -> usize {
     self.apu.audio_buffer().len() / 2
   }
 

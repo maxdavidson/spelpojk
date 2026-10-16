@@ -173,7 +173,7 @@ impl Engine {
 
   /// Pending stereo frames (L,R pairs) not yet consumed.
   #[wasm_bindgen(js_name = audioFramesAvailable)]
-  pub fn audio_frames_available(&self) -> usize {
+  pub fn audio_frames_available(&mut self) -> usize {
     self.inner.audio_frames_available()
   }
 
@@ -182,7 +182,7 @@ impl Engine {
   /// [`Engine::consume_audio`]: the JS side copies once (e.g. into an
   /// `AudioWorklet` ring) with no per-call core allocation.
   #[wasm_bindgen(js_name = copyAudioStereo)]
-  pub fn copy_audio_stereo(&self, out: &mut [i16]) -> usize {
+  pub fn copy_audio_stereo(&mut self, out: &mut [i16]) -> usize {
     let frames = out.len() / 2;
     let buf = self.inner.audio_buffer();
     let n = frames.min(buf.len() / 2);

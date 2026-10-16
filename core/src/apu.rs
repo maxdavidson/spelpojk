@@ -50,12 +50,16 @@ const MAX_LEN: [u16; 4] = [64, 64, 256, 64];
 /// T-cycles per DIV-APU frame-sequencer step (512 Hz).
 const FRAME_STEP_CYCLES: u32 = 8192;
 
+/// Most T-cycles one synthesis span covers: keeps `44_100 * span` within `u32`.
+const MAX_SPAN: u32 = 1 << 15;
+
 /// Ceiling on pending mixed audio (2 s of stereo `i16`): a stalled
 /// consumer cannot grow APU memory without bound. Overflow drops the
 /// oldest frames first (audio-appropriate: glitch, don't balloon).
 const MAX_PENDING_SAMPLES: usize = 2 * 44_100 * 2;
 
 #[allow(clippy::struct_excessive_bools, clippy::upper_case_acronyms)] // Hardware flags; the name is the hardware's.
+#[derive(Clone)]
 pub(crate) struct APU {
   /// NR52 bit 7: APU powered.
   power: bool,
@@ -137,6 +141,13 @@ pub(crate) struct APU {
   /// T-cycles that can be mixed in one step with no timer event inside and
   /// no more than one resampler emit, at the end. Counts down as they run.
   synth_budget: u32,
+  /// T-cycles ticked but not yet synthesised. The oscillators and the mixer
+  /// only affect the rest of the machine through the samples, so they catch
+  /// up in one batch ([`APU::flush_synth`]) rather than per tick: before
+  /// anything changes what they depend on (a frame-sequencer step, a wave
+  /// read, a register write) and before the samples, the CGB PCM readback or
+  /// a snapshot are observed.
+  pending: u32,
 }
 
 impl APU {
@@ -174,6 +185,7 @@ impl APU {
       synth_valid: false,
       synth_gains: (0, 0),
       synth_budget: 0,
+      pending: 0,
     }
   }
 
@@ -259,6 +271,7 @@ impl APU {
       0xFF10..=0xFF3F,
       "APU write out of range: {addr:#06X}"
     );
+    self.flush_synth();
     self.synth_valid = false;
     match addr {
       0xFF26 => {
@@ -464,6 +477,11 @@ impl APU {
   // ============================================================
 
   /// Advance the APU by `cycles` T-cycles.
+  ///
+  /// Everything the CPU can see (the registers, length counters, channel
+  /// status, the wave read window) advances here. The oscillators and mixer
+  /// only accumulate into `pending`, and catch up before something they
+  /// depend on changes.
   pub fn tick(&mut self, cycles: TCycles) {
     let cycles = cycles.0;
     self.t_cycles += u64::from(cycles);
@@ -471,7 +489,8 @@ impl APU {
     // ---- Wave timer (master-clock domain) ----
     // The frame sequencer (DIV-APU) keeps running regardless of power,
     // but wave playback only advances while powered with CH3 active.
-    if self.power && self.chan_on[2] {
+    if self.power && self.chan_on[2] && self.wave_next <= self.t_cycles {
+      self.flush_synth();
       let end = self.master_now();
       while self.wave_next <= end {
         self.synth_valid = false;
@@ -500,18 +519,33 @@ impl APU {
     // set"). None of those events reach the phase here; only an NR52
     // power-on resets it (see the $FF26 write path).
     self.frame_cycles += cycles;
-    while self.frame_cycles >= FRAME_STEP_CYCLES {
-      self.frame_cycles -= FRAME_STEP_CYCLES;
-      if self.power {
-        self.synth_valid = false;
-        let step = self.frame_step;
-        self.clock_frame_step(step);
+    if self.frame_cycles >= FRAME_STEP_CYCLES {
+      // Unpowered, nothing here changes the synthesis, so it only catches
+      // up often enough that `pending` stays far from overflowing.
+      if self.power || self.pending >= MAX_SPAN {
+        self.flush_synth();
       }
-      self.frame_step = (self.frame_step + 1) & 7;
+      while self.frame_cycles >= FRAME_STEP_CYCLES {
+        self.frame_cycles -= FRAME_STEP_CYCLES;
+        if self.power {
+          self.synth_valid = false;
+          let step = self.frame_step;
+          self.clock_frame_step(step);
+        }
+        self.frame_step = (self.frame_step + 1) & 7;
+      }
     }
 
-    // Oscillators + mixer run on the same T-cycles.
-    self.run_synth(cycles);
+    // Oscillators + mixer run on the same T-cycles, later.
+    self.pending += cycles;
+  }
+
+  /// Run the oscillators and mixer over the T-cycles ticked since the last
+  /// catch-up. Nothing they depend on changes inside that span (every
+  /// change calls this first), so one run is the same as one per tick.
+  pub(super) fn flush_synth(&mut self) {
+    let pending = std::mem::take(&mut self.pending);
+    self.run_synth(pending);
   }
 }
 
@@ -527,6 +561,12 @@ impl APU {
   /// Fixed arrays wider than serde's own 32-element impls become boxed
   /// slices here (see [`crate::save_state::fixed`] for the way back).
   pub(crate) fn snapshot(&self) -> ApuSaveState {
+    if self.pending != 0 {
+      // Catch up a copy: the engine snapshots through a shared borrow.
+      let mut caught_up = self.clone();
+      caught_up.flush_synth();
+      return caught_up.snapshot();
+    }
     ApuSaveState {
       power: self.power,
       cgb: self.cgb,
@@ -587,6 +627,11 @@ impl APU {
     if let Some((field, _)) = sizes.iter().find(|(_, same)| !same) {
       return Err(SaveStateError::Invalid { field });
     }
+    if u64::from(state.res_acc) >= 4_194_304 {
+      return Err(SaveStateError::Invalid {
+        field: "apu.res_acc",
+      });
+    }
     if state.frame_step >= 8 {
       return Err(SaveStateError::Invalid {
         field: "apu.frame_step",
@@ -637,6 +682,7 @@ impl APU {
     self.res_acc = state.res_acc;
     self.samples = state.samples;
     self.synth_valid = false;
+    self.pending = 0;
   }
 }
 
