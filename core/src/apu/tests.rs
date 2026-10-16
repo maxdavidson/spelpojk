@@ -74,6 +74,22 @@ fn square_440(bus: &mut Bus) -> Vec<i16> {
   bus.apu().take_samples()
 }
 
+/// The output follows the clock the host runs at: a host that runs the core
+/// 0.46% fast (a 60 fps game on a 59.73 Hz part) still gets 44.1 kHz per second.
+#[test]
+fn output_rate_follows_the_clock_the_host_runs_at() {
+  let mut apu = APU::new(SystemMode::Dmg);
+  apu.write(0xFF26, 0x80); // power on; the DAC emits silence even with no channel
+  apu.set_clock_hz(4_213_440);
+  // One second at that clock: 1028 chunks of 4096 and one of 2752 T-cycles.
+  for _ in 0..1028 {
+    apu.tick(TCycles(4096));
+  }
+  apu.tick(TCycles(2752));
+  let frames = apu.take_samples().len() / 2;
+  assert!((44_098..=44_102).contains(&frames), "frames: {frames}");
+}
+
 /// Tick ~0.1 s in 4096-T chunks.
 fn tick_tenth(bus: &mut Bus) {
   for _ in 0..103 {

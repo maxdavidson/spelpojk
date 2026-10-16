@@ -53,6 +53,13 @@ const FRAME_STEP_CYCLES: u32 = 8192;
 /// Most T-cycles one synthesis span covers: keeps `44_100 * span` within `u32`.
 const MAX_SPAN: u32 = 1 << 15;
 
+/// The T-cycle clock the resampler assumes unless the host sets another: the
+/// hardware's 4.194304 MHz.
+pub const DEFAULT_CLOCK_HZ: u32 = 4_194_304;
+/// The range a host may set the clock to: about 5% either side of the hardware.
+pub const MIN_CLOCK_HZ: u32 = 4_000_000;
+pub const MAX_CLOCK_HZ: u32 = 4_400_000;
+
 /// Ceiling on pending mixed audio (2 s of stereo `i16`): a stalled
 /// consumer cannot grow APU memory without bound. Overflow drops the
 /// oldest frames first (audio-appropriate: glitch, don't balloon).
@@ -125,8 +132,13 @@ pub(crate) struct APU {
   mix_sum_l: u32,
   mix_sum_r: u32,
   mix_count: u32,
-  /// Resample accumulator: `44_100` Hz out of `4_194_304` T-cycles.
+  /// Resample accumulator: `44_100` Hz out of `clock_hz` T-cycles.
   res_acc: u32,
+  /// T-cycles per second the host runs the core at, for the resampler. The
+  /// output stays at 44.1 kHz per second of the host's time, so a host that
+  /// runs faster than the hardware keeps its audio from piling up. Not saved:
+  /// the host sets it again every tick.
+  clock_hz: u32,
   /// Mixed stereo frames (44.1 kHz `i16` L,R interleaved) since the
   /// last drain.
   samples: Vec<i16>,
@@ -181,6 +193,7 @@ impl APU {
       mix_sum_r: 0,
       mix_count: 0,
       res_acc: 0,
+      clock_hz: DEFAULT_CLOCK_HZ,
       samples: Vec::new(),
       synth_valid: false,
       synth_gains: (0, 0),
@@ -482,6 +495,12 @@ impl APU {
   /// status, the wave read window) advances here. The oscillators and mixer
   /// only accumulate into `pending`, and catch up before something they
   /// depend on changes.
+  /// The T-cycles per second the host runs the core at, which the resampler
+  /// divides by, clamped to the range the host may use.
+  pub fn set_clock_hz(&mut self, hz: u32) {
+    self.clock_hz = hz.clamp(MIN_CLOCK_HZ, MAX_CLOCK_HZ);
+  }
+
   pub fn tick(&mut self, cycles: TCycles) {
     let cycles = cycles.0;
     self.t_cycles += u64::from(cycles);
@@ -627,7 +646,7 @@ impl APU {
     if let Some((field, _)) = sizes.iter().find(|(_, same)| !same) {
       return Err(SaveStateError::Invalid { field });
     }
-    if u64::from(state.res_acc) >= 4_194_304 {
+    if u64::from(state.res_acc) >= u64::from(MAX_CLOCK_HZ) {
       return Err(SaveStateError::Invalid {
         field: "apu.res_acc",
       });

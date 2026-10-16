@@ -133,6 +133,13 @@ impl Engine {
   /// emulation, so a frontend that wants more than that calls again rather
   /// than passing a `BigInt` (which the JS side cannot use without conversion
   /// on every call, and it paces the loop once per animation frame).
+  /// Tell the resampler the clock the host runs at, in T-cycles per second
+  /// (see [`Engine::set_audio_clock`]). Clamped to a few percent of the hardware.
+  #[wasm_bindgen(js_name = setAudioClock)]
+  pub fn set_audio_clock(&mut self, hz: u32) {
+    self.inner.set_audio_clock(hz);
+  }
+
   #[wasm_bindgen(js_name = tickCycles)]
   pub fn tick_cycles(&mut self, cycles: u32) -> u32 {
     u32::try_from(self.inner.tick_cycles(u64::from(cycles))).unwrap_or(u32::MAX)

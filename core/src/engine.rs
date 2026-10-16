@@ -143,6 +143,14 @@ impl Engine {
     self.cartridge.set_clock(clock);
   }
 
+  /// Tell the resampler the clock the host runs the core at, in T-cycles per
+  /// second. Audio stays at 44.1 kHz per second of the host's time, so the
+  /// host can speed the game up or slow it down a little without the audio
+  /// buffer filling or draining.
+  pub fn set_audio_clock(&mut self, hz: u32) {
+    self.apu.set_clock_hz(hz);
+  }
+
   pub fn take_serial(&mut self) -> Box<[u8]> {
     let mut out = Vec::new();
     self.serial.take_output_into(&mut out);

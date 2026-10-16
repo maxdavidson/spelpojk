@@ -125,7 +125,7 @@ impl APU {
   /// restarts the window.
   pub(super) fn mix_span(&mut self, (gain_l, gain_r): (u32, u32), cycles: u32) {
     let acc = self.res_acc + 44_100 * cycles;
-    let emits = acc / 4_194_304;
+    let emits = acc / self.clock_hz;
     if emits == 0 {
       self.mix_sum_l += gain_l * cycles;
       self.mix_sum_r += gain_r * cycles;
@@ -143,7 +143,7 @@ impl APU {
       if emits > 1 {
         self.push_frames(gain_l, gain_r, (emits - 1) as usize);
       }
-      self.res_acc = acc - emits * 4_194_304;
+      self.res_acc = acc - emits * self.clock_hz;
       let tail = self.res_acc / 44_100;
       self.mix_sum_l = gain_l * tail;
       self.mix_sum_r = gain_r * tail;
@@ -199,7 +199,7 @@ impl APU {
     // Every emit leaves `res_acc` below the threshold, so this is at least 1.
     // Saturating keeps an out-of-range restored value from wrapping; it then
     // reads 0 and the caller's per-cycle path emits it.
-    4_194_304u32.saturating_sub(self.res_acc).div_ceil(44_100)
+    self.clock_hz.saturating_sub(self.res_acc).div_ceil(44_100)
   }
 
   /// Run oscillators and mixer for `cycles` T-cycles. Gated on power:
