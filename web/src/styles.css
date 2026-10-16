@@ -475,6 +475,8 @@ button {
   inset: 0;
   z-index: 5;
   display: grid;
+  /* One column as wide as the overlay, so long text cannot widen a sheet. */
+  grid-template-columns: minmax(0, 1fr);
   padding: calc(var(--safe-top) + 16px) calc(var(--safe-right) + 16px)
     calc(var(--safe-bottom) + 16px) calc(var(--safe-left) + 16px);
   overflow: auto;
