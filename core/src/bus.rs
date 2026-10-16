@@ -344,9 +344,30 @@ impl Bus<'_> {
     self.mem.write(reg::OAM_DMA, page);
   }
 
+  /// Run the devices through one M-cycle the CPU just spent. Returns the
+  /// master-clock T-cycles it spanned. Double speed halves the master clocks
+  /// an M-cycle spans; the timer and serial run on the CPU clock, which is
+  /// what `cpu_scaled` gives. OAM DMA moves one byte per M-cycle.
+  #[inline(never)]
+  pub(crate) fn tick_devices(&mut self, ppu: &mut crate::ppu::PPU) -> u32 {
+    let speed = self.mem.speed();
+    let t = crate::time::MCycles(1).as_t(speed);
+    self.apu.tick(t);
+    let counter = self.timer.counter();
+    self.timer.tick(t.cpu_scaled(speed), self.mem);
+    self.serial.tick(t.cpu_scaled(speed), counter, self.mem);
+    ppu.tick(t, self.mem);
+    self.oam_dma_tick();
+    t.0
+  }
+
   /// Copy the next byte of a running OAM DMA transfer. Its source is read
   /// with `read_device`, which the transfer's own bus lockout does not apply to.
+  #[inline]
   pub(crate) fn oam_dma_tick(&mut self) {
+    if !self.mem.oam_dma_running() {
+      return;
+    }
     if let Some((source, index)) = self.mem.oam_dma_next() {
       // A CPU write on the source bus replaces the source byte. WRAM drives
       // the bus at the same time, and the two AND together (Gambatte oamdma

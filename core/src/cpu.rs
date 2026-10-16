@@ -72,8 +72,6 @@ pub struct CPU {
   locked: bool,
   /// M-cycles left in the HALT that follows a speed switch.
   switch_halt: u32,
-  /// An instruction part-way through its micro-op table, between M-cycles.
-  in_flight: Option<step::InFlight>,
   /// Count of magic breakpoints executed. `ld b,b` is a no-op real code
   /// never emits, so Mooneye's test suite uses it to signal "the test is
   /// over, read the registers". Counting it here keeps the core free of
@@ -270,7 +268,6 @@ impl CPU {
       halt_bug: false,
       locked: false,
       switch_halt: 0,
-      in_flight: None,
       magic: 0,
     }
   }
@@ -404,7 +401,6 @@ impl CPU {
   /// becomes its raw bits and every other field is copied verbatim.
   pub(crate) fn snapshot(&self) -> CpuSaveState {
     // Saves happen at instruction boundaries only (phase 3 keeps them there).
-    debug_assert!(self.in_flight.is_none(), "snapshot taken mid-instruction");
     CpuSaveState {
       a: self.a,
       f: self.f.bits(),
@@ -430,7 +426,6 @@ impl CPU {
   /// breakpoint counter) is restored too, so a state taken mid-suite keeps
   /// counting from where it was.
   pub(crate) fn restore(&mut self, state: &CpuSaveState) {
-    self.in_flight = None;
     self.a = state.a;
     self.f = Flags::from_bits_truncate(state.f);
     self.b = state.b;

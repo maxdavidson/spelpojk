@@ -159,6 +159,7 @@ impl Timer {
     }
   }
 
+  #[inline]
   pub fn tick(&mut self, cycles: TCycles, mem: &mut Memory) {
     // Idle fast path: with no overflow in flight, the falling edges of the
     // selected bit in the span are a count of multiples of its period

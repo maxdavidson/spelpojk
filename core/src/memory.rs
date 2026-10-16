@@ -514,6 +514,12 @@ impl Memory {
     self.oam_dma.last = byte;
   }
 
+  /// Whether an OAM DMA transfer is running (even if still in its start delay).
+  #[inline]
+  pub(crate) fn oam_dma_running(&self) -> bool {
+    self.oam_dma.active
+  }
+
   /// The next byte of the transfer: its source address and its OAM index.
   /// Advances the transfer, which ends after 160 bytes.
   pub(crate) fn oam_dma_next(&mut self) -> Option<(u16, usize)> {

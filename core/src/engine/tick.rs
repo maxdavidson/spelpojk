@@ -36,30 +36,12 @@ fn run_instruction(
   if stall > 0 {
     return (m_total, t_total);
   }
-  loop {
-    let (m, done) = cpu
-      .step_mcycle(&mut Bus::new(joypad, apu, timer, serial, cartridge, mem));
-    if m > 0 {
-      // Double speed halves the master clocks an M-cycle spans. The timer
-      // and serial run on the CPU clock, which is what `cpu_scaled` gives.
-      let speed = mem.speed();
-      let t = MCycles(m).as_t(speed);
-      apu.tick(t);
-      let counter = timer.counter();
-      timer.tick(t.cpu_scaled(speed), mem);
-      serial.tick(t.cpu_scaled(speed), counter, mem);
-      ppu.tick(t, mem);
-      // OAM DMA moves one byte per M-cycle, through the bus for its source.
-      for _ in 0..m {
-        Bus::new(joypad, apu, timer, serial, cartridge, mem).oam_dma_tick();
-      }
-      m_total += m;
-      t_total += t.0;
-    }
-    if done {
-      return (m_total, t_total);
-    }
-  }
+  let mut bus = Bus::new(joypad, apu, timer, serial, cartridge, mem);
+  cpu.step_with(&mut bus, |bus| {
+    t_total += bus.tick_devices(ppu);
+    m_total += 1;
+  });
+  (m_total, t_total)
 }
 
 impl Engine {

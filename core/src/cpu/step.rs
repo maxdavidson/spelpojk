@@ -68,10 +68,9 @@ fn costs_mcycle(micro: MicroOp) -> bool {
   )
 }
 
-/// An instruction part-way through its table. `step_mcycle` leaves one of these
-/// between M-cycles.
+/// An instruction part-way through its table, held in `step_with`.
 #[derive(Clone, Copy)]
-pub(crate) struct InFlight {
+struct InFlight {
   op: u8,
   cb: Option<u8>,
   ops: &'static [MicroOp],
@@ -116,34 +115,30 @@ fn table_frame(ops: &'static [MicroOp], dispatching: bool) -> InFlight {
 
 impl CPU {
   /// Run one instruction to its end, and return its M-cycles. The engine runs
-  /// `step_mcycle`; this is for the oracle tests.
+  /// `step_with`; this is for the oracle tests.
   #[allow(dead_code)]
   pub(crate) fn step(&mut self, bus: &mut Bus) -> MCycles {
     let mut total = 0;
-    loop {
-      let (m, done) = self.step_mcycle(bus);
-      total += m;
-      if done {
-        return MCycles(total);
-      }
-    }
+    self.step_with(bus, |_| total += 1);
+    MCycles(total)
   }
 
-  /// Run the instruction up to its next M-cycle, or to its end. Returns the
-  /// M-cycles this call spent, and whether the instruction is finished.
-  ///
-  /// A call spends one M-cycle, and runs the zero-cost micro-ops after it.
-  /// The one exception is a legacy instruction (halt, the halt bug, or
-  /// interrupt dispatch), which `tick` runs whole, so it spends all its
-  /// M-cycles at once.
-  pub(crate) fn step_mcycle(&mut self, bus: &mut Bus) -> (u32, bool) {
-    let (mut f, mut spent) = match self.in_flight.take() {
-      Some(f) => (f, 0),
-      None => match self.start(bus) {
-        Start::Idle => return (1, true),
-        Start::Wake => (table_frame(WAKE, false), 0),
-        Start::Fetch => (self.fetch(bus), 1),
-      },
+  /// Run one instruction to its end. `tick` is called once per M-cycle the
+  /// instruction spends, after the M-cycle's bus access and before the next
+  /// one's: the engine runs the devices there. The instruction state lives in
+  /// locals for the whole instruction.
+  pub(crate) fn step_with<F: FnMut(&mut Bus)>(
+    &mut self,
+    bus: &mut Bus,
+    mut tick: F,
+  ) {
+    let (mut f, mut spent) = match self.start(bus) {
+      Start::Idle => {
+        tick(bus);
+        return;
+      }
+      Start::Wake => (table_frame(WAKE, false), 0),
+      Start::Fetch => (self.fetch(bus), 1),
     };
 
     loop {
@@ -159,12 +154,15 @@ impl CPU {
           f = table_frame(DISPATCH, true);
           continue;
         }
-        return (spent, true);
+        if spent > 0 {
+          tick(bus);
+        }
+        return;
       }
       let micro = f.ops[f.idx];
       if costs_mcycle(micro) && spent > 0 {
-        self.in_flight = Some(f);
-        return (spent, false);
+        tick(bus);
+        spent = 0;
       }
       f.idx += 1;
       if costs_mcycle(micro) {
