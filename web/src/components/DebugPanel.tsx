@@ -1,0 +1,157 @@
+/**
+ * The debug view: the frame pacing, the audio clock and the audio ring, live.
+ * It sits over the top of the picture, and is shown from a tap on the frame rate.
+ */
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { RING_FRAMES, RING_PREBUFFER_FRAMES } from "../audio/constants";
+import type { DebugStats } from "../emulator/debugStats";
+import { getStats, subscribeStats } from "../emulator/debugStore";
+
+const SPARK_WIDTH = 120;
+const SPARK_HEIGHT = 26;
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="debug-row">
+      <span>{label}</span>
+      <span>{children}</span>
+    </div>
+  );
+}
+
+/** A graph of the recent values, scaled to their own range. */
+function Spark({
+  label,
+  values,
+}: {
+  label: string;
+  values: readonly number[];
+}) {
+  let points = "";
+  if (values.length > 1) {
+    const low = Math.min(...values);
+    const span = Math.max(...values) - low || 1;
+    points = values
+      .map((value, i) => {
+        const x = (i * SPARK_WIDTH) / (values.length - 1);
+        const y =
+          SPARK_HEIGHT - 2 - ((value - low) / span) * (SPARK_HEIGHT - 4);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(" ");
+  }
+  return (
+    <div className="debug-spark-row">
+      <span>{label}</span>
+      <svg
+        className="debug-spark"
+        viewBox={`0 0 ${SPARK_WIDTH} ${SPARK_HEIGHT}`}
+        preserveAspectRatio="none"
+      >
+        <polyline points={points} />
+      </svg>
+    </div>
+  );
+}
+
+/**
+ * The page's own animation-frame rate, measured on the main thread, to set
+ * against the worker's: if the two vary together, the display is the cause.
+ */
+function usePageRefresh(): number {
+  const [hz, setHz] = useState(0);
+  useEffect(() => {
+    const samples: number[] = [];
+    let last = 0;
+    let frame = 0;
+    let alive = true;
+    const loop = (time: number) => {
+      if (!alive) {
+        return;
+      }
+      if (last > 0 && time > last) {
+        samples.push(time - last);
+        if (samples.length > 60) {
+          samples.shift();
+        }
+      }
+      last = time;
+      if (samples.length >= 60 && samples.length % 15 === 0) {
+        const sorted = [...samples].sort((a, b) => a - b);
+        setHz(1000 / (sorted[30] ?? 16.7));
+      }
+      frame = requestAnimationFrame(loop);
+    };
+    frame = requestAnimationFrame(loop);
+    return () => {
+      alive = false;
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  return hz;
+}
+
+function Rows({ s }: { s: DebugStats }) {
+  const pageHz = usePageRefresh();
+  const locked = s.ticksPerFrame > 0;
+  return (
+    <>
+      <Row label="refresh">
+        worker {s.refreshHz > 0 ? `${s.refreshHz.toFixed(2)} Hz` : "—"} · page{" "}
+        {pageHz > 0 ? `${pageHz.toFixed(2)} Hz` : "—"}
+      </Row>
+      <Row label="driver">
+        {s.driver === "timer" ? "timer (frames slow)" : "page frames"}
+      </Row>
+      <Row label="lock">
+        {locked ? `${s.ticksPerFrame} tick/frame` : "wall clock"}
+      </Row>
+      <Row label="frames">
+        {s.framesPerSecond.toFixed(2)}/s · longest hold {s.longestHoldTicks}{" "}
+        ticks
+      </Row>
+      <Row label="tick">
+        {s.tickMs.toFixed(2)} ms · spread {s.tickSpreadMs.toFixed(2)} ms
+      </Row>
+      <Row label="delivery">
+        {s.deliveryMs.toFixed(2)} ms median · worst {s.deliveryMaxMs.toFixed(2)}{" "}
+        ms
+      </Row>
+      <Row label="clock">
+        {Math.round(s.clockHz)} Hz · due {Math.round(s.cyclesPerSecond)}
+      </Row>
+      <Row label="trim">
+        {(s.trim * 100).toFixed(3)} % · rate control{" "}
+        {s.rateControlOn ? "on" : "off"}
+      </Row>
+      <Row label="ring">
+        {s.fill} of {RING_FRAMES} · {s.fillMin}–{s.fillMax} · target{" "}
+        {RING_PREBUFFER_FRAMES}
+      </Row>
+      <Row label="audio">
+        underruns {s.underrunBlocks} · silent {s.silentFrames} · dropped{" "}
+        {s.overflowFrames}
+      </Row>
+      <Row label="tick run">
+        owed {s.owed} · ran {s.advanced}
+      </Row>
+      <Spark label="fill" values={s.series.fill} />
+      <Spark label="trim" values={s.series.trim} />
+      <Spark label="tick" values={s.series.tick} />
+    </>
+  );
+}
+
+export function DebugPanel() {
+  const stats = useSyncExternalStore(subscribeStats, getStats);
+  return (
+    <div className="debug-panel" aria-label="Debug view">
+      {stats === null ? "Waiting for the emulator…" : <Rows s={stats} />}
+    </div>
+  );
+}

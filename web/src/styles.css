@@ -902,3 +902,66 @@ p.empty {
   font-size: 14px;
   white-space: pre-wrap;
 }
+
+/* ---------------- debug view ---------------- */
+
+/* The frame rate is a button now, so it looks as it did as text. */
+.fps {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+/* Over the top of the picture. Taps pass through, so it never blocks the game. */
+.debug-panel {
+  position: absolute;
+  z-index: 4;
+  top: calc(var(--edge-top) + 56px);
+  left: var(--edge-left);
+  right: var(--edge-right);
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.78);
+  color: var(--text);
+  font:
+    11px/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  pointer-events: none;
+}
+
+.debug-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.debug-row > span:first-child,
+.debug-spark-row > span:first-child {
+  color: var(--muted);
+}
+
+.debug-spark-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.debug-spark-row > span:first-child {
+  width: 30px;
+}
+
+.debug-spark {
+  flex: 1;
+  height: 26px;
+}
+
+.debug-spark polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}

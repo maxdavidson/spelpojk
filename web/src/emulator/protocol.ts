@@ -7,6 +7,7 @@
  * be matched; everything else is fire-and-forget.
  */
 import type { ButtonMask } from "./buttons";
+import type { DebugStats } from "./debugStats";
 
 /**
  * How audio samples get from the worker to the speaker. Chosen by the page,
@@ -36,9 +37,12 @@ export type HostMessage =
       battery: Uint8Array | null;
     }
   | { type: "start" }
+  /** One display tick, stamped by the page's animation frame. */
+  | { type: "tick"; time: number; sent: number; driver: "frame" | "timer" }
   | { type: "pause" }
   | { type: "mask"; mask: ButtonMask }
   | { type: "blend"; weights: number[] }
+  | { type: "rateControl"; on: boolean }
   | { type: "snapshot"; id: number }
   | { type: "restore"; id: number; state: Uint8Array }
   | { type: "dispose" };
@@ -46,6 +50,7 @@ export type HostMessage =
 /** Worker to page. */
 export type WorkerMessage =
   | { type: "loaded"; id: number }
+  | { type: "stats"; stats: DebugStats }
   /**
    * The battery RAM, the save state and the picture at one instant, so the
    * three always belong together.

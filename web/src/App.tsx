@@ -27,6 +27,7 @@ import { AudioController, type AudioState } from "./emulator/audio";
 import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
 import { BLEND_MODES } from "./emulator/blend";
+import { publishStats } from "./emulator/debugStore";
 import { InputManager } from "./emulator/input";
 import { Rumble } from "./haptics";
 import {
@@ -41,6 +42,7 @@ import { formatClock } from "./components/format";
 import { RomPicker } from "./components/RomPicker";
 import { Screen } from "./components/Screen";
 import { MenuIcon, SpeakerIcon } from "./components/icons";
+import { DebugPanel } from "./components/DebugPanel";
 import { TouchControls } from "./components/TouchControls";
 import { useFullscreen } from "./components/useFullscreen";
 
@@ -113,8 +115,19 @@ export function App() {
   const [rumble] = useState(() => new Rumble());
   // The frame blend mode, for the pause sheet. A ref too, since a new emulator
   // reads it.
+  // The debug view, shown from a tap on the frame rate.
+  const [debugOn, setDebugOn] = useState(false);
   const [blendMode, setBlendMode] = useState(0);
   const blendRef = useRef(0);
+  // The audio rate control, for the pause sheet's A/B test. On by default.
+  const [rateOn, setRateOn] = useState(true);
+  const rateRef = useRef(true);
+  const toggleRate = useCallback(() => {
+    const on = !rateRef.current;
+    rateRef.current = on;
+    setRateOn(on);
+    hostRef.current?.setRateControl(on);
+  }, []);
   const cycleBlend = useCallback(() => {
     const next = (blendRef.current + 1) % BLEND_MODES.length;
     blendRef.current = next;
@@ -217,9 +230,11 @@ export function App() {
             },
             onAudio: (samples) => audio.feed(samples),
             onRumble: (on) => rumble.set(on),
+            onStats: (stats) => publishStats(stats),
           });
           hostRef.current = host;
           host.setBlend(BLEND_MODES[blendRef.current]?.weights ?? [1]);
+          host.setRateControl(rateRef.current);
         }
 
         // Boot the ROM with its battery, then resume the save state if there is
@@ -523,9 +538,18 @@ export function App() {
                 </button>
               )}
               {status === "running" && fps > 0 && (
-                <span className="fps" aria-label="Frame rate">
+                <button
+                  className="fps"
+                  aria-label="Frame rate: tap for the debug view"
+                  onClick={() => setDebugOn((on) => !on)}
+                >
                   {fps} fps
-                </span>
+                </button>
+              )}
+              {status === "running" && (
+                <button className="chip" onClick={toggleRate}>
+                  Rate {rateOn ? "on" : "off"}
+                </button>
               )}
               <button
                 className="icon-button"
@@ -537,6 +561,7 @@ export function App() {
             </div>
           </header>
           <TouchControls onPress={onPress} input={input} />
+          {debugOn && <DebugPanel />}
         </>
       )}
       {!title && (

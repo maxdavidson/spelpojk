@@ -6,16 +6,18 @@
  *
  * Pacing is the wall-clock time that has elapsed (see `pacing.ts`). The core runs
  * on a short timer, so its samples reach the ring as they are made, and frames
- * are presented on animation frames, which `requestAnimationFrame` drives in
- * dedicated workers.
+ * are presented once per tick. The page's animation frames send the ticks, since
+ * a dedicated worker's own frames ran slow on iOS.
  */
 import initWasm, { Engine } from "spelpojk-wasm";
 import { AudioRing } from "../audio/ring";
-import { RING_FRAMES } from "../audio/constants";
+import { RING_FRAMES, RING_PREBUFFER_FRAMES } from "../audio/constants";
+import { RateControl } from "../audio/rateControl";
 import type { ButtonMask } from "./buttons";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
 import { FrameRenderer } from "./frameRenderer";
 import { Pacer } from "./pacing";
+import { StatsCollector } from "./debugStats";
 import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
 
 /**
@@ -26,8 +28,6 @@ import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
 interface WorkerScope {
   postMessage(message: WorkerMessage, transfer?: Transferable[]): void;
   onmessage: ((event: MessageEvent<HostMessage>) => void) | null;
-  requestAnimationFrame(callback: (time: number) => void): number;
-  cancelAnimationFrame(id: number): void;
 }
 const scope = self as unknown as WorkerScope;
 
@@ -42,12 +42,25 @@ let port: MessagePort | null = null;
 /** No worklet on the page: samples are posted to it instead. */
 let pageAudio = false;
 const pacer = new Pacer();
+/** Holds the audio ring near its prebuffer by trimming the resampler's clock. */
+let rateControl = new RateControl(RING_PREBUFFER_FRAMES);
+/** Whether the rate control trims the clock; off gives the untrimmed clock. */
+let rateControlOn = true;
+/** The clock the resampler was last given, for the debug view. */
+let clockHz = 0;
+/** What drives the ticks: the page's frames, or its timer when they run slow. */
+let tickDriver: "frame" | "timer" = "frame";
+/** Gathers the tick samples for the debug view. */
+const statsCollector = new StatsCollector();
+/** How often the debug view's stats are sent, in milliseconds. */
+const REPORT_MS = 250;
+let lastTickTime = 0;
+let nextReportAt = 0;
 const pixels = new Uint16Array(SCREEN_WIDTH * SCREEN_HEIGHT);
 /** Scratch for the core's samples: at most one ring's worth per call. */
 const samplesI16 = new Int16Array(RING_FRAMES * 2);
 const samplesF32 = new Float32Array(RING_FRAMES * 2);
 let running = false;
-let frameRequest = 0;
 /** The last frame count presented, so a frame is presented once. */
 let presentedFrames = 0;
 
@@ -122,36 +135,75 @@ function pumpAudio(): void {
  * is then exactly the one due at that tick, not one finished somewhere between
  * two ticks, so the picture keeps the display's rhythm.
  */
-function tick(time: number): void {
+function tick(time: number, delivery: number): void {
   if (!engine) {
     return;
   }
+  const interval = lastTickTime === 0 ? 0 : time - lastTickTime;
+  lastTickTime = time;
   const owed = pacer.owed(time);
+  const fill = ring?.available() ?? 0;
+  let trim = 0;
+  let advanced = 0;
   if (owed > 0) {
-    engine.tickCycles(owed);
+    // The resampler is told the clock the core runs at, so the audio keeps its
+    // rate per second of the host's time. The ring trims that by a fraction of
+    // a percent, enough to hold its fill whatever the audio device's clock does.
+    trim = ring && rateControlOn ? rateControl.update(fill) : 0;
+    clockHz = pacer.cyclesPerSecond / (1 + trim);
+    engine.setAudioClock(clockHz);
+    advanced = engine.tickCycles(owed);
+    pacer.ran(owed, advanced);
     pumpAudio();
   }
-  frame();
+  const presented = frame();
+  statsCollector.record({
+    interval,
+    delivery,
+    fill,
+    trim,
+    presented,
+    owed,
+    advanced,
+    clockHz,
+    rateControlOn,
+  });
+  if (time >= nextReportAt) {
+    nextReportAt = time + REPORT_MS;
+    post({
+      type: "stats",
+      stats: statsCollector.report(
+        time,
+        {
+          refreshHz: pacer.refreshHz,
+          ticksPerFrame: pacer.ticksPerFrame,
+          cyclesPerSecond: pacer.cyclesPerSecond,
+          driver: tickDriver,
+        },
+        ring?.diagnostics() ?? {
+          underrunBlocks: 0,
+          silentFrames: 0,
+          overflowFrames: 0,
+        },
+      ),
+    });
+  }
 }
 
 /** Present a frame once, when it completes, at the display's rate. */
-function frame(): void {
+/** Returns whether a new frame was presented. */
+function frame(): boolean {
   if (!engine) {
-    return;
+    return false;
   }
   const frames = engine.framesCompleted();
   if (frames !== presentedFrames) {
     presentedFrames = frames;
     present();
     postState();
+    return true;
   }
-}
-
-function loop(time: number): void {
-  tick(time);
-  if (running) {
-    frameRequest = scope.requestAnimationFrame(loop);
-  }
+  return false;
 }
 
 function start(): void {
@@ -159,16 +211,14 @@ function start(): void {
     return;
   }
   running = true;
+  lastTickTime = 0;
+  nextReportAt = 0;
   pacer.reset();
-  frameRequest = scope.requestAnimationFrame(loop);
+  rateControl = new RateControl(RING_PREBUFFER_FRAMES);
 }
 
 function pause(): void {
   running = false;
-  if (frameRequest !== 0) {
-    scope.cancelAnimationFrame(frameRequest);
-  }
-  frameRequest = 0;
 }
 
 function setMask(mask: ButtonMask): void {
@@ -267,12 +317,28 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
     case "start":
       start();
       break;
+    case "tick":
+      if (running) {
+        // How long the tick's message took to arrive, on the epoch clock both sides share.
+        const delivery =
+          performance.timeOrigin + performance.now() - message.sent;
+        tickDriver = message.driver;
+        tick(message.time, delivery);
+      }
+      break;
     case "pause":
       pause();
       postState();
       break;
     case "mask":
       setMask(message.mask);
+      break;
+    case "rateControl":
+      // Turning it on starts from a clean average, not from an old one.
+      if (message.on && !rateControlOn) {
+        rateControl = new RateControl(RING_PREBUFFER_FRAMES);
+      }
+      rateControlOn = message.on;
       break;
     case "blend":
       blendWeights = message.weights;

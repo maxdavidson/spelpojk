@@ -44,6 +44,19 @@ export class AudioRing {
     this.#data = new Float32Array(buffer, HEADER_WORDS * 4, RING_FRAMES * 2);
   }
 
+  /** Counters the worklet and the writer keep, for the debug view. */
+  diagnostics(): {
+    underrunBlocks: number;
+    silentFrames: number;
+    overflowFrames: number;
+  } {
+    return {
+      underrunBlocks: Atomics.load(this.#head, UNDERRUN_BLOCKS),
+      silentFrames: Atomics.load(this.#head, SILENT_FRAMES),
+      overflowFrames: Atomics.load(this.#head, OVERFLOW_FRAMES),
+    };
+  }
+
   /** Frames queued and not yet read. */
   available(): number {
     return (

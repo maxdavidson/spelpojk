@@ -11,6 +11,16 @@
  * or a sample.
  */
 import type { ButtonMask } from "./buttons";
+import type { DebugStats } from "./debugStats";
+
+/** The timer's period when it drives the ticks, in milliseconds. */
+const TIMER_TICK_MS = 4;
+/** Frames slower than this (under 40 Hz) hand the ticks to the timer... */
+const SLOW_FRAME_MS = 25;
+/** ...which hands them back once the frames run at 50 Hz or better. */
+const FAST_FRAME_MS = 20;
+/** How many recent frames judge the frame rate. */
+const FRAME_SAMPLES = 30;
 import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
 
 export type EmulatorStatus = "idle" | "running" | "paused" | "error";
@@ -31,6 +41,8 @@ export interface EmulatorHandlers {
   onError(message: string): void;
   /** Samples for the `page` audio route. The other routes never call it. */
   onAudio(samples: Float32Array): void;
+  /** The debug view's stats, a few times a second while the game runs. */
+  onStats(stats: DebugStats): void;
   /**
    * The cartridge's rumble motor, once per state message while the game runs.
    * Cartridges without a motor always report false.
@@ -55,6 +67,14 @@ export class Emulator {
   }[] = [];
   readonly #pending = new Map<number, Pending>();
   #nextId = 1;
+  /** The page's animation-frame request that drives the ticks, or 0. */
+  #frameRequest = 0;
+  /** The timer that drives the ticks when the page's frames run slow, or 0. */
+  #timer = 0;
+  /** Whether the page's frames are too slow to drive the ticks. */
+  #slow = false;
+  readonly #frameGaps: number[] = [];
+  #lastFrame = 0;
   #framesValue = 0;
   #statusValue: EmulatorStatus = "idle";
 
@@ -134,9 +154,18 @@ export class Emulator {
   start(): void {
     this.#statusValue = "running";
     this.#send({ type: "start" });
+    this.#frameGaps.length = 0;
+    this.#lastFrame = 0;
+    if (this.#frameRequest === 0) {
+      this.#frameRequest = requestAnimationFrame(this.#onFrame);
+    }
+    if (this.#timer === 0) {
+      this.#timer = setInterval(this.#onTimer, TIMER_TICK_MS);
+    }
   }
 
   pause(): void {
+    this.#stopTicks();
     if (this.#statusValue !== "error") {
       this.#statusValue = "paused";
     }
@@ -149,12 +178,18 @@ export class Emulator {
   }
 
   /** Mix each frame with the ones before it by these weights, newest first. */
+  /** Whether the audio clock is trimmed to hold the ring's fill. */
+  setRateControl(on: boolean): void {
+    this.#send({ type: "rateControl", on });
+  }
+
   setBlend(weights: readonly number[]): void {
     this.#send({ type: "blend", weights: [...weights] });
   }
 
   /** Stop the worker's game and release it. */
   dispose(): void {
+    this.#stopTicks();
     this.#send({ type: "dispose" });
     this.#worker.terminate();
     for (const request of this.#pending.values()) {
@@ -171,6 +206,68 @@ export class Emulator {
   /** Emulated frames completed, as of the last state message. */
   get frameCount(): number {
     return this.#framesValue;
+  }
+
+  /**
+   * The page's animation frames drive the core, not the worker's own: the worker's
+   * frames ran a little slow on iOS (57 to 58 Hz) while the page's held 60 or 120.
+   * In Low Power Mode the page's frames drop to about 24 Hz, too slow to carry
+   * the audio, so a timer takes over the ticks until the frames speed up again.
+   */
+  readonly #onFrame = (time: number): void => {
+    this.#noteFrame(time);
+    if (!this.#slow) {
+      this.#tick(time);
+    }
+    this.#frameRequest = requestAnimationFrame(this.#onFrame);
+  };
+
+  readonly #onTimer = (): void => {
+    if (this.#slow) {
+      this.#tick(performance.now());
+    }
+  };
+
+  #tick(time: number): void {
+    // `sent` is on the epoch clock, so the worker can tell how long the message took.
+    this.#send({
+      type: "tick",
+      time,
+      sent: performance.timeOrigin + performance.now(),
+      driver: this.#slow ? "timer" : "frame",
+    });
+  }
+
+  /** Judge the frame rate from recent frames: slow ones hand the ticks to the timer. */
+  #noteFrame(time: number): void {
+    if (this.#lastFrame > 0) {
+      this.#frameGaps.push(time - this.#lastFrame);
+      if (this.#frameGaps.length > FRAME_SAMPLES) {
+        this.#frameGaps.shift();
+      }
+    }
+    this.#lastFrame = time;
+    if (this.#frameGaps.length < FRAME_SAMPLES) {
+      return;
+    }
+    const sorted = [...this.#frameGaps].sort((a, b) => a - b);
+    const median = sorted[sorted.length >> 1] ?? 0;
+    if (median > SLOW_FRAME_MS) {
+      this.#slow = true;
+    } else if (median < FAST_FRAME_MS) {
+      this.#slow = false;
+    }
+  }
+
+  #stopTicks(): void {
+    if (this.#frameRequest !== 0) {
+      cancelAnimationFrame(this.#frameRequest);
+    }
+    this.#frameRequest = 0;
+    if (this.#timer !== 0) {
+      clearInterval(this.#timer);
+    }
+    this.#timer = 0;
   }
 
   #send(message: HostMessage, transfer: Transferable[] = []): void {
@@ -212,6 +309,9 @@ export class Emulator {
         return;
       case "audio":
         this.#handlers.onAudio(message.samples);
+        return;
+      case "stats":
+        this.#handlers.onStats(message.stats);
         return;
       case "loaded":
       case "restored":
