@@ -18,12 +18,21 @@ export const SAMPLE_RATE = 44_100;
 export const RING_FRAMES = 8192;
 
 /**
- * Frames the worklet waits for before it starts, on the SharedArrayBuffer ring:
- * 1024 is about 23 ms. The producer runs in real time, so the fill level stays
- * near this value, and it is the audio latency. The ring never waits on the
- * page, so a stall elsewhere does not reach this path.
+ * How often the worker runs the core and hands its samples to the ring, in
+ * milliseconds. The samples a press produces wait in the ring for the fill level
+ * ahead of them, so this interval sets how much audio is queued: a 4 ms pump
+ * queues about 4 ms more than the prebuffer, where a per-frame pump queued
+ * about 17 ms more.
  */
-export const RING_PREBUFFER_FRAMES = 1024;
+export const AUDIO_PUMP_MS = 4;
+
+/**
+ * Frames the worklet waits for before it starts, on the SharedArrayBuffer ring:
+ * 512 is about 12 ms. It has to cover the worst gap between two pumps, so it is
+ * the audio latency's floor and the margin against underruns. The ring never
+ * waits on the page, so a stall elsewhere does not reach this path.
+ */
+export const RING_PREBUFFER_FRAMES = 512;
 
 /**
  * The same, on the MessagePort fallback. Port messages go through the browser's

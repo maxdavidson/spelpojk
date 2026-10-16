@@ -4,13 +4,14 @@
  * requests, so a busy main thread (React rendering, layout, a long task) cannot
  * stall the game or its sound.
  *
- * Pacing is the same as it was on the page: each animation frame, run the
- * wall-clock time that has elapsed (see `pacing.ts`). `requestAnimationFrame`
- * exists in dedicated workers, so the loop is driven the same way.
+ * Pacing is the wall-clock time that has elapsed (see `pacing.ts`). The core runs
+ * on a short timer, so its samples reach the ring as they are made, and frames
+ * are presented on animation frames, which `requestAnimationFrame` drives in
+ * dedicated workers.
  */
 import initWasm, { Engine } from "spelpojk-wasm";
 import { AudioRing } from "../audio/ring";
-import { RING_FRAMES } from "../audio/constants";
+import { AUDIO_PUMP_MS, RING_FRAMES } from "../audio/constants";
 import type { ButtonMask } from "./buttons";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
 import { FrameRenderer } from "./frameRenderer";
@@ -45,7 +46,9 @@ const samplesI16 = new Int16Array(RING_FRAMES * 2);
 const samplesF32 = new Float32Array(RING_FRAMES * 2);
 let running = false;
 let frameRequest = 0;
-/** The last frame count presented, so a tick presents each frame once. */
+/** The timer that runs the core and pumps the audio. */
+let advanceTimer = 0;
+/** The last frame count presented, so a frame is presented once. */
 let presentedFrames = 0;
 
 function post(message: WorkerMessage, transfer: Transferable[] = []): void {
@@ -114,14 +117,26 @@ function pumpAudio(): void {
   }
 }
 
-function tick(now: number): void {
+/**
+ * Run the core for the time that has elapsed, and pump its samples out. This
+ * runs on a timer, not per animation frame: a frame's worth of samples queued
+ * behind the ring would be heard a frame late, after the picture.
+ */
+function advance(): void {
   if (!engine) {
     return;
   }
-  const owed = pacer.owed(now);
+  const owed = pacer.owed(performance.now());
   if (owed > 0) {
     engine.tickCycles(owed);
     pumpAudio();
+  }
+}
+
+/** Present a frame once, when it completes, at the display's rate. */
+function frame(): void {
+  if (!engine) {
+    return;
   }
   const frames = engine.framesCompleted();
   if (frames !== presentedFrames) {
@@ -131,8 +146,8 @@ function tick(now: number): void {
   }
 }
 
-function loop(now: number): void {
-  tick(now);
+function loop(): void {
+  frame();
   if (running) {
     frameRequest = scope.requestAnimationFrame(loop);
   }
@@ -145,6 +160,7 @@ function start(): void {
   running = true;
   pacer.reset();
   frameRequest = scope.requestAnimationFrame(loop);
+  advanceTimer = setInterval(advance, AUDIO_PUMP_MS);
 }
 
 function pause(): void {
@@ -153,6 +169,8 @@ function pause(): void {
     scope.cancelAnimationFrame(frameRequest);
   }
   frameRequest = 0;
+  clearInterval(advanceTimer);
+  advanceTimer = 0;
 }
 
 function setMask(mask: ButtonMask): void {
