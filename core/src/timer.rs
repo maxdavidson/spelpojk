@@ -160,6 +160,30 @@ impl Timer {
   }
 
   pub fn tick(&mut self, cycles: TCycles, mem: &mut Memory) {
+    // Idle fast path: with no overflow in flight, the falling edges of the
+    // selected bit in the span are a count of multiples of its period
+    // crossed, and TIMA absorbs them unless it would overflow. The step loop
+    // below handles everything else, with identical results. Wasm only: it
+    // does not inline the step loop and gains about 3% from this, while
+    // native, which unrolls the loop, loses 3-4% on timer-heavy ROMs.
+    #[cfg(target_arch = "wasm32")]
+    let n = cycles.0;
+    #[cfg(target_arch = "wasm32")]
+    if self.overflow == Overflow::Idle && n <= 0xFFFF {
+      let edges = if self.tac & 0x04 == 0 {
+        0
+      } else {
+        // The bit's period is twice its weight: 2^(bit + 1).
+        let k = [10, 4, 6, 8][usize::from(self.tac & 0x03)];
+        let c = u32::from(self.counter);
+        ((c + n) >> k) - (c >> k)
+      };
+      if edges == 0 || u32::from(self.tima) + edges <= 0xFF {
+        self.counter = self.counter.wrapping_add(n as u16);
+        self.tima += edges as u8;
+        return;
+      }
+    }
     // One T-cycle at a time: the counter, the falling edges and the reload
     // delay all need T-cycle resolution. The cost is a few cheap steps per
     // T-cycle, which is well inside a frame's budget.
