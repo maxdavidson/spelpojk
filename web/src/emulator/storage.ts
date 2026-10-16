@@ -4,29 +4,70 @@
  * IndexedDB rather than localStorage: a Game Boy ROM is up to 8 MB and a
  * cartridge save 128 KB, and localStorage's ~5 MB quota is both too small and
  * synchronous. Battery saves are the reason this module exists at all — a
- * player who closes the tab mid-game expects their save to still be there.
+ * player who closes the tab mid-game expects their save to still be there. The
+ * automatic save state goes in the same record, for the same reason.
  *
- * The schema deliberately stores the ROM next to its save: a battery file
- * only means anything alongside the exact ROM it was written by.
+ * The schema keeps the ROM next to its save: a battery file only means anything
+ * alongside the exact ROM it was written by. It also keeps the library's small
+ * parts apart from the large ones: the ROM's bytes and the save state are read
+ * only when a game starts, so listing the library reads metadata and pictures.
  */
 
-const DB_NAME = "spelpojk";
-const DB_VERSION = 1;
-const STORE_ROMS = "roms";
-const STORE_STATE = "state";
+import { readCartridge, type CartridgeInfo } from "./cartridge";
 
+const DB_NAME = "spelpojk";
+const DB_VERSION = 2;
+/** One row per ROM, without its bytes: name, size, when it was added. */
+const STORE_ROMS = "roms";
+/** The ROM's bytes, one row per ROM. */
+const STORE_ROM_BYTES = "romBytes";
+/** One row per ROM: the battery save and the automatic save state. */
+const STORE_STATE = "state";
+/** One row per ROM: the picture of its automatic save. */
+const STORE_THUMBS = "thumbs";
+
+/** A ROM in the library: everything but its bytes. */
 export interface StoredRom {
   id: string;
   name: string;
   size: number;
   addedAt: number;
-  bytes: ArrayBuffer;
+  /**
+   * What the header says. Undefined for a ROM stored before it was read, and
+   * null for bytes the engine would not boot.
+   */
+  cartridge?: CartridgeInfo | null;
 }
 
-interface StoredState {
+/**
+ * A ROM's progress: its battery save, and its slot-0 save state. Both come from
+ * one snapshot of the game, so they always belong to the same moment. A record
+ * from before save states has no `slot0`.
+ */
+export interface StoredProgress {
   romId: string;
   battery: ArrayBuffer;
   savedAt: number;
+  slot0?: {
+    state: ArrayBuffer;
+    savedAt: number;
+  };
+}
+
+/** The picture of a ROM's automatic save, as PNG. */
+export interface StoredPicture {
+  romId: string;
+  thumb: Blob;
+  savedAt: number;
+}
+
+/** The shape version 1 used, where a ROM row held its bytes and a save held its picture. */
+interface StoredRomV1 extends StoredRom {
+  bytes?: ArrayBuffer;
+}
+
+interface StoredProgressV1 extends StoredProgress {
+  slot0?: StoredProgress["slot0"] & { thumb?: Blob };
 }
 
 /**
@@ -42,15 +83,25 @@ function openDb(): Promise<IDBDatabase> {
       return;
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_ROMS)) {
         // `id` is the key so re-importing the same ROM overwrites, rather
         // than accumulating a duplicate row per import.
         db.createObjectStore(STORE_ROMS, { keyPath: "id" });
       }
+      if (!db.objectStoreNames.contains(STORE_ROM_BYTES)) {
+        db.createObjectStore(STORE_ROM_BYTES, { keyPath: "id" });
+      }
       if (!db.objectStoreNames.contains(STORE_STATE)) {
         db.createObjectStore(STORE_STATE, { keyPath: "romId" });
+      }
+      if (!db.objectStoreNames.contains(STORE_THUMBS)) {
+        db.createObjectStore(STORE_THUMBS, { keyPath: "romId" });
+      }
+      const upgrade = request.transaction;
+      if (upgrade && event.oldVersion === 1) {
+        moveVersion1Data(upgrade);
       }
     };
     request.onsuccess = () => {
@@ -77,6 +128,55 @@ function openDb(): Promise<IDBDatabase> {
     throw error;
   });
   return connection;
+}
+
+/**
+ * Move version 1's data into the version 2 stores, inside the upgrade
+ * transaction: a ROM's bytes out of its metadata row, and a save's picture out
+ * of its save record. The upgrade commits as one, so either all of it moves or
+ * none does.
+ */
+function moveVersion1Data(upgrade: IDBTransaction): void {
+  const roms = upgrade.objectStore(STORE_ROMS);
+  roms.openCursor().onsuccess = (event) => {
+    const cursor = (event.target as IDBRequest<IDBCursorWithValue | null>)
+      .result;
+    if (!cursor) {
+      return;
+    }
+    const { bytes, ...meta } = cursor.value as StoredRomV1;
+    if (bytes) {
+      upgrade.objectStore(STORE_ROM_BYTES).put({
+        id: meta.id,
+        bytes,
+      } satisfies {
+        id: string;
+        bytes: ArrayBuffer;
+      });
+      cursor.update(meta satisfies StoredRom);
+    }
+    cursor.continue();
+  };
+
+  const states = upgrade.objectStore(STORE_STATE);
+  states.openCursor().onsuccess = (event) => {
+    const cursor = (event.target as IDBRequest<IDBCursorWithValue | null>)
+      .result;
+    if (!cursor) {
+      return;
+    }
+    const record = cursor.value as StoredProgressV1;
+    if (record.slot0?.thumb) {
+      upgrade.objectStore(STORE_THUMBS).put({
+        romId: record.romId,
+        thumb: record.slot0.thumb,
+        savedAt: record.slot0.savedAt,
+      } satisfies StoredPicture);
+      const { thumb: _moved, ...slot0 } = record.slot0;
+      cursor.update({ ...record, slot0 } satisfies StoredProgress);
+    }
+    cursor.continue();
+  };
 }
 
 /**
@@ -160,62 +260,128 @@ export async function saveRom(
   // Copy into a buffer of exactly this length. A view over a larger buffer
   // would be stored with all of that buffer.
   const copy = bytes.slice();
-  await transact(STORE_ROMS, "readwrite", (tx) =>
-    tx.objectStore(STORE_ROMS).put({
+  const cartridge = await readCartridge(copy);
+  await transact([STORE_ROMS, STORE_ROM_BYTES], "readwrite", (tx) => {
+    tx.objectStore(STORE_ROM_BYTES).put({ id, bytes: copy.buffer });
+    return tx.objectStore(STORE_ROMS).put({
       id,
       name,
       size: copy.byteLength,
       addedAt: Date.now(),
-      bytes: copy.buffer,
-    } satisfies StoredRom),
-  );
+      cartridge,
+    } satisfies StoredRom);
+  });
   return id;
 }
 
-export async function listRoms(): Promise<StoredRom[]> {
-  const all = await transact<StoredRom[]>(STORE_ROMS, "readonly", (tx) =>
-    tx.objectStore(STORE_ROMS).getAll(),
+/** Record what a ROM's header says, for a ROM stored before it was read. */
+export async function setCartridge(
+  id: string,
+  cartridge: CartridgeInfo | null,
+): Promise<void> {
+  const meta = await transact<StoredRom | undefined>(
+    STORE_ROMS,
+    "readonly",
+    (tx) => tx.objectStore(STORE_ROMS).get(id),
   );
-  return all.sort((a, b) => b.addedAt - a.addedAt);
+  if (!meta) {
+    return;
+  }
+  await transact(STORE_ROMS, "readwrite", (tx) =>
+    tx.objectStore(STORE_ROMS).put({ ...meta, cartridge } satisfies StoredRom),
+  );
 }
 
-export async function loadRom(id: string): Promise<StoredRom | undefined> {
-  return transact<StoredRom | undefined>(STORE_ROMS, "readonly", (tx) =>
-    tx.objectStore(STORE_ROMS).get(id),
+/** Every ROM in the library, without its bytes. */
+export async function listRoms(): Promise<StoredRom[]> {
+  return transact<StoredRom[]>(STORE_ROMS, "readonly", (tx) =>
+    tx.objectStore(STORE_ROMS).getAll(),
   );
+}
+
+/** A ROM with its bytes, for starting it. */
+export async function loadRom(
+  id: string,
+): Promise<(StoredRom & { bytes: ArrayBuffer }) | undefined> {
+  const [meta, file] = await Promise.all([
+    transact<StoredRom | undefined>(STORE_ROMS, "readonly", (tx) =>
+      tx.objectStore(STORE_ROMS).get(id),
+    ),
+    transact<{ id: string; bytes: ArrayBuffer } | undefined>(
+      STORE_ROM_BYTES,
+      "readonly",
+      (tx) => tx.objectStore(STORE_ROM_BYTES).get(id),
+    ),
+  ]);
+  if (!meta || !file) {
+    return undefined;
+  }
+  return { ...meta, bytes: file.bytes };
 }
 
 export async function deleteRom(id: string): Promise<void> {
-  // One transaction over both stores, so a ROM and its save are removed
+  // One transaction over every store, so a ROM and its saves are removed
   // together or not at all.
-  await transact([STORE_ROMS, STORE_STATE], "readwrite", (tx) => {
-    tx.objectStore(STORE_STATE).delete(id);
-    return tx.objectStore(STORE_ROMS).delete(id);
-  });
-}
-
-export async function saveState(
-  id: string,
-  battery: Uint8Array,
-): Promise<void> {
-  const copy = battery.slice();
-  await transact(STORE_STATE, "readwrite", (tx) =>
-    tx.objectStore(STORE_STATE).put({
-      romId: id,
-      battery: copy.buffer,
-      savedAt: Date.now(),
-    } satisfies StoredState),
+  await transact(
+    [STORE_ROMS, STORE_ROM_BYTES, STORE_STATE, STORE_THUMBS],
+    "readwrite",
+    (tx) => {
+      tx.objectStore(STORE_STATE).delete(id);
+      tx.objectStore(STORE_THUMBS).delete(id);
+      tx.objectStore(STORE_ROM_BYTES).delete(id);
+      return tx.objectStore(STORE_ROMS).delete(id);
+    },
   );
 }
 
-export async function loadState(id: string): Promise<StoredState | undefined> {
-  return transact<StoredState | undefined>(STORE_STATE, "readonly", (tx) =>
+/**
+ * Write a ROM's progress. `slot0` is omitted for a battery-only save. The save
+ * state and its picture are written in one transaction, so they never disagree.
+ */
+export async function saveProgress(
+  id: string,
+  battery: Uint8Array,
+  slot0?: { state: Uint8Array; thumb: Blob },
+): Promise<void> {
+  const now = Date.now();
+  const record: StoredProgress = {
+    romId: id,
+    battery: battery.slice().buffer,
+    savedAt: now,
+    ...(slot0
+      ? { slot0: { state: slot0.state.slice().buffer, savedAt: now } }
+      : {}),
+  };
+  await transact([STORE_STATE, STORE_THUMBS], "readwrite", (tx) => {
+    if (slot0) {
+      tx.objectStore(STORE_THUMBS).put({
+        romId: id,
+        thumb: slot0.thumb,
+        savedAt: now,
+      } satisfies StoredPicture);
+    }
+    return tx.objectStore(STORE_STATE).put(record);
+  });
+}
+
+export async function loadProgress(
+  id: string,
+): Promise<StoredProgress | undefined> {
+  return transact<StoredProgress | undefined>(STORE_STATE, "readonly", (tx) =>
     tx.objectStore(STORE_STATE).get(id),
   );
 }
 
-export async function deleteState(id: string): Promise<void> {
+export async function deleteProgress(id: string): Promise<void> {
   await transact(STORE_STATE, "readwrite", (tx) =>
     tx.objectStore(STORE_STATE).delete(id),
   );
+}
+
+/** The picture of each ROM's automatic save, keyed by ROM. */
+export async function listPictures(): Promise<Map<string, StoredPicture>> {
+  const all = await transact<StoredPicture[]>(STORE_THUMBS, "readonly", (tx) =>
+    tx.objectStore(STORE_THUMBS).getAll(),
+  );
+  return new Map(all.map((picture) => [picture.romId, picture]));
 }

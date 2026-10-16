@@ -4,9 +4,9 @@
  * Owns the long-lived objects — the audio controller, the input manager and
  * the emulator host — and wires them. The core runs in a worker: input writes a
  * mask, the host relays it, the worker presents frames to the canvas and sends
- * samples to the audio transport, and the core's cartridge RAM reaches
- * IndexedDB through the host. React only renders the UI, so a busy render
- * cannot stall the game.
+ * samples to the audio transport, and the game's progress reaches IndexedDB
+ * through the host. React only renders the UI, so a busy render cannot stall
+ * the game.
  *
  * Things worth knowing before changing this file:
  *
@@ -17,52 +17,65 @@
  *     than the gesture lasts, so a wait on audio here would hang the game.
  *  2. The canvas can be transferred to the worker only once, so the worker is
  *     created on the first ROM start and reused for every ROM after that.
- *  3. Hiding the page pauses the emulator. The battery save is flushed when
- *     the page is hidden, on `pagehide`, and on a timer, so a player who closes
- *     the tab right after a save point does not lose it.
+ *  3. The game is saved, its battery and its automatic save state together, on
+ *     a timer, when the page is hidden or closed, when the game is left, and
+ *     before another one starts. Each save is one snapshot, so the two never
+ *     come from different moments.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioController, type AudioState } from "./emulator/audio";
 import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
 import { InputManager } from "./emulator/input";
-import { deleteState, loadState, romId, saveState } from "./emulator/storage";
+import {
+  deleteProgress,
+  loadProgress,
+  romId,
+  saveProgress,
+  type StoredProgress,
+} from "./emulator/storage";
+import { frameThumbnail } from "./emulator/thumbnail";
+import { formatClock } from "./components/format";
 import { RomPicker } from "./components/RomPicker";
 import { Screen } from "./components/Screen";
 import { MenuIcon, SpeakerIcon } from "./components/icons";
 import { TouchControls } from "./components/TouchControls";
 import { useFullscreen } from "./components/useFullscreen";
 
-/** Persist the battery save this often, in milliseconds. */
+/** Save the game this often while it runs, in milliseconds. */
 const AUTOSAVE_MS = 30 * 1000;
 /** Vibration at most this often, so a busy game cannot spam the motor. */
 const RUMBLE_COOLDOWN_MS = 400;
 
+function errorText(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
 /**
- * The battery save for a ROM, or undefined if it has none.
+ * The saved progress for a ROM, or undefined if it has none.
  *
- * Saves are keyed by the ROM's content hash. Saves from before that were filed
- * under the file name, so the first open moves one across. Errors propagate on
- * purpose: a save that cannot be read must stop the game from starting, or the
- * first flush would write a fresh save over the real one.
+ * Progress is keyed by the ROM's content hash. Battery saves from before that
+ * were filed under the file name, so the first open moves one across. Errors
+ * propagate on purpose: progress that cannot be read must stop the game from
+ * starting, or the first save would write a fresh one over the real one.
  */
-async function loadSave(
+async function loadGameProgress(
   key: string,
   name: string,
-): Promise<Uint8Array | undefined> {
-  const stored = await loadState(key);
+): Promise<StoredProgress | undefined> {
+  const stored = await loadProgress(key);
   if (stored) {
-    return new Uint8Array(stored.battery);
+    return stored;
   }
-  const legacy = await loadState(name);
+  const legacy = await loadProgress(name);
   if (!legacy) {
     return undefined;
   }
-  await saveState(key, new Uint8Array(legacy.battery));
+  await saveProgress(key, new Uint8Array(legacy.battery));
   // The copy under the hash is in place. A legacy row that cannot be deleted is
   // only clutter, so its failure does not block the game.
-  await deleteState(name).catch(() => undefined);
-  return new Uint8Array(legacy.battery);
+  await deleteProgress(name).catch(() => undefined);
+  return loadProgress(key);
 }
 
 export function App() {
@@ -73,9 +86,8 @@ export function App() {
   const unsubscribeRef = useRef<(() => void) | null>(null);
   // The key of the ROM that is running, or null when none is.
   const romKeyRef = useRef<string | null>(null);
-  // The battery write count at the last save. Null after a failed save, so the
-  // next flush writes again.
-  const flushedWritesRef = useRef<number | null>(null);
+  // The bytes of the ROM that is running, for Reset, which boots it again.
+  const romBytesRef = useRef<Uint8Array | null>(null);
   const lastRumbleRef = useRef(0);
   // Counts ROM starts. A start that is no longer the newest when one of its
   // awaits resolves stops there, so it cannot attach over a newer game.
@@ -84,6 +96,9 @@ export function App() {
   const [status, setStatus] = useState<EmulatorStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState<string | null>(null);
+  const [romKey, setRomKey] = useState<string | null>(null);
+  // When the automatic save was taken, while the pause sheet is open.
+  const [autoSavedAt, setAutoSavedAt] = useState<number | null>(null);
   const [muted, setMuted] = useState(false);
   const [audioState, setAudioState] = useState<AudioState>("none");
   const [paused, setPaused] = useState(false);
@@ -100,42 +115,24 @@ export function App() {
   // ---- persistence ---------------------------------------------------------
 
   /**
-   * Write the battery save if the game has changed its RAM since the last
-   * write. Only games with a battery produce anything. A failed write is
-   * reported and retried by the next flush: a save that did not persist must
-   * not be hidden from the player.
+   * Save the running game: its battery and its automatic save state, from one
+   * snapshot. The key and the request are taken before the first await, so the
+   * save is for the game that was running when it was asked for, even if that
+   * game is retired straight after. A failed save is reported, and the next one
+   * tries again.
    */
-  const flushBattery = useCallback(async () => {
+  const saveGame = useCallback(async () => {
     const host = hostRef.current;
     const key = romKeyRef.current;
     if (!host || !key) {
       return;
     }
-    const writes = host.batteryWrites();
-    if (writes === flushedWritesRef.current) {
-      return;
-    }
-    let battery: Uint8Array;
     try {
-      battery = await host.saveBattery();
+      const snap = await host.snapshot();
+      const thumb = await frameThumbnail(snap.frame);
+      await saveProgress(key, snap.battery, { state: snap.state, thumb });
     } catch (cause) {
-      flushedWritesRef.current = null;
-      setError(
-        `Could not read your progress: ${cause instanceof Error ? cause.message : String(cause)}`,
-      );
-      return;
-    }
-    if (battery.length === 0) {
-      return;
-    }
-    flushedWritesRef.current = writes;
-    try {
-      await saveState(key, battery);
-    } catch (cause) {
-      flushedWritesRef.current = null;
-      setError(
-        `Could not save your progress: ${cause instanceof Error ? cause.message : String(cause)}`,
-      );
+      setError(`Could not save your progress: ${errorText(cause)}`);
     }
   }, []);
 
@@ -177,16 +174,15 @@ export function App() {
           return;
         }
 
-        // The game being replaced is saved before it stops, and the new game's
-        // save is read only after that write has been issued.
-        await flushBattery();
+        // The game being replaced is saved before it stops.
+        await saveGame();
         if (!isCurrent()) {
           return;
         }
         retireGame();
 
         const key = await romId(bytes);
-        const battery = await loadSave(key, name);
+        const progress = await loadGameProgress(key, name);
         if (!isCurrent()) {
           return;
         }
@@ -212,14 +208,29 @@ export function App() {
           hostRef.current = host;
         }
 
-        // The worker replaces its game and reports the battery write count
-        // before it acknowledges the load, so the restored save is the baseline.
-        await host.load(bytes, battery ?? null);
+        // Boot the ROM with its battery, then resume the save state if there is
+        // one. A state that will not load (another build, say) leaves the fresh
+        // boot in place: the battery is kept either way.
+        await host.load(
+          bytes,
+          progress ? new Uint8Array(progress.battery) : null,
+        );
         if (!isCurrent()) {
           return;
         }
-        flushedWritesRef.current = host.batteryWrites();
+        if (progress?.slot0) {
+          try {
+            await host.restore(new Uint8Array(progress.slot0.state));
+          } catch (cause) {
+            console.warn("save state not restored, starting fresh:", cause);
+          }
+          if (!isCurrent()) {
+            return;
+          }
+        }
         romKeyRef.current = key;
+        romBytesRef.current = bytes;
+        setRomKey(key);
 
         // One subscription, pushed into the core on every mask change: the
         // input manager is the only writer, so keyboard, gamepad and touch
@@ -246,7 +257,7 @@ export function App() {
         setTitle(null);
       }
     },
-    [audio, input, flushBattery, retireGame],
+    [audio, input, saveGame, retireGame],
   );
 
   // ---- effects -------------------------------------------------------------
@@ -272,12 +283,12 @@ export function App() {
   }, [audio]);
 
   // Teardown on unmount. Bumping the ticket keeps a ROM that is still loading
-  // from attaching after this point. The battery is flushed before the worker
-  // is stopped, since the flush asks the worker for it.
+  // from attaching after this point. The game is saved before the worker is
+  // stopped, since the save asks the worker for the snapshot.
   useEffect(
     () => () => {
       romTicketRef.current += 1;
-      void flushBattery().finally(() => {
+      void saveGame().finally(() => {
         retireGame();
         hostRef.current?.dispose();
         hostRef.current = null;
@@ -286,7 +297,7 @@ export function App() {
         .dispose()
         .catch((cause: unknown) => console.warn("audio did not close", cause));
     },
-    [audio, flushBattery, retireGame],
+    [audio, saveGame, retireGame],
   );
 
   // Rumble forwarding, throttled so a busy game cannot spam the motor.
@@ -308,38 +319,58 @@ export function App() {
     return () => window.clearInterval(id);
   }, [status, paused]);
 
-  // Battery autosave. The timer stops while paused; the flush on hide and on
-  // pagehide does not, since a hidden tab pauses the game and closing it must
-  // not lose the last 30 s.
+  // Autosave. The timer stops while paused; the save on hide and on pagehide
+  // does not, since a hidden tab pauses the game and closing it must not lose
+  // the last 30 s.
   useEffect(() => {
     if (status !== "running" || paused) {
       return;
     }
-    const id = window.setInterval(() => void flushBattery(), AUTOSAVE_MS);
+    const id = window.setInterval(() => void saveGame(), AUTOSAVE_MS);
     return () => window.clearInterval(id);
-  }, [status, paused, flushBattery]);
+  }, [status, paused, saveGame]);
 
-  // Hiding the page pauses the game and writes the battery. Pagehide writes it
-  // too, for a tab closed without a visibility change first. The MBC3
-  // real-time clock needs no help here: the wasm layer reads the browser's wall
-  // clock itself, so it keeps tracking real time across a suspension without
-  // any interval of ours.
+  // Hiding the page pauses the game and saves it. Pagehide saves too, for a tab
+  // closed without a visibility change first. The MBC3 real-time clock needs no
+  // help here: the wasm layer reads the browser's wall clock itself, so it keeps
+  // tracking real time across a suspension without any interval of ours.
   useEffect(() => {
     const onHidden = () => {
       if (!document.hidden) {
         return;
       }
-      void flushBattery();
+      void saveGame();
       pauseGame();
     };
-    const onPageHide = () => void flushBattery();
+    const onPageHide = () => void saveGame();
     window.addEventListener("pagehide", onPageHide);
     document.addEventListener("visibilitychange", onHidden);
     return () => {
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("visibilitychange", onHidden);
     };
-  }, [flushBattery, pauseGame]);
+  }, [saveGame, pauseGame]);
+
+  // The pause sheet reads the automatic save's time when it opens, so the
+  // "Load" row shows the latest save.
+  const sheetOpen = title !== null && (paused || menuOpen);
+  useEffect(() => {
+    if (!sheetOpen || romKey === null) {
+      return;
+    }
+    let cancelled = false;
+    void loadProgress(romKey)
+      .then((stored) => {
+        if (!cancelled) {
+          setAutoSavedAt(stored?.slot0?.savedAt ?? null);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      setAutoSavedAt(null);
+    };
+  }, [sheetOpen, romKey]);
 
   // Frame-rate readout. Measures the emulator's own frame counter against a
   // fresh window each interval: comparing against the *cumulative* elapsed
@@ -408,21 +439,73 @@ export function App() {
   }, [audio]);
 
   /**
-   * Leave the game for the library. The battery is written first, and the
-   * worker keeps its last frame behind the library overlay.
+   * Restart the game as if the cartridge were power-cycled: the ROM boots
+   * again, and the battery save is kept. The automatic save state is replaced
+   * with the fresh boot at once, so the next launch starts from the title
+   * screen rather than the state from before the reset.
    */
-  const quitToLibrary = useCallback(() => {
+  const resetGame = useCallback(async () => {
+    const host = hostRef.current;
+    const rom = romBytesRef.current;
+    if (!host || !rom || !romKeyRef.current) {
+      return;
+    }
+    // A tap, so the context may be restarted here, before the awaits below.
+    audio.unlock();
+    try {
+      const { battery } = await host.snapshot();
+      await host.load(rom, battery);
+    } catch (cause) {
+      setError(`Could not restart the game: ${errorText(cause)}`);
+      return;
+    }
+    host.start();
+    setPaused(false);
+    setStatus("running");
+    setMenuOpen(false);
+    void saveGame();
+  }, [audio, saveGame]);
+
+  /** Continue from the automatic save state, as it was at its last save. */
+  const loadSlot = useCallback(async () => {
+    // A tap, so the context may be restarted here, before the reads below.
+    audio.unlock();
+    const host = hostRef.current;
+    const key = romKeyRef.current;
+    if (!host || !key) {
+      return;
+    }
+    try {
+      const stored = await loadProgress(key);
+      if (!stored?.slot0) {
+        throw new Error("there is no save state yet");
+      }
+      await host.restore(new Uint8Array(stored.slot0.state));
+    } catch (cause) {
+      setError(`Could not load the save state: ${errorText(cause)}`);
+      return;
+    }
+    resumeGame();
+  }, [audio, resumeGame]);
+
+  /**
+   * Leave the game for the library. The game is saved first, and the library
+   * opens only then, so its rows show the save that was just made.
+   */
+  const quitToLibrary = useCallback(async () => {
     romTicketRef.current += 1;
-    // The flush reads the ROM key and asks the worker for the save before this
-    // returns, so retiring the game right after it is safe.
-    void flushBattery();
+    // The save reads the ROM key and asks the worker for the snapshot before
+    // this returns, so retiring the game right after it is safe.
+    const saved = saveGame();
     retireGame();
     setMenuOpen(false);
-    setPaused(false);
     setFps(0);
+    await saved;
+    setRomKey(null);
+    setPaused(false);
     setStatus("idle");
     setTitle(null);
-  }, [flushBattery, retireGame]);
+  }, [saveGame, retireGame]);
 
   return (
     <main className="app">
@@ -480,12 +563,23 @@ export function App() {
               <button className="btn-primary" onClick={resumeGame}>
                 Resume
               </button>
+              {autoSavedAt !== null && (
+                <button className="btn-row" onClick={() => void loadSlot()}>
+                  Load auto save · {formatClock(autoSavedAt)}
+                </button>
+              )}
+              <button className="btn-row" onClick={() => void resetGame()}>
+                Reset
+              </button>
               {fullscreen.supported && (
                 <button className="btn-row" onClick={fullscreen.toggle}>
                   {fullscreen.state === "on" ? "Exit fullscreen" : "Fullscreen"}
                 </button>
               )}
-              <button className="btn-row btn-danger" onClick={quitToLibrary}>
+              <button
+                className="btn-row btn-danger"
+                onClick={() => void quitToLibrary()}
+              >
                 Quit to library
               </button>
             </div>

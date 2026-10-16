@@ -4,9 +4,8 @@
  * The core runs in a worker (see `emulator.worker.ts`): the frame clock, the
  * presentation and the audio production all happen there. This class starts
  * that worker, hands it the canvas and the audio endpoint, and relays
- * requests. It keeps the few values the UI reads synchronously (the frame
- * count, the battery write count, the rumble motor) current from the worker's
- * state messages.
+ * requests. It keeps the few values the UI reads synchronously (the frame count,
+ * the rumble motor) current from the worker's state messages.
  *
  * Nothing here draws or paces. A busy page delays a UI update, never a frame
  * or a sample.
@@ -15,6 +14,16 @@ import type { ButtonMask } from "./buttons";
 import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
 
 export type EmulatorStatus = "idle" | "running" | "paused" | "error";
+
+/** The game as the worker holds it at one instant. */
+export interface Snapshot {
+  /** Cartridge RAM, for the battery file. */
+  battery: Uint8Array;
+  /** The whole machine, to resume from (see `restore`). */
+  state: Uint8Array;
+  /** The last completed picture, as BGR555 words. */
+  frame: Uint16Array;
+}
 
 /** What the page does with messages from the worker. */
 export interface EmulatorHandlers {
@@ -42,7 +51,6 @@ export class Emulator {
   readonly #pending = new Map<number, Pending>();
   #nextId = 1;
   #framesValue = 0;
-  #writesValue = 0;
   #rumbleValue = false;
   #statusValue: EmulatorStatus = "idle";
 
@@ -101,13 +109,22 @@ export class Emulator {
     );
   }
 
-  /** The battery RAM, as the worker holds it now. */
-  async saveBattery(): Promise<Uint8Array> {
-    const reply = await this.#request((id) => ({ type: "save", id }), []);
-    if (reply.type !== "battery") {
+  /** The game as the worker holds it now: battery, save state and picture. */
+  async snapshot(): Promise<Snapshot> {
+    const reply = await this.#request((id) => ({ type: "snapshot", id }), []);
+    if (reply.type !== "snapshot") {
       throw new Error("the emulator sent an unexpected reply");
     }
-    return reply.bytes;
+    return { battery: reply.battery, state: reply.state, frame: reply.frame };
+  }
+
+  /** Resume the loaded game from a save state. It stays paused until `start`. */
+  async restore(state: Uint8Array): Promise<void> {
+    const copy = state.slice();
+    await this.#request(
+      (id) => ({ type: "restore", id, state: copy }),
+      [copy.buffer],
+    );
   }
 
   start(): void {
@@ -147,11 +164,6 @@ export class Emulator {
     return this.#framesValue;
   }
 
-  /** Battery write count, as of the last state message. */
-  batteryWrites(): number {
-    return this.#writesValue;
-  }
-
   /** MBC5 rumble motor, as of the last state message. */
   get rumble(): boolean {
     return this.#rumbleValue;
@@ -188,14 +200,14 @@ export class Emulator {
         return;
       case "state":
         this.#framesValue = message.frames;
-        this.#writesValue = message.batteryWrites;
         this.#rumbleValue = message.rumble;
         return;
       case "audio":
         this.#handlers.onAudio(message.samples);
         return;
       case "loaded":
-      case "battery":
+      case "restored":
+      case "snapshot":
         this.#settle(message.id, message, null);
         return;
       case "error":

@@ -38,13 +38,25 @@ export type HostMessage =
   | { type: "start" }
   | { type: "pause" }
   | { type: "mask"; mask: ButtonMask }
-  | { type: "save"; id: number }
+  | { type: "snapshot"; id: number }
+  | { type: "restore"; id: number; state: Uint8Array }
   | { type: "dispose" };
 
 /** Worker to page. */
 export type WorkerMessage =
   | { type: "loaded"; id: number }
-  | { type: "battery"; id: number; bytes: Uint8Array }
+  /**
+   * The battery RAM, the save state and the picture at one instant, so the
+   * three always belong together.
+   */
+  | {
+      type: "snapshot";
+      id: number;
+      battery: Uint8Array;
+      state: Uint8Array;
+      frame: Uint16Array;
+    }
+  | { type: "restored"; id: number }
   /** A reply to a request (`id` set), or a failure with no request behind it. */
   | { type: "error"; id: number | null; message: string }
   /** Interleaved stereo samples. Sent only on the `page` route. */
@@ -59,6 +71,5 @@ export type WorkerMessage =
   | {
       type: "state";
       frames: number;
-      batteryWrites: number;
       rumble: boolean;
     };

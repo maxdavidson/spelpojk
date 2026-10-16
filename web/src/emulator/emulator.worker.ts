@@ -66,7 +66,6 @@ function postState(): void {
   post({
     type: "state",
     frames: engine.framesCompleted(),
-    batteryWrites: engine.batteryWrites(),
     rumble: engine.rumble(),
   });
 }
@@ -194,9 +193,42 @@ function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   engine = next;
   presentedFrames = next.framesCompleted();
   pacer.reset();
-  // State first: the page reads the battery count when the load resolves.
   postState();
   post({ type: "loaded", id });
+}
+
+/**
+ * Resume the game from a save state, paused: the restored picture is shown
+ * until the page starts the game. Throws if the state cannot be loaded.
+ */
+function restore(id: number, state: Uint8Array): void {
+  if (!engine) {
+    throw new Error("no game is loaded");
+  }
+  engine.loadState(state);
+  presentedFrames = engine.framesCompleted();
+  present();
+  postState();
+  post({ type: "restored", id });
+}
+
+/**
+ * The battery RAM, the save state and the picture, taken at one instant so the
+ * three belong together.
+ */
+function snapshot(id: number): void {
+  if (!engine) {
+    throw new Error("no game is loaded");
+  }
+  engine.copyCompletedFrameBgr555(pixels);
+  const battery = engine.saveBattery();
+  const state = engine.saveState();
+  const frame = pixels.slice();
+  post({ type: "snapshot", id, battery, state, frame }, [
+    battery.buffer,
+    state.buffer,
+    frame.buffer,
+  ]);
 }
 
 function init(canvas: OffscreenCanvas, audio: AudioEndpoint): void {
@@ -240,15 +272,20 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
     case "mask":
       setMask(message.mask);
       break;
-    case "save": {
-      if (!engine) {
-        post({ type: "error", id: message.id, message: "no game is loaded" });
-        break;
+    case "snapshot":
+      try {
+        snapshot(message.id);
+      } catch (cause) {
+        post({ type: "error", id: message.id, message: errorText(cause) });
       }
-      const bytes = engine.saveBattery();
-      post({ type: "battery", id: message.id, bytes }, [bytes.buffer]);
       break;
-    }
+    case "restore":
+      try {
+        restore(message.id, message.state);
+      } catch (cause) {
+        post({ type: "error", id: message.id, message: errorText(cause) });
+      }
+      break;
     case "dispose":
       pause();
       renderer?.dispose();
