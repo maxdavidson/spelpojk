@@ -27,6 +27,7 @@ import { AudioController, type AudioState } from "./emulator/audio";
 import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
 import { InputManager } from "./emulator/input";
+import { Rumble } from "./haptics";
 import {
   deleteProgress,
   loadProgress,
@@ -44,8 +45,6 @@ import { useFullscreen } from "./components/useFullscreen";
 
 /** Save the game this often while it runs, in milliseconds. */
 const AUTOSAVE_MS = 30 * 1000;
-/** Vibration at most this often, so a busy game cannot spam the motor. */
-const RUMBLE_COOLDOWN_MS = 400;
 
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
@@ -88,7 +87,6 @@ export function App() {
   const romKeyRef = useRef<string | null>(null);
   // The bytes of the ROM that is running, for Reset, which boots it again.
   const romBytesRef = useRef<Uint8Array | null>(null);
-  const lastRumbleRef = useRef(0);
   // Counts ROM starts. A start that is no longer the newest when one of its
   // awaits resolves stops there, so it cannot attach over a newer game.
   const romTicketRef = useRef(0);
@@ -111,6 +109,7 @@ export function App() {
   // effects until used.
   const [audio] = useState(() => new AudioController());
   const [input] = useState(() => new InputManager());
+  const [rumble] = useState(() => new Rumble());
 
   // ---- persistence ---------------------------------------------------------
 
@@ -142,8 +141,9 @@ export function App() {
     unsubscribeRef.current = null;
     hostRef.current?.pause();
     hostRef.current?.setMask(0);
+    rumble.set(false);
     romKeyRef.current = null;
-  }, []);
+  }, [rumble]);
 
   /**
    * Stop the game and its sound. The menu and the hidden-tab pause both use it,
@@ -151,10 +151,11 @@ export function App() {
    */
   const pauseGame = useCallback(() => {
     hostRef.current?.pause();
+    rumble.set(false);
     void audio.suspend();
     setPaused(true);
     setStatus((current) => (current === "running" ? "paused" : current));
-  }, [audio]);
+  }, [audio, rumble]);
 
   // ---- ROM loading ---------------------------------------------------------
 
@@ -204,6 +205,7 @@ export function App() {
               setTitle(null);
             },
             onAudio: (samples) => audio.feed(samples),
+            onRumble: (on) => rumble.set(on),
           });
           hostRef.current = host;
         }
@@ -257,7 +259,7 @@ export function App() {
         setTitle(null);
       }
     },
-    [audio, input, saveGame, retireGame],
+    [audio, input, rumble, saveGame, retireGame],
   );
 
   // ---- effects -------------------------------------------------------------
@@ -299,25 +301,6 @@ export function App() {
     },
     [audio, saveGame, retireGame],
   );
-
-  // Rumble forwarding, throttled so a busy game cannot spam the motor.
-  useEffect(() => {
-    if (status !== "running" || paused) {
-      return;
-    }
-    const id = window.setInterval(() => {
-      if (!hostRef.current?.rumble) {
-        return;
-      }
-      const now = Date.now();
-      if (now - lastRumbleRef.current < RUMBLE_COOLDOWN_MS) {
-        return;
-      }
-      lastRumbleRef.current = now;
-      navigator.vibrate?.(60);
-    }, 250);
-    return () => window.clearInterval(id);
-  }, [status, paused]);
 
   // Autosave. The timer stops while paused; the save on hide and on pagehide
   // does not, since a hidden tab pauses the game and closing it must not lose

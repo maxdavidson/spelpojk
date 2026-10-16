@@ -4,8 +4,8 @@
  * The core runs in a worker (see `emulator.worker.ts`): the frame clock, the
  * presentation and the audio production all happen there. This class starts
  * that worker, hands it the canvas and the audio endpoint, and relays
- * requests. It keeps the few values the UI reads synchronously (the frame count,
- * the rumble motor) current from the worker's state messages.
+ * requests. It keeps the frame count current from the worker's state messages,
+ * and passes the rumble motor on as it reports it.
  *
  * Nothing here draws or paces. A busy page delays a UI update, never a frame
  * or a sample.
@@ -31,6 +31,11 @@ export interface EmulatorHandlers {
   onError(message: string): void;
   /** Samples for the `page` audio route. The other routes never call it. */
   onAudio(samples: Float32Array): void;
+  /**
+   * The cartridge's rumble motor, once per state message while the game runs.
+   * Cartridges without a motor always report false.
+   */
+  onRumble(on: boolean): void;
 }
 
 interface Pending {
@@ -51,7 +56,6 @@ export class Emulator {
   readonly #pending = new Map<number, Pending>();
   #nextId = 1;
   #framesValue = 0;
-  #rumbleValue = false;
   #statusValue: EmulatorStatus = "idle";
 
   /** Use `connect`, which also transfers the canvas and the audio endpoint. */
@@ -164,11 +168,6 @@ export class Emulator {
     return this.#framesValue;
   }
 
-  /** MBC5 rumble motor, as of the last state message. */
-  get rumble(): boolean {
-    return this.#rumbleValue;
-  }
-
   #send(message: HostMessage, transfer: Transferable[] = []): void {
     if (!this.#ready) {
       this.#queued.push({ message, transfer });
@@ -200,7 +199,11 @@ export class Emulator {
         return;
       case "state":
         this.#framesValue = message.frames;
-        this.#rumbleValue = message.rumble;
+        // A state message can still be in flight when the game pauses. It must
+        // not start the motor again, since nothing would stop it.
+        if (this.#statusValue === "running") {
+          this.#handlers.onRumble(message.rumble);
+        }
         return;
       case "audio":
         this.#handlers.onAudio(message.samples);
