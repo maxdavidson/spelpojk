@@ -1,6 +1,7 @@
 import basicSsl from "@vitejs/plugin-basic-ssl";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { VitePWA } from "vite-plugin-pwa";
 
 // Cross-origin isolation makes `SharedArrayBuffer` available on a secure origin
 // (localhost, or HTTPS). Hosting has to send these same two headers on every
@@ -13,6 +14,18 @@ const isolation = {
 export default defineConfig(({ mode }) => ({
   plugins: [
     react({ compiler: { logDiagnostics: true } }),
+    // Offline support: the service worker precaches the build (the app shell,
+    // the emulator worker, the wasm core, the icons). The manifest is the
+    // static public/manifest.json, and the worker is registered in main.tsx.
+    VitePWA({
+      manifest: false,
+      injectRegister: false,
+      workbox: {
+        globPatterns: ["**/*.{js,css,html,svg,png,json,wasm}"],
+        navigateFallback: "index.html",
+      },
+      devOptions: { enabled: false },
+    }),
     // `npm run dev:https` (mode `https`) serves a self-signed certificate, so a
     // phone on the LAN gets a secure context, and with it SharedArrayBuffer.
     ...(mode === "https" ? [basicSsl()] : []),

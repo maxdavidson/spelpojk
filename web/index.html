@@ -9,15 +9,21 @@
     />
     <meta name="theme-color" content="#0b0d10" />
     <!-- Standalone on iOS, which also hides the URL bar when launched from the
-         home screen: a mobile player should not spend 60px on chrome. -->
+         home screen: a mobile player should not spend 60px on chrome. The
+         black-translucent bar lets the page draw under the status bar, which
+         is why the controls keep clear of the safe-area insets in styles.css.
+         iOS reads its own meta tags, not the manifest, for these. -->
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta
       name="apple-mobile-web-app-status-bar-style"
       content="black-translucent"
     />
+    <meta name="apple-mobile-web-app-title" content="spelpojk" />
     <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="./manifest.json" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="./favicon.svg" />
+    <!-- iOS ignores SVG icons for the home screen, so this is a PNG. -->
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <title>spelpojk</title>
   </head>
   <body>

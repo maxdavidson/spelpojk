@@ -39,6 +39,19 @@ browser with `DecompressionStream`, so there is no inflate library.
 Gamepads and on-screen touch controls work too. Every source sets its own
 bits of the button mask, so two sources can be held at once.
 
+### Installing and offline
+
+The player is a PWA. `public/manifest.json` makes it open standalone from the
+home screen (Share, then Add to Home Screen, on iOS). The service worker,
+built by `vite-plugin-pwa` only, precaches the app shell, the emulator worker,
+the wasm core and the icons, so a ROM already in the library plays with no
+network. It is registered in `src/main.tsx` in production builds only, and a
+new version waits until the open page is closed, so a game is never reloaded
+mid-play.
+
+A service worker needs a secure origin, so offline support is tested on
+`localhost` or over HTTPS, not on a plain `http://` LAN address.
+
 ## How it is put together
 
 | Path | Contents |
