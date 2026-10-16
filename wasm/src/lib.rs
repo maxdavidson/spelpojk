@@ -20,7 +20,9 @@
 //! - Names are Rust `snake_case` here and camelCase in JS, set per item with
 //!   `js_name`: wasm-bindgen has no blanket rename.
 
-use spelpojk::Button as CoreButton;
+use spelpojk::{
+  Button as CoreButton, CartridgeHeader, ColorGameBoy, Features, MapperType,
+};
 use wasm_bindgen::prelude::*;
 
 /// A Game Boy button. Its value, counted from `Right` = 0 in declaration order,
@@ -222,6 +224,153 @@ impl Engine {
   #[wasm_bindgen(js_name = batteryWrites)]
   pub fn battery_writes(&self) -> u32 {
     self.inner.battery_writes()
+  }
+
+  /// The whole machine as bytes, to resume exactly where it stopped: CPU,
+  /// memory, the picture in progress, sound, and the cartridge's RAM and
+  /// registers. The format is the core's own, so bytes load only into the build
+  /// that wrote them.
+  ///
+  /// # Errors
+  ///
+  /// Throws an `Error` when the state cannot be encoded.
+  #[wasm_bindgen(js_name = saveState)]
+  pub fn save_state(&self) -> Result<Box<[u8]>, JsError> {
+    let mut out = Vec::new();
+    self
+      .inner
+      .save_state()
+      .save_into(&mut out)
+      .map_err(|e| JsError::new(&e.to_string()))?;
+    Ok(out.into_boxed_slice())
+  }
+
+  /// Restore a machine written by [`Engine::save_state`].
+  ///
+  /// # Errors
+  ///
+  /// Throws an `Error` when the bytes are not a save state, were written by an
+  /// incompatible build, or were taken from another game.
+  #[wasm_bindgen(js_name = loadState)]
+  pub fn load_state(&mut self, data: &[u8]) -> Result<(), JsError> {
+    let state = spelpojk::SaveState::load_from_bytes(data)
+      .map_err(|e| JsError::new(&e.to_string()))?;
+    self
+      .inner
+      .load_state(state)
+      .map_err(|e| JsError::new(&e.to_string()))
+  }
+}
+
+/// What a ROM's header says, for the library. Read without starting a game,
+/// and checked the way the engine checks the header, so a ROM that will not
+/// boot has no information.
+#[wasm_bindgen]
+pub struct CartridgeInfo {
+  title: String,
+  color: &'static str,
+  mapper: &'static str,
+  rom_bytes: u32,
+  ram_bytes: u32,
+  features: Features,
+}
+
+#[wasm_bindgen]
+impl CartridgeInfo {
+  /// The title printed in the header, without its padding.
+  #[wasm_bindgen(getter)]
+  pub fn title(&self) -> String {
+    self.title.clone()
+  }
+
+  /// `dmg` for the original Game Boy only, `cgb` for a Game Boy Color game that
+  /// also runs on the original, or `cgb-only`.
+  #[wasm_bindgen(getter)]
+  pub fn color(&self) -> String {
+    self.color.to_owned()
+  }
+
+  /// The memory controller, as its usual name: `ROM`, `MBC1`, `MBC5`, ...
+  #[wasm_bindgen(getter)]
+  pub fn mapper(&self) -> String {
+    self.mapper.to_owned()
+  }
+
+  #[wasm_bindgen(getter, js_name = romBytes)]
+  pub fn rom_bytes(&self) -> u32 {
+    self.rom_bytes
+  }
+
+  #[wasm_bindgen(getter, js_name = ramBytes)]
+  pub fn ram_bytes(&self) -> u32 {
+    self.ram_bytes
+  }
+
+  /// The save lives in the cartridge's battery-backed RAM.
+  #[wasm_bindgen(getter)]
+  pub fn battery(&self) -> bool {
+    self.features.contains(Features::BATTERY)
+  }
+
+  /// The cartridge has a real-time clock.
+  #[wasm_bindgen(getter)]
+  pub fn rtc(&self) -> bool {
+    self.features.contains(Features::RTC)
+  }
+
+  /// The cartridge has a rumble motor.
+  #[wasm_bindgen(getter)]
+  pub fn rumble(&self) -> bool {
+    self.features.contains(Features::RUMBLE)
+  }
+}
+
+/// Read a ROM's header.
+///
+/// # Errors
+///
+/// Throws an `Error` when the bytes are not a ROM the engine would boot: too
+/// short, a bad header checksum, or a size that does not match the header.
+#[wasm_bindgen(js_name = inspectRom)]
+pub fn inspect_rom(rom: &[u8]) -> Result<CartridgeInfo, JsError> {
+  const RAM_BANK_SIZE: u32 = 8 * 1024;
+  let header =
+    CartridgeHeader::new(rom).map_err(|e| JsError::new(&e.to_string()))?;
+  let (mapper, features) = header
+    .cartridge_type()
+    .map_err(|e| JsError::new(&e.to_string()))?;
+  let ram_banks = header
+    .ram_banks()
+    .map_err(|e| JsError::new(&e.to_string()))?;
+  let color = match header.cgb() {
+    ColorGameBoy::NotSupported => "dmg",
+    ColorGameBoy::Supported => "cgb",
+    ColorGameBoy::Required => "cgb-only",
+  };
+  Ok(CartridgeInfo {
+    title: header.title().map(str::to_owned).unwrap_or_default(),
+    color,
+    mapper: mapper_name(mapper),
+    rom_bytes: u32::try_from(rom.len()).unwrap_or(u32::MAX),
+    ram_bytes: u32::try_from(ram_banks).unwrap_or(u32::MAX) * RAM_BANK_SIZE,
+    features,
+  })
+}
+
+fn mapper_name(mapper: MapperType) -> &'static str {
+  match mapper {
+    MapperType::None => "ROM",
+    MapperType::MBC1 => "MBC1",
+    MapperType::MBC2 => "MBC2",
+    MapperType::MBC3 => "MBC3",
+    MapperType::MBC5 => "MBC5",
+    MapperType::MBC6 => "MBC6",
+    MapperType::MBC7 => "MBC7",
+    MapperType::MMM01 => "MMM01",
+    MapperType::HuC1 => "HuC1",
+    MapperType::HuC3 => "HuC3",
+    MapperType::PocketCamera => "Camera",
+    MapperType::BandaiTama5 => "TAMA5",
   }
 }
 

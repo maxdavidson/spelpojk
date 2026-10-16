@@ -37,7 +37,10 @@ mod test_support;
 #[cfg(test)]
 mod tests;
 
-pub use cartridge::{CartridgeError, ColorGameBoy, MapperState, RealTimeClock};
+pub use cartridge::{
+  CartridgeError, CartridgeHeader, ColorGameBoy, Features, MapperState,
+  MapperType, RealTimeClock,
+};
 pub use cpu::CpuRegs;
 pub use engine::{Engine, EngineError, SaveState, SaveStateError, SystemMode};
 pub use joypad::Button;

@@ -2,7 +2,7 @@
 //! `npm test --workspace spelpojk-wasm`.
 #![cfg(target_arch = "wasm32")]
 
-use spelpojk_wasm::Engine;
+use spelpojk_wasm::{Engine, inspect_rom};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 /// dmg-acid2: a valid ROM with no battery, so its saves are empty.
@@ -44,9 +44,37 @@ fn audio_is_drained_by_consume() {
 }
 
 #[wasm_bindgen_test]
+fn a_saved_state_restores_the_machine_exactly() {
+  let mut engine = Engine::new(ROM).unwrap();
+  engine.tick_cycles(FRAME_CYCLES * 3);
+  let saved = engine.save_state().unwrap();
+  engine.tick_cycles(FRAME_CYCLES * 2);
+  engine.load_state(&saved).unwrap();
+  assert_eq!(engine.save_state().unwrap(), saved);
+}
+
+#[wasm_bindgen_test]
+fn bytes_that_are_not_a_state_are_refused() {
+  let mut engine = Engine::new(ROM).unwrap();
+  assert!(engine.load_state(&[0; 16]).is_err());
+}
+
+#[wasm_bindgen_test]
 fn a_game_without_a_battery_saves_nothing() {
   let mut engine = Engine::new(ROM).unwrap();
   assert!(engine.save_battery().is_empty());
   engine.load_battery(&[1, 2, 3]);
   assert!(engine.save_battery().is_empty());
+}
+
+#[wasm_bindgen_test]
+fn the_header_is_read_without_a_game() {
+  let info = inspect_rom(ROM).unwrap();
+  assert_eq!(info.title(), "DMG-ACID2");
+  assert_eq!(info.color(), "dmg");
+  assert_eq!(info.mapper(), "ROM");
+  assert_eq!(info.rom_bytes() as usize, ROM.len());
+  assert_eq!(info.ram_bytes(), 0);
+  assert!(!info.battery());
+  assert!(inspect_rom(&[0; 16]).is_err());
 }
