@@ -50,7 +50,7 @@ const MAX_LEN: [u16; 4] = [64, 64, 256, 64];
 /// T-cycles per DIV-APU frame-sequencer step (512 Hz).
 const FRAME_STEP_CYCLES: u32 = 8192;
 
-/// Most T-cycles one synthesis span covers: keeps `44_100 * span` within `u32`.
+/// Most T-cycles one synthesis span covers: keeps `MAX_RATE_HZ * span` within `u32`.
 const MAX_SPAN: u32 = 1 << 15;
 
 /// The T-cycle clock the resampler assumes unless the host sets another: the
@@ -59,6 +59,13 @@ pub const DEFAULT_CLOCK_HZ: u32 = 4_194_304;
 /// The range a host may set the clock to: about 5% either side of the hardware.
 pub const MIN_CLOCK_HZ: u32 = 4_000_000;
 pub const MAX_CLOCK_HZ: u32 = 4_400_000;
+
+/// The output sample rate the resampler starts at: 44.1 kHz.
+pub const DEFAULT_RATE_HZ: u32 = 44_100;
+/// The range a host may set the output rate to: the audio device rates in use,
+/// up to 96 kHz. Above that, `MAX_RATE_HZ * MAX_SPAN` would overflow `u32`.
+pub const MIN_RATE_HZ: u32 = 8_000;
+pub const MAX_RATE_HZ: u32 = 96_000;
 
 /// Ceiling on pending mixed audio (2 s of stereo `i16`): a stalled
 /// consumer cannot grow APU memory without bound. Overflow drops the
@@ -132,13 +139,17 @@ pub(crate) struct APU {
   mix_sum_l: u32,
   mix_sum_r: u32,
   mix_count: u32,
-  /// Resample accumulator: `44_100` Hz out of `clock_hz` T-cycles.
+  /// Resample accumulator: `rate_hz` samples per second out of `clock_hz`
+  /// T-cycles.
   res_acc: u32,
   /// T-cycles per second the host runs the core at, for the resampler. The
-  /// output stays at 44.1 kHz per second of the host's time, so a host that
+  /// output stays at `rate_hz` per second of the host's time, so a host that
   /// runs faster than the hardware keeps its audio from piling up. Not saved:
   /// the host sets it again every tick.
   clock_hz: u32,
+  /// Output samples per second of the host's time: the rate of the audio
+  /// device the host plays them on. Not saved, like `clock_hz`.
+  rate_hz: u32,
   /// Mixed stereo frames (44.1 kHz `i16` L,R interleaved) since the
   /// last drain.
   samples: Vec<i16>,
@@ -194,6 +205,7 @@ impl APU {
       mix_count: 0,
       res_acc: 0,
       clock_hz: DEFAULT_CLOCK_HZ,
+      rate_hz: DEFAULT_RATE_HZ,
       samples: Vec::new(),
       synth_valid: false,
       synth_gains: (0, 0),
@@ -499,6 +511,12 @@ impl APU {
   /// divides by, clamped to the range the host may use.
   pub fn set_clock_hz(&mut self, hz: u32) {
     self.clock_hz = hz.clamp(MIN_CLOCK_HZ, MAX_CLOCK_HZ);
+  }
+
+  /// The output sample rate, clamped to the range a host may use. The host
+  /// sets it to the rate its audio device runs at.
+  pub fn set_rate_hz(&mut self, hz: u32) {
+    self.rate_hz = hz.clamp(MIN_RATE_HZ, MAX_RATE_HZ);
   }
 
   pub fn tick(&mut self, cycles: TCycles) {

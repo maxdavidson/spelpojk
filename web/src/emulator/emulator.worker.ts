@@ -4,14 +4,20 @@
  * requests, so a busy main thread (React rendering, layout, a long task) cannot
  * stall the game or its sound.
  *
- * Pacing is the wall-clock time that has elapsed (see `pacing.ts`). The core runs
+ * Pacing is the wall-clock time that has elapsed (see `pacing.ts`), or, in the
+ * audio-paced mode, the audio ring's fill (see `pacingModes.ts`). The core runs
  * on a short timer, so its samples reach the ring as they are made, and frames
  * are presented once per tick. The page's animation frames send the ticks, since
  * a dedicated worker's own frames ran slow on iOS.
  */
 import initWasm, { Engine } from "spelpojk-wasm";
 import { AudioRing } from "../audio/ring";
-import { RING_FRAMES, RING_PREBUFFER_FRAMES } from "../audio/constants";
+import {
+  AUDIO_FILL_TARGET_FRAMES,
+  RING_FRAMES,
+  RING_PREBUFFER_FRAMES,
+  SAMPLE_RATE,
+} from "../audio/constants";
 import { RateControl } from "../audio/rateControl";
 import type { ButtonMask } from "./buttons";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
@@ -46,6 +52,15 @@ const pacer = new Pacer();
 let rateControl = new RateControl(RING_PREBUFFER_FRAMES);
 /** Whether the rate control trims the clock; off gives the untrimmed clock. */
 let rateControlOn = true;
+/** Whether the audio ring sets the pace, instead of the wall clock. */
+let audioDriven = false;
+/** The rate the audio device runs at: the core makes its samples at this rate. */
+let outputRate = SAMPLE_RATE;
+/** The ring's read counter and when it last moved, for the stop check. */
+let ringRead = 0;
+let ringReadAt = 0;
+/** Whether the device has stopped reading the ring; see `audioStopped`. */
+let audioStalled = false;
 /** The clock the resampler was last given, for the debug view. */
 let clockHz = 0;
 /** What drives the ticks: the page's frames, or its timer when they run slow. */
@@ -54,6 +69,8 @@ let tickDriver: "frame" | "timer" = "frame";
 const statsCollector = new StatsCollector();
 /** How often the debug view's stats are sent, in milliseconds. */
 const REPORT_MS = 250;
+/** How long a full ring may go unread before the audio counts as stopped. */
+const AUDIO_STALL_MS = 100;
 let lastTickTime = 0;
 let nextReportAt = 0;
 const pixels = new Uint16Array(SCREEN_WIDTH * SCREEN_HEIGHT);
@@ -101,6 +118,23 @@ function convertInterleaved(frames: number): void {
   }
 }
 
+/**
+ * Whether the device has stopped reading the ring. A ring holding its prebuffer
+ * that the worklet has not drained for a while means the context is suspended
+ * or was interrupted. The game then keeps its own pace and drops its samples,
+ * rather than freezing on a full ring or queueing stale sound behind it.
+ */
+function audioStopped(time: number, fill: number): boolean {
+  const read = ring?.consumed() ?? 0;
+  // Below the prebuffer the worklet may still be waiting to start, which is not
+  // a stop, so the clock is kept at the present.
+  if (read !== ringRead || fill < RING_PREBUFFER_FRAMES) {
+    ringRead = read;
+    ringReadAt = time;
+  }
+  return time - ringReadAt >= AUDIO_STALL_MS;
+}
+
 /** Move what the core has mixed since the last call to the audio transport. */
 function pumpAudio(): void {
   if (!engine || engine.audioFramesAvailable() === 0) {
@@ -112,8 +146,12 @@ function pumpAudio(): void {
   }
   engine.consumeAudio(written);
   if (ring) {
-    convertInterleaved(written);
-    ring.push(samplesF32, written);
+    // A stopped device takes no samples: they are dropped, not queued behind
+    // the ones it would play once it runs again.
+    if (!audioStalled) {
+      convertInterleaved(written);
+      ring.push(samplesF32, written);
+    }
   } else if (port) {
     // A fresh packet each time: the port takes it by transfer, so nothing is
     // copied on the way to the worklet.
@@ -141,19 +179,41 @@ function tick(time: number, delivery: number): void {
   }
   const interval = lastTickTime === 0 ? 0 : time - lastTickTime;
   lastTickTime = time;
-  const owed = pacer.owed(time);
+  const wallOwed = pacer.owed(time);
   const fill = ring?.available() ?? 0;
+  const wasStalled = audioStalled;
+  audioStalled = ring !== null && audioStopped(time, fill);
+  // The first tick after a stop still reads the stale ring, which the worklet has
+  // only just cut back. The rate control leaves that tick out of its average.
+  const resumed = wasStalled && !audioStalled;
+  engine.setOutputRate(outputRate);
+  let owed = wallOwed;
   let trim = 0;
   let advanced = 0;
-  if (owed > 0) {
+  if (audioDriven && ring && !audioStalled) {
+    // The audio sets the pace: the core makes what the ring is short of, at the
+    // clock it runs at untrimmed. The fill holds at its target, so the device's
+    // clock sets the rate, and the wall clock's time is not paid back.
+    clockHz = pacer.cyclesPerSecond;
+    engine.setAudioClock(clockHz);
+    const missing = Math.max(0, AUDIO_FILL_TARGET_FRAMES - fill);
+    owed = Math.round((missing * clockHz) / outputRate);
+    if (owed > 0) {
+      advanced = engine.tickCycles(owed);
+      pumpAudio();
+    }
+  } else if (wallOwed > 0) {
     // The resampler is told the clock the core runs at, so the audio keeps its
     // rate per second of the host's time. The ring trims that by a fraction of
     // a percent, enough to hold its fill whatever the audio device's clock does.
-    trim = ring && rateControlOn ? rateControl.update(fill) : 0;
+    trim =
+      ring && rateControlOn && !audioStalled && !resumed
+        ? rateControl.update(fill)
+        : 0;
     clockHz = pacer.cyclesPerSecond / (1 + trim);
     engine.setAudioClock(clockHz);
-    advanced = engine.tickCycles(owed);
-    pacer.ran(owed, advanced);
+    advanced = engine.tickCycles(wallOwed);
+    pacer.ran(wallOwed, advanced);
     pumpAudio();
   }
   const presented = frame();
@@ -173,17 +233,20 @@ function tick(time: number, delivery: number): void {
     post({
       type: "stats",
       stats: statsCollector.report(
-        time,
         {
           refreshHz: pacer.refreshHz,
           ticksPerFrame: pacer.ticksPerFrame,
           cyclesPerSecond: pacer.cyclesPerSecond,
           driver: tickDriver,
         },
-        ring?.diagnostics() ?? {
-          underrunBlocks: 0,
-          silentFrames: 0,
-          overflowFrames: 0,
+        {
+          ...(ring?.diagnostics() ?? {
+            underrunBlocks: 0,
+            silentFrames: 0,
+            overflowFrames: 0,
+          }),
+          sampleRate: outputRate,
+          stalled: audioStalled,
         },
       ),
     });
@@ -332,6 +395,13 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
       break;
     case "mask":
       setMask(message.mask);
+      break;
+    case "outputRate":
+      outputRate = message.hz;
+      break;
+    case "pacing":
+      pacer.setLock(message.lock);
+      audioDriven = message.audio;
       break;
     case "rateControl":
       // Turning it on starts from a clean average, not from an old one.

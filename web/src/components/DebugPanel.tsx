@@ -9,8 +9,10 @@ import {
   type ReactNode,
 } from "react";
 import { RING_FRAMES, RING_PREBUFFER_FRAMES } from "../audio/constants";
+import type { DeviceTiming } from "../emulator/audio";
 import type { DebugStats } from "../emulator/debugStats";
 import { getStats, subscribeStats } from "../emulator/debugStore";
+import { PACING_LABELS, type PacingMode } from "../emulator/pacingModes";
 
 const SPARK_WIDTH = 120;
 const SPARK_HEIGHT = 26;
@@ -96,14 +98,23 @@ function usePageRefresh(): number {
   return hz;
 }
 
-function Rows({ s }: { s: DebugStats }) {
+function Rows({
+  s,
+  framesPerSecond,
+}: {
+  s: DebugStats;
+  framesPerSecond: number;
+}) {
   const pageHz = usePageRefresh();
   const locked = s.ticksPerFrame > 0;
   return (
     <>
       <Row label="refresh">
-        worker {s.refreshHz > 0 ? `${s.refreshHz.toFixed(2)} Hz` : "—"} · page{" "}
-        {pageHz > 0 ? `${pageHz.toFixed(2)} Hz` : "—"}
+        worker{" "}
+        {s.driver === "frame" && s.refreshHz > 0
+          ? `${s.refreshHz.toFixed(2)} Hz`
+          : "—"}{" "}
+        · page {pageHz > 0 ? `${pageHz.toFixed(2)} Hz` : "—"}
       </Row>
       <Row label="driver">
         {s.driver === "timer" ? "timer (frames slow)" : "page frames"}
@@ -112,8 +123,7 @@ function Rows({ s }: { s: DebugStats }) {
         {locked ? `${s.ticksPerFrame} tick/frame` : "wall clock"}
       </Row>
       <Row label="frames">
-        {s.framesPerSecond.toFixed(2)}/s · longest hold {s.longestHoldTicks}{" "}
-        ticks
+        {framesPerSecond.toFixed(1)}/s · longest hold {s.longestHoldTicks} ticks
       </Row>
       <Row label="tick">
         {s.tickMs.toFixed(2)} ms · spread {s.tickSpreadMs.toFixed(2)} ms
@@ -137,6 +147,9 @@ function Rows({ s }: { s: DebugStats }) {
         underruns {s.underrunBlocks} · silent {s.silentFrames} · dropped{" "}
         {s.overflowFrames}
       </Row>
+      <Row label="output">
+        {s.sampleRate} Hz · {s.stalled ? "stalled" : "flowing"}
+      </Row>
       <Row label="tick run">
         owed {s.owed} · ran {s.advanced}
       </Row>
@@ -147,11 +160,53 @@ function Rows({ s }: { s: DebugStats }) {
   );
 }
 
-export function DebugPanel() {
+export function DebugPanel({
+  pacing,
+  onCyclePacing,
+  framesPerSecond,
+  device,
+  audioRing,
+  rateOn,
+  onToggleRate,
+}: {
+  pacing: PacingMode;
+  onCyclePacing: () => void;
+  framesPerSecond: number;
+  device: DeviceTiming | null;
+  audioRing: boolean;
+  rateOn: boolean;
+  onToggleRate: () => void;
+}) {
   const stats = useSyncExternalStore(subscribeStats, getStats);
+  // Audio mode without the shared ring falls back to the wall clock; say so.
+  const label =
+    pacing === "audio" && !audioRing
+      ? `${PACING_LABELS[pacing]} (no ring)`
+      : PACING_LABELS[pacing];
   return (
     <div className="debug-panel" aria-label="Debug view">
-      {stats === null ? "Waiting for the emulator…" : <Rows s={stats} />}
+      <Row label="pacing">
+        <button className="debug-button" type="button" onClick={onCyclePacing}>
+          {label}
+        </button>
+      </Row>
+      <Row label="device">
+        {device?.latencyMs != null ? `${device.latencyMs.toFixed(1)} ms` : "—"}{" "}
+        · clock{" "}
+        {device?.driftPpm != null
+          ? `${device.driftPpm >= 0 ? "+" : ""}${device.driftPpm.toFixed(0)} ppm`
+          : "—"}
+      </Row>
+      <Row label="rate control">
+        <button className="debug-button" type="button" onClick={onToggleRate}>
+          {rateOn ? "on" : "off"}
+        </button>
+      </Row>
+      {stats === null ? (
+        "Waiting for the emulator…"
+      ) : (
+        <Rows s={stats} framesPerSecond={framesPerSecond} />
+      )}
     </div>
   );
 }

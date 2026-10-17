@@ -13,6 +13,7 @@
  * Runs in an `AudioWorkletGlobalScope`: no `window`, no DOM, no `AudioContext`.
  */
 
+import { MAX_QUEUED_FRAMES } from "./constants";
 import { AudioRing } from "./ring";
 
 /**
@@ -66,6 +67,10 @@ class EmulatorProcessor extends AudioWorkletProcessor {
       this.port.onmessage = (event: MessageEvent<AudioPacket>) => {
         this.#queue.push(event.data.samples);
         this.#queued += event.data.samples.length / 2;
+        // As on the ring: past the cap, the oldest audio goes, down to the prebuffer.
+        if (this.#queued > MAX_QUEUED_FRAMES) {
+          this.#dropTo(this.#prebuffer);
+        }
       };
     }
   }
@@ -75,6 +80,13 @@ class EmulatorProcessor extends AudioWorkletProcessor {
     const outR = outputs[0]?.[1];
     if (!outL || !outR) {
       return true;
+    }
+    // A context that was stopped comes back with the sound it missed. Past the
+    // cap, the oldest of it is dropped down to the prebuffer, so the picture and
+    // the sound stay together from the first block.
+    const queued = this.#ring ? this.#ring.available() : 0;
+    if (queued > MAX_QUEUED_FRAMES) {
+      this.#ring?.discard(queued - this.#prebuffer);
     }
 
     const available = this.#ring ? this.#ring.available() : this.#queued;
@@ -97,6 +109,26 @@ class EmulatorProcessor extends AudioWorkletProcessor {
     }
     // Returning true keeps the node alive so the graph is not torn down.
     return true;
+  }
+
+  /**
+   * Port transport: drop the oldest audio until `keep` frames are left. Whole
+   * packets go first; the packet being played is cut short, so the queue lands
+   * on `keep` and not below it.
+   */
+  #dropTo(keep: number): void {
+    while (this.#queued > keep && this.#queue.length > 1) {
+      const packet = this.#queue[0];
+      const left = (packet?.length ?? 0) / 2 - this.#offset;
+      if (this.#queued - left < keep) {
+        this.#offset += this.#queued - keep;
+        this.#queued = keep;
+        return;
+      }
+      this.#queue.shift();
+      this.#offset = 0;
+      this.#queued -= left;
+    }
   }
 
   #pullQueue(outL: Float32Array, outR: Float32Array): number {

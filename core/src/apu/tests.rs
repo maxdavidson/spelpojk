@@ -90,6 +90,20 @@ fn output_rate_follows_the_clock_the_host_runs_at() {
   assert!((44_098..=44_102).contains(&frames), "frames: {frames}");
 }
 
+#[test]
+fn output_rate_follows_the_device_rate_the_host_sets() {
+  let mut apu = APU::new(SystemMode::Dmg);
+  apu.write(0xFF26, 0x80); // power on; the DAC emits silence even with no channel
+  apu.set_rate_hz(48_000);
+  apu.set_clock_hz(4_194_304);
+  // One second at the hardware clock: 1024 chunks of 4096 T-cycles.
+  for _ in 0..1024 {
+    apu.tick(TCycles(4096));
+  }
+  let frames = apu.take_samples().len() / 2;
+  assert!((47_999..=48_001).contains(&frames), "frames: {frames}");
+}
+
 /// Tick ~0.1 s in 4096-T chunks.
 fn tick_tenth(bus: &mut Bus) {
   for _ in 0..103 {

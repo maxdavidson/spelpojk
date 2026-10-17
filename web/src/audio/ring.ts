@@ -110,6 +110,20 @@ export class AudioRing {
     return n;
   }
 
+  /**
+   * Producer: the frames read so far, as a counter that wraps. It stops moving
+   * while the reader is stopped, which is how the producer tells.
+   */
+  consumed(): number {
+    return Atomics.load(this.#head, READ);
+  }
+
+  /** Consumer: drop the oldest `frames` queued frames without playing them. */
+  discard(frames: number): void {
+    const read = Atomics.load(this.#head, READ);
+    Atomics.store(this.#head, READ, (read + frames) >>> 0);
+  }
+
   /** Consumer: record a block that had to be filled with silence. */
   reportUnderrun(silentFrames: number): void {
     Atomics.add(this.#head, UNDERRUN_BLOCKS, 1);

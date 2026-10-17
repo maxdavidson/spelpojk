@@ -23,12 +23,17 @@
  *     come from different moments.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AudioController, type AudioState } from "./emulator/audio";
+import {
+  AudioController,
+  type AudioState,
+  type DeviceTiming,
+} from "./emulator/audio";
 import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
 import { BLEND_MODES } from "./emulator/blend";
 import { publishStats } from "./emulator/debugStore";
 import { InputManager } from "./emulator/input";
+import { PACING_MODES, type PacingMode } from "./emulator/pacingModes";
 import { Rumble } from "./haptics";
 import {
   deleteProgress,
@@ -104,6 +109,9 @@ export function App() {
   const [audioState, setAudioState] = useState<AudioState>("none");
   const [paused, setPaused] = useState(false);
   const [fps, setFps] = useState(0);
+  const [device, setDevice] = useState<DeviceTiming | null>(null);
+  // Whether the audio reaches the worker through the shared ring. Audio-paced mode needs it.
+  const [audioRing, setAudioRing] = useState(true);
   const [pads, setPads] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const fullscreen = useFullscreen();
@@ -119,7 +127,18 @@ export function App() {
   const [debugOn, setDebugOn] = useState(false);
   const [blendMode, setBlendMode] = useState(0);
   const blendRef = useRef(0);
-  // The audio rate control, for the pause sheet's A/B test. On by default.
+  // The pacing mode, picked in the debug view. A ref too, since a new emulator
+  // reads it.
+  const [pacingMode, setPacingMode] = useState<PacingMode>("auto");
+  const pacingRef = useRef<PacingMode>("auto");
+  const cyclePacing = useCallback(() => {
+    const index = PACING_MODES.indexOf(pacingRef.current);
+    const next = PACING_MODES[(index + 1) % PACING_MODES.length] ?? "auto";
+    pacingRef.current = next;
+    setPacingMode(next);
+    hostRef.current?.setPacing(next);
+  }, []);
+  // The audio rate control, toggled in the debug view. On by default.
   const [rateOn, setRateOn] = useState(true);
   const rateRef = useRef(true);
   const toggleRate = useCallback(() => {
@@ -235,6 +254,9 @@ export function App() {
           hostRef.current = host;
           host.setBlend(BLEND_MODES[blendRef.current]?.weights ?? [1]);
           host.setRateControl(rateRef.current);
+          host.setPacing(pacingRef.current);
+          host.setOutputRate(audio.sampleRate);
+          setAudioRing(endpoint.kind === "sab");
         }
 
         // Boot the ROM with its battery, then resume the save state if there is
@@ -382,29 +404,21 @@ export function App() {
     };
   }, [sheetOpen, romKey]);
 
-  // Frame-rate readout. Measures the emulator's own frame counter against a
-  // fresh window each interval: comparing against the *cumulative* elapsed
-  // time instead makes the figure decay every second even at a steady speed.
+  // Frame-rate readout, once a second, over the emulator's last few seconds of
+  // frames: a single second is too coarse to tell 59.7 from 60.
   useEffect(() => {
     if (status !== "running" || paused) {
       setFps(0);
+      setDevice(null);
       return;
     }
-    let previous = hostRef.current?.frameCount ?? 0;
-    let windowStart = performance.now();
     const id = window.setInterval(() => {
-      const total = hostRef.current?.frameCount ?? previous;
-      const now = performance.now();
-      const elapsed = now - windowStart;
-      windowStart = now;
-      if (elapsed <= 0) {
-        return;
-      }
-      setFps(Math.round(((total - previous) / elapsed) * 1000));
-      previous = total;
+      setFps(hostRef.current?.framesPerSecond ?? 0);
+      audio.sampleTiming();
+      setDevice(audio.deviceTiming);
     }, 1000);
     return () => window.clearInterval(id);
-  }, [status, paused]);
+  }, [status, paused, audio]);
 
   // ---- render --------------------------------------------------------------
 
@@ -543,12 +557,7 @@ export function App() {
                   aria-label="Frame rate: tap for the debug view"
                   onClick={() => setDebugOn((on) => !on)}
                 >
-                  {fps} fps
-                </button>
-              )}
-              {status === "running" && (
-                <button className="chip" onClick={toggleRate}>
-                  Rate {rateOn ? "on" : "off"}
+                  {fps.toFixed(1)} fps
                 </button>
               )}
               <button
@@ -561,7 +570,17 @@ export function App() {
             </div>
           </header>
           <TouchControls onPress={onPress} input={input} />
-          {debugOn && <DebugPanel />}
+          {debugOn && (
+            <DebugPanel
+              pacing={pacingMode}
+              onCyclePacing={cyclePacing}
+              framesPerSecond={fps}
+              device={device}
+              audioRing={audioRing}
+              rateOn={rateOn}
+              onToggleRate={toggleRate}
+            />
+          )}
         </>
       )}
       {!title && (

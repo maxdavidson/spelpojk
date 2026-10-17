@@ -124,7 +124,7 @@ impl APU {
   /// windows of constant gain, so they equal the gain itself; the tail
   /// restarts the window.
   pub(super) fn mix_span(&mut self, (gain_l, gain_r): (u32, u32), cycles: u32) {
-    let acc = self.res_acc + 44_100 * cycles;
+    let acc = self.res_acc + self.rate_hz * cycles;
     let emits = acc / self.clock_hz;
     if emits == 0 {
       self.mix_sum_l += gain_l * cycles;
@@ -134,7 +134,7 @@ impl APU {
     } else {
       // The first emit lands `first` cycles in; after the last, the
       // remainder in `res_acc` counts the cycles since (it is below one
-      // cycle's 44_100 right after an emit).
+      // cycle's `rate_hz` right after an emit).
       let first = self.cycles_to_emit();
       let n = (self.mix_count + first).max(1);
       let avg_l = (self.mix_sum_l + gain_l * first) / n;
@@ -144,7 +144,7 @@ impl APU {
         self.push_frames(gain_l, gain_r, (emits - 1) as usize);
       }
       self.res_acc = acc - emits * self.clock_hz;
-      let tail = self.res_acc / 44_100;
+      let tail = self.res_acc / self.rate_hz;
       self.mix_sum_l = gain_l * tail;
       self.mix_sum_r = gain_r * tail;
       self.mix_count = tail;
@@ -199,7 +199,10 @@ impl APU {
     // Every emit leaves `res_acc` below the threshold, so this is at least 1.
     // Saturating keeps an out-of-range restored value from wrapping; it then
     // reads 0 and the caller's per-cycle path emits it.
-    self.clock_hz.saturating_sub(self.res_acc).div_ceil(44_100)
+    self
+      .clock_hz
+      .saturating_sub(self.res_acc)
+      .div_ceil(self.rate_hz)
   }
 
   /// Run oscillators and mixer for `cycles` T-cycles. Gated on power:

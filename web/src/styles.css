@@ -933,6 +933,17 @@ p.empty {
   pointer-events: none;
 }
 
+/* The one control in the view, so it takes taps. */
+.debug-button {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  pointer-events: auto;
+}
+
 .debug-row {
   display: flex;
   justify-content: space-between;

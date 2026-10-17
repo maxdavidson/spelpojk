@@ -12,6 +12,7 @@
  */
 import type { ButtonMask } from "./buttons";
 import type { DebugStats } from "./debugStats";
+import { PACING_SETTINGS, type PacingMode } from "./pacingModes";
 
 /** The timer's period when it drives the ticks, in milliseconds. */
 const TIMER_TICK_MS = 4;
@@ -19,8 +20,10 @@ const TIMER_TICK_MS = 4;
 const SLOW_FRAME_MS = 25;
 /** ...which hands them back once the frames run at 50 Hz or better. */
 const FAST_FRAME_MS = 20;
-/** How many recent frames judge the frame rate. */
+/** How many recent frames judge the frame gaps. */
 const FRAME_SAMPLES = 30;
+/** The frame rate is measured over this many milliseconds of frames. */
+const FRAME_RATE_WINDOW_MS = 10_000;
 import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
 
 export type EmulatorStatus = "idle" | "running" | "paused" | "error";
@@ -73,9 +76,12 @@ export class Emulator {
   #timer = 0;
   /** Whether the page's frames are too slow to drive the ticks. */
   #slow = false;
+  /** The pacing mode the page is set to. */
+  #pacing: PacingMode = "auto";
   readonly #frameGaps: number[] = [];
   #lastFrame = 0;
-  #framesValue = 0;
+  /** The core's frame count, with the time each count arrived, over the window. */
+  #frameSamples: Array<[number, number]> = [];
   #statusValue: EmulatorStatus = "idle";
 
   /** Use `connect`, which also transfers the canvas and the audio endpoint. */
@@ -156,6 +162,7 @@ export class Emulator {
     this.#send({ type: "start" });
     this.#frameGaps.length = 0;
     this.#lastFrame = 0;
+    this.#frameSamples = [];
     if (this.#frameRequest === 0) {
       this.#frameRequest = requestAnimationFrame(this.#onFrame);
     }
@@ -203,9 +210,18 @@ export class Emulator {
     return this.#statusValue;
   }
 
-  /** Emulated frames completed, as of the last state message. */
-  get frameCount(): number {
-    return this.#framesValue;
+  /**
+   * The emulated frame rate over the last few seconds, from when the frame
+   * counts arrived here. Zero until there is a second of frames to measure.
+   */
+  get framesPerSecond(): number {
+    const first = this.#frameSamples[0];
+    const last = this.#frameSamples.at(-1);
+    if (!first || !last) {
+      return 0;
+    }
+    const seconds = (last[0] - first[0]) / 1000;
+    return seconds >= 1 ? (last[1] - first[1]) / seconds : 0;
   }
 
   /**
@@ -216,14 +232,14 @@ export class Emulator {
    */
   readonly #onFrame = (time: number): void => {
     this.#noteFrame(time);
-    if (!this.#slow) {
+    if (!this.#timerDriven()) {
       this.#tick(time);
     }
     this.#frameRequest = requestAnimationFrame(this.#onFrame);
   };
 
   readonly #onTimer = (): void => {
-    if (this.#slow) {
+    if (this.#timerDriven()) {
       this.#tick(performance.now());
     }
   };
@@ -234,8 +250,46 @@ export class Emulator {
       type: "tick",
       time,
       sent: performance.timeOrigin + performance.now(),
-      driver: this.#slow ? "timer" : "frame",
+      driver: this.#timerDriven() ? "timer" : "frame",
     });
+  }
+
+  /**
+   * Keep the frame counts that fall within the frame-rate window. A count that
+   * went backwards is a new game or a restored state, so the window starts over.
+   */
+  #noteFrames(frames: number): void {
+    const now = performance.now();
+    const last = this.#frameSamples.at(-1);
+    if (last && frames < last[1]) {
+      this.#frameSamples = [];
+    }
+    this.#frameSamples.push([now, frames]);
+    // One sample older than the window is kept, so the window is measured whole.
+    while (
+      this.#frameSamples.length > 2 &&
+      now - (this.#frameSamples[1]?.[0] ?? now) >= FRAME_RATE_WINDOW_MS
+    ) {
+      this.#frameSamples.shift();
+    }
+  }
+
+  /** Whether the timer sends the ticks, under the pacing mode. */
+  #timerDriven(): boolean {
+    const driver = PACING_SETTINGS[this.#pacing].driver;
+    return driver === "timer" || (driver === "auto" && this.#slow);
+  }
+
+  /** The rate the audio device runs at: the core makes its samples at this rate. */
+  setOutputRate(hz: number): void {
+    this.#send({ type: "outputRate", hz });
+  }
+
+  /** Set the pacing mode: the driver here, and the lock and audio pace in the worker. */
+  setPacing(mode: PacingMode): void {
+    this.#pacing = mode;
+    const { lock, audio } = PACING_SETTINGS[mode];
+    this.#send({ type: "pacing", lock, audio });
   }
 
   /** Judge the frame rate from recent frames: slow ones hand the ticks to the timer. */
@@ -300,7 +354,7 @@ export class Emulator {
         this.#queued.length = 0;
         return;
       case "state":
-        this.#framesValue = message.frames;
+        this.#noteFrames(message.frames);
         // A state message can still be in flight when the game pauses. It must
         // not start the motor again, since nothing would stop it.
         if (this.#statusValue === "running") {

@@ -140,6 +140,13 @@ impl Engine {
     self.inner.set_audio_clock(hz);
   }
 
+  /// The output sample rate, in Hz: the rate the audio device runs at (see
+  /// [`Engine::set_output_rate`]).
+  #[wasm_bindgen(js_name = setOutputRate)]
+  pub fn set_output_rate(&mut self, hz: u32) {
+    self.inner.set_output_rate(hz);
+  }
+
   #[wasm_bindgen(js_name = tickCycles)]
   pub fn tick_cycles(&mut self, cycles: u32) -> u32 {
     u32::try_from(self.inner.tick_cycles(u64::from(cycles))).unwrap_or(u32::MAX)

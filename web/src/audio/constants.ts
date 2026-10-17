@@ -6,8 +6,9 @@
  */
 
 /**
- * The core's output rate, and the rate the AudioContext is asked for. Nothing
- * resamples, so the context has to run at this rate.
+ * The rate the AudioContext is asked for. The browser may run it at another
+ * rate, so the core is then set to the context's actual rate (`setOutputRate`);
+ * this is the rate until the context has reported it.
  */
 export const SAMPLE_RATE = 44_100;
 
@@ -26,6 +27,21 @@ export const RING_FRAMES = 8192;
  * does not reach this path.
  */
 export const RING_PREBUFFER_FRAMES = 1024;
+
+/**
+ * The most the worklet lets the ring hold, in frames: about 93 ms. Normal play
+ * stays near the prebuffer, so anything above this is audio that arrived while
+ * the context was stopped. The worklet drops it, rather than playing sound that
+ * is seconds behind the picture.
+ */
+export const MAX_QUEUED_FRAMES = 4096;
+
+/**
+ * The fill the audio-paced mode keeps the ring at, in frames: about 46 ms. The
+ * core makes just enough to hold it, so a late tick can drain this much before
+ * the audio runs dry.
+ */
+export const AUDIO_FILL_TARGET_FRAMES = 2048;
 
 /**
  * The same, on the MessagePort fallback. Port messages go through the browser's

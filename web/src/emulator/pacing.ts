@@ -27,6 +27,13 @@ const LOCK_TOLERANCE = 0.02;
  */
 const ENTER_MS = 2000;
 const EXIT_MS = 3000;
+/**
+ * How far a tick's interval may sit from the locked tick period, as a share, and
+ * still be paid the locked share of a frame. Outside it, the tick is paid its
+ * wall-clock time, so a timer that took over the ticks, or a display that has
+ * just changed rate, does not run the game fast or slow while the lock is held.
+ */
+const TICK_TOLERANCE = 0.25;
 
 export class Pacer {
   /** Timestamp of the previous tick, or 0 before the first one. */
@@ -35,6 +42,8 @@ export class Pacer {
   #debt = 0;
   /** Cycles run past the budget, to be given back on the next tick. */
   #overshoot = 0;
+  /** Whether the game may lock to a display's 60 Hz multiple. */
+  #lockEnabled = true;
   /** Recent tick intervals, in milliseconds. */
   readonly #intervals: number[] = [];
   /** Ticks per frame while the display is locked to 60 Hz; 0 when not locked. */
@@ -44,6 +53,8 @@ export class Pacer {
   /** The lock the latest measurement points at (0 for none), and for how long. */
   #candidate = 0;
   #candidateMs = 0;
+  /** Whether the latest tick was paid the locked share of a frame. */
+  #lockedTick = false;
 
   /**
    * Forget the previous tick. Called when the game starts, so the time spent
@@ -54,17 +65,29 @@ export class Pacer {
     this.#last = 0;
     this.#debt = 0;
     this.#overshoot = 0;
+    this.#lockedTick = false;
   }
 
   /**
    * The T-cycles per second the game is running at: the frame rate times the
-   * frame length while locked, the hardware clock otherwise.
+   * frame length while the latest tick kept the lock, the hardware clock
+   * otherwise.
    */
   get cyclesPerSecond(): number {
-    if (this.#ticksPerFrame > 0 && this.#hz > 0) {
+    if (this.#lockedTick && this.#hz > 0) {
       return (FRAME_CYCLES * this.#hz) / this.#ticksPerFrame;
     }
     return MASTER_CLOCK;
+  }
+
+  /** Turn the lock to 60 Hz multiples on or off; off drops any lock at once. */
+  setLock(enabled: boolean): void {
+    this.#lockEnabled = enabled;
+    if (!enabled) {
+      this.#ticksPerFrame = 0;
+      this.#candidate = 0;
+      this.#candidateMs = 0;
+    }
   }
 
   /** The measured display refresh rate, in Hz; 0 until it is measured. */
@@ -102,7 +125,8 @@ export class Pacer {
     const interval = now - this.#last;
     this.#last = now;
     this.#measure(interval);
-    if (this.#ticksPerFrame > 0) {
+    this.#lockedTick = this.#onLock(interval);
+    if (this.#lockedTick) {
       return FRAME_CYCLES / this.#ticksPerFrame;
     }
 
@@ -120,6 +144,15 @@ export class Pacer {
     return owed;
   }
 
+  /** Whether a tick at this interval keeps the locked pace. */
+  #onLock(interval: number): boolean {
+    if (this.#ticksPerFrame === 0 || interval <= 0) {
+      return false;
+    }
+    const period = 1000 / (60 * this.#ticksPerFrame);
+    return Math.abs(interval / period - 1) < TICK_TOLERANCE;
+  }
+
   /** Update the lock from the median tick interval, once there are enough. */
   #measure(interval: number): void {
     if (interval <= 0) {
@@ -132,16 +165,32 @@ export class Pacer {
     if (this.#intervals.length < RATE_SAMPLES) {
       return;
     }
+    // The median finds the typical interval, and the mean of the intervals near
+    // it gives the rate. A timestamp resolution of a millisecond makes the
+    // median of 16 ms ticks read 16 or 17, which is 6% apart. The mean is not
+    // thrown off that way, and one long stall is left out of it.
     const sorted = [...this.#intervals].sort((a, b) => a - b);
     const median = sorted[sorted.length >> 1] ?? interval;
-    const hz = 1000 / median;
+    let sum = 0;
+    let count = 0;
+    for (const value of this.#intervals) {
+      if (Math.abs(value / median - 1) <= TICK_TOLERANCE) {
+        sum += value;
+        count += 1;
+      }
+    }
+    const hz = count > 0 ? (1000 * count) / sum : 0;
     this.#hz = hz;
     const ticks = Math.round(hz / 60);
     const matches =
-      ticks >= 1 && Math.abs(hz / (60 * ticks) - 1) < LOCK_TOLERANCE;
+      this.#lockEnabled &&
+      ticks >= 1 &&
+      Math.abs(hz / (60 * ticks) - 1) < LOCK_TOLERANCE;
     const candidate = matches ? ticks : 0;
     if (candidate === this.#candidate) {
-      this.#candidateMs += interval;
+      // A stall is counted up to one catch-up's worth, so one long stall cannot
+      // complete a hold on its own.
+      this.#candidateMs += Math.min(interval, MAX_CATCHUP_MS);
     } else {
       this.#candidate = candidate;
       this.#candidateMs = 0;

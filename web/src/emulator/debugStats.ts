@@ -27,8 +27,7 @@ export interface DebugStats {
   /** The median display tick interval, and the spread of the recent ticks. */
   tickMs: number;
   tickSpreadMs: number;
-  /** New frames presented per second, and the longest run of ticks without one. */
-  framesPerSecond: number;
+  /** The longest run of ticks without a new frame. */
   longestHoldTicks: number;
   /** The T-cycles the last tick was due, and what the core ran. */
   owed: number;
@@ -37,6 +36,9 @@ export interface DebugStats {
   underrunBlocks: number;
   silentFrames: number;
   overflowFrames: number;
+  /** The rate the core makes its samples at, and whether the device has stopped reading. */
+  sampleRate: number;
+  stalled: boolean;
   /** How long the ticks' messages took to arrive, median and worst, over the recent ticks. */
   deliveryMs: number;
   deliveryMaxMs: number;
@@ -76,12 +78,10 @@ export class StatsCollector {
   readonly #fill: number[] = [];
   readonly #trim: number[] = [];
   readonly #delivery: number[] = [];
-  #presented = 0;
   #holdRun = 0;
   #longestHold = 0;
   #fillMin = Number.POSITIVE_INFINITY;
   #fillMax = Number.NEGATIVE_INFINITY;
-  #windowStart = -1;
   #last: TickSample | null = null;
 
   record(sample: TickSample): void {
@@ -94,7 +94,6 @@ export class StatsCollector {
     this.#fillMin = Math.min(this.#fillMin, sample.fill);
     this.#fillMax = Math.max(this.#fillMax, sample.fill);
     if (sample.presented) {
-      this.#presented += 1;
       this.#longestHold = Math.max(this.#longestHold, this.#holdRun);
       this.#holdRun = 0;
     } else {
@@ -108,7 +107,6 @@ export class StatsCollector {
    * window; the audio counters and the pacing values come from the caller.
    */
   report(
-    now: number,
     pacing: {
       refreshHz: number;
       ticksPerFrame: number;
@@ -119,11 +117,11 @@ export class StatsCollector {
       underrunBlocks: number;
       silentFrames: number;
       overflowFrames: number;
+      sampleRate: number;
+      stalled: boolean;
     },
   ): DebugStats {
     const last = this.#last;
-    const seconds =
-      this.#windowStart < 0 ? 0 : (now - this.#windowStart) / 1000;
     const sorted = [...this.#ticks].sort((a, b) => a - b);
     const spread =
       sorted.length > 0 ? (sorted.at(-1) ?? 0) - (sorted[0] ?? 0) : 0;
@@ -137,7 +135,6 @@ export class StatsCollector {
       fillMax: Number.isFinite(this.#fillMax) ? this.#fillMax : 0,
       tickMs: median(this.#ticks),
       tickSpreadMs: spread,
-      framesPerSecond: seconds > 0 ? this.#presented / seconds : 0,
       longestHoldTicks: Math.max(this.#longestHold, this.#holdRun),
       deliveryMs: median(this.#delivery),
       deliveryMaxMs: this.#delivery.reduce(
@@ -153,8 +150,6 @@ export class StatsCollector {
         tick: [...this.#ticks],
       },
     };
-    this.#windowStart = now;
-    this.#presented = 0;
     this.#longestHold = 0;
     this.#fillMin = Number.POSITIVE_INFINITY;
     this.#fillMax = Number.NEGATIVE_INFINITY;

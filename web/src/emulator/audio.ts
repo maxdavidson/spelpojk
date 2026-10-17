@@ -37,6 +37,19 @@ import type { AudioEndpoint } from "./protocol";
 /** The context's state, or `none` before the first `unlock`. */
 export type AudioState = AudioContextState | "none";
 
+/** What the device reports about its output, for the debug view. */
+export interface DeviceTiming {
+  /** Base latency plus output latency, in milliseconds; null if the browser does not say. */
+  latencyMs: number | null;
+  /** The device clock against the page clock, in parts per million; null until measured. */
+  driftPpm: number | null;
+}
+
+/** Timing samples kept for the drift: one a second, so about a minute. */
+const TIMING_SAMPLES = 60;
+/** The span the drift needs before it is reported, in milliseconds. */
+const DRIFT_SPAN_MS = 5000;
+
 /**
  * Safari's Audio Session API, typed by hand: the DOM library does not describe
  * it. Only `type` is used.
@@ -66,6 +79,8 @@ export class AudioController {
   /** Settles when the graph exists and `#endpoint` is set. Needs no gesture. */
   #graph: Promise<void> = Promise.resolve();
   #mutedValue = false;
+  /** (page time, device time) pairs from `sampleTiming`, oldest first. */
+  #timing: Array<readonly [number, number]> = [];
   #listeners = new Set<(state: AudioState) => void>();
 
   /**
@@ -119,6 +134,51 @@ export class AudioController {
    */
   ready(): Promise<void> {
     return this.#graph;
+  }
+
+  /** The rate the context runs at, which the core makes its samples at. */
+  get sampleRate(): number {
+    return this.#context?.sampleRate ?? SAMPLE_RATE;
+  }
+
+  /**
+   * Take one timing sample from the device: the sample it is playing, and when
+   * on the page clock. Called about once a second while the sound runs.
+   */
+  sampleTiming(): void {
+    const context = this.#context;
+    if (!context || context.state !== "running") {
+      this.#timing.length = 0;
+      return;
+    }
+    // Either time may be missing, or zero before the device has played anything.
+    const { contextTime = 0, performanceTime = 0 } =
+      context.getOutputTimestamp();
+    if (contextTime === 0 || performanceTime === 0) {
+      return;
+    }
+    this.#timing.push([performanceTime, contextTime]);
+    if (this.#timing.length > TIMING_SAMPLES) {
+      this.#timing.shift();
+    }
+  }
+
+  /** The device's reported latency, and its clock's drift from the page clock. */
+  get deviceTiming(): DeviceTiming {
+    const context = this.#context;
+    const latencyMs =
+      context && context.outputLatency !== undefined
+        ? ((context.baseLatency ?? 0) + (context.outputLatency ?? 0)) * 1000
+        : null;
+    const first = this.#timing[0];
+    const last = this.#timing.at(-1);
+    let driftPpm: number | null = null;
+    if (first && last && last[0] - first[0] >= DRIFT_SPAN_MS) {
+      // Device seconds advanced per page second, less one.
+      const slope = (last[1] - first[1]) / ((last[0] - first[0]) / 1000);
+      driftPpm = (slope - 1) * 1e6;
+    }
+    return { latencyMs, driftPpm };
   }
 
   /** The current state of the context. */

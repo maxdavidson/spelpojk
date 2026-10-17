@@ -151,6 +151,12 @@ impl Engine {
     self.apu.set_clock_hz(hz);
   }
 
+  /// Set the output sample rate, in Hz: the rate the host's audio device runs
+  /// at. Samples come out at this rate per second of the host's time.
+  pub fn set_output_rate(&mut self, hz: u32) {
+    self.apu.set_rate_hz(hz);
+  }
+
   pub fn take_serial(&mut self) -> Box<[u8]> {
     let mut out = Vec::new();
     self.serial.take_output_into(&mut out);
