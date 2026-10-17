@@ -8,10 +8,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { RING_FRAMES, RING_PREBUFFER_FRAMES } from "../audio/constants";
+import { RING_FRAMES } from "../audio/constants";
 import type { DeviceTiming } from "../emulator/audio";
 import type { DebugStats } from "../emulator/debugStats";
-import { getStats, subscribeStats } from "../emulator/debugStore";
+import { getHistory, getStats, subscribeStats } from "../emulator/debugStore";
+import type { Sample } from "../emulator/timeseries";
 import { PACING_LABELS, type PacingMode } from "../emulator/pacingModes";
 
 const SPARK_WIDTH = 120;
@@ -140,8 +141,7 @@ function Rows({
         {s.rateControlOn ? "on" : "off"}
       </Row>
       <Row label="ring">
-        {s.fill} of {RING_FRAMES} · {s.fillMin}–{s.fillMax} · target{" "}
-        {RING_PREBUFFER_FRAMES}
+        {s.fill} of {RING_FRAMES} · {s.fillMin}–{s.fillMax} · target {s.target}
       </Row>
       <Row label="audio">
         underruns {s.underrunBlocks} · silent {s.silentFrames} · dropped{" "}
@@ -160,6 +160,65 @@ function Rows({
   );
 }
 
+/** The span of time the charts show, in milliseconds. */
+const CHART_MS = 20000;
+const CHART_WIDTH = 300;
+const CHART_HEIGHT = 40;
+
+/**
+ * Values against time: the newest at the right, the last 20 s shown. `floor` is
+ * the least the scale reaches, and `reference` is a normal value, drawn dashed.
+ */
+function TimeChart({
+  label,
+  points,
+  unit,
+  floor,
+  reference,
+}: {
+  label: string;
+  points: readonly Sample[];
+  unit: string;
+  floor: number;
+  reference: number;
+}) {
+  const newest = points.at(-1)?.t ?? 0;
+  const shown = points.filter((point) => newest - point.t <= CHART_MS);
+  const last = shown.at(-1)?.v;
+  const peak = shown.reduce((high, point) => Math.max(high, point.v), 0);
+  const scale = Math.max(floor, peak * 1.1);
+  const y = (value: number) =>
+    CHART_HEIGHT - (Math.min(value, scale) / scale) * CHART_HEIGHT;
+  const line = shown
+    .map((point) => {
+      const x = ((CHART_MS - (newest - point.t)) / CHART_MS) * CHART_WIDTH;
+      return `${x.toFixed(1)},${y(point.v).toFixed(1)}`;
+    })
+    .join(" ");
+  return (
+    <div className="debug-chart">
+      <Row label={label}>
+        {last === undefined ? "—" : `${last.toFixed(1)} ${unit}`} · max{" "}
+        {peak.toFixed(1)} · scale {scale.toFixed(0)}
+      </Row>
+      <svg
+        className="debug-chart-svg"
+        viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+        preserveAspectRatio="none"
+      >
+        <line
+          className="debug-chart-ref"
+          x1="0"
+          x2={CHART_WIDTH}
+          y1={y(reference)}
+          y2={y(reference)}
+        />
+        <polyline points={line} />
+      </svg>
+    </div>
+  );
+}
+
 export function DebugPanel({
   pacing,
   onCyclePacing,
@@ -168,6 +227,7 @@ export function DebugPanel({
   audioRing,
   rateOn,
   onToggleRate,
+  onOpenLab,
 }: {
   pacing: PacingMode;
   onCyclePacing: () => void;
@@ -176,6 +236,7 @@ export function DebugPanel({
   audioRing: boolean;
   rateOn: boolean;
   onToggleRate: () => void;
+  onOpenLab: () => void;
 }) {
   const stats = useSyncExternalStore(subscribeStats, getStats);
   // Audio mode without the shared ring falls back to the wall clock; say so.
@@ -202,10 +263,45 @@ export function DebugPanel({
           {rateOn ? "on" : "off"}
         </button>
       </Row>
+      <Row label="lab">
+        <button className="debug-button" type="button" onClick={onOpenLab}>
+          open
+        </button>
+      </Row>
       {stats === null ? (
         "Waiting for the emulator…"
       ) : (
-        <Rows s={stats} framesPerSecond={framesPerSecond} />
+        <>
+          <Rows s={stats} framesPerSecond={framesPerSecond} />
+          <TimeChart
+            label="video · presented frame"
+            points={getHistory("present")}
+            unit="ms"
+            floor={20}
+            reference={16.7}
+          />
+          <TimeChart
+            label="video · display callback"
+            points={getHistory("raf")}
+            unit="ms"
+            floor={20}
+            reference={16.7}
+          />
+          <TimeChart
+            label="audio · timer on worker"
+            points={getHistory("audioTimer")}
+            unit="ms"
+            floor={8}
+            reference={4}
+          />
+          <TimeChart
+            label="audio · ring fill"
+            points={getHistory("fill")}
+            unit="fr"
+            floor={1024}
+            reference={stats.target}
+          />
+        </>
       )}
     </div>
   );

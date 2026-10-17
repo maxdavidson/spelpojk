@@ -37,11 +37,11 @@ export const RING_PREBUFFER_FRAMES = 1024;
 export const MAX_QUEUED_FRAMES = 4096;
 
 /**
- * The fill the audio-paced mode keeps the ring at, in frames: about 46 ms. The
- * core makes just enough to hold it, so a late tick can drain this much before
- * the audio runs dry.
+ * The fill the audio timer keeps the ring at, in frames: about 17 ms. The timer
+ * on iOS fires about every 8 to 12 ms, so this covers a late top-up with room
+ * to spare.
  */
-export const AUDIO_FILL_TARGET_FRAMES = 2048;
+export const AUDIO_FILL_TARGET_FRAMES = 768;
 
 /**
  * The same, on the MessagePort fallback. Port messages go through the browser's

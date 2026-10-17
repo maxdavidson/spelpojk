@@ -1,0 +1,182 @@
+/**
+ * The audio lab: runs the timed trials in `emulator/lab.ts` and shows the report
+ * to copy. It is opened from the debug view, on the phone or the desktop.
+ */
+import { useRef, useState } from "react";
+import {
+  buildReport,
+  LAB_DEFAULT_TARGET,
+  LAB_DEFAULT_TIMER_MS,
+  LAB_TRIALS,
+  runTrial,
+  type LabApi,
+  type TrialResult,
+} from "../emulator/lab";
+import type { PacingMode } from "../emulator/pacingModes";
+
+/** How long each trial measures, in seconds. */
+const DURATIONS = [10, 20, 30];
+
+export function LabSheet({
+  api,
+  route,
+  pacing,
+  onClose,
+}: {
+  api: LabApi;
+  /** How the audio reaches the worker, for the report. */
+  route: string;
+  /** The pacing mode to restore when the lab is done. */
+  pacing: PacingMode;
+  onClose: () => void;
+}) {
+  const [running, setRunning] = useState(false);
+  const [lowPower, setLowPower] = useState(false);
+  const [seconds, setSeconds] = useState(20);
+  const [status, setStatus] = useState("");
+  const [report, setReport] = useState("");
+  // Results accumulate across runs until cleared, so single trials can be added up.
+  const results = useRef<TrialResult[]>([]);
+  const stopped = useRef(false);
+  const reportText = useRef<HTMLTextAreaElement>(null);
+
+  async function run(indices: readonly number[]): Promise<void> {
+    if (api.stats() === null) {
+      setStatus("Start a game first, then open the lab.");
+      return;
+    }
+    setRunning(true);
+    stopped.current = false;
+    for (const index of indices) {
+      const trial = LAB_TRIALS[index];
+      if (trial === undefined) {
+        continue;
+      }
+      setStatus(`Running ${index + 1} of ${LAB_TRIALS.length}: ${trial.name}`);
+      try {
+        const result = await runTrial(
+          trial,
+          seconds,
+          api,
+          () => stopped.current,
+        );
+        if (result === null) {
+          break;
+        }
+        results.current = [...results.current, result];
+        setReport(
+          buildReport(results.current, {
+            route,
+            lowPowerMode: lowPower,
+            seconds,
+          }),
+        );
+      } catch (cause) {
+        setStatus(cause instanceof Error ? cause.message : String(cause));
+        break;
+      }
+    }
+    // Put the game back as it was before the lab.
+    api.setPacing(pacing);
+    api.setTuning(LAB_DEFAULT_TARGET, LAB_DEFAULT_TIMER_MS);
+    setStatus(stopped.current ? "Stopped." : "Done. Copy the report below.");
+    setRunning(false);
+  }
+
+  async function copy(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(report);
+      setStatus("Copied.");
+    } catch {
+      reportText.current?.select();
+      setStatus("Select the report and copy it.");
+    }
+  }
+
+  return (
+    <div className="overlay">
+      <div className="sheet lab">
+        <h2>Audio lab</h2>
+        <p className="note">
+          Route: {route}. Each trial waits 3 s, then measures for {seconds} s.
+          Keep the game running and the screen on.
+        </p>
+        <div className="menu-list">
+          <button
+            className="btn-row"
+            disabled={running}
+            onClick={() => setLowPower((on) => !on)}
+          >
+            Low Power Mode: {lowPower ? "on" : "off"}
+          </button>
+          <div className="lab-durations">
+            {DURATIONS.map((d) => (
+              <button
+                key={d}
+                className={d === seconds ? "btn-primary" : "btn-row"}
+                disabled={running}
+                onClick={() => setSeconds(d)}
+              >
+                {d} s
+              </button>
+            ))}
+          </div>
+          <button
+            className="btn-primary"
+            disabled={running}
+            onClick={() => void run(LAB_TRIALS.map((_, i) => i))}
+          >
+            Run all {LAB_TRIALS.length} trials
+          </button>
+          {LAB_TRIALS.map((trial, i) => (
+            <button
+              key={trial.name}
+              className="btn-row"
+              disabled={running}
+              onClick={() => void run([i])}
+            >
+              {trial.name}
+            </button>
+          ))}
+          {running && (
+            <button
+              className="btn-row"
+              onClick={() => (stopped.current = true)}
+            >
+              Stop
+            </button>
+          )}
+          <button
+            className="btn-row"
+            disabled={running}
+            onClick={() => {
+              results.current = [];
+              setReport("");
+              setStatus("Cleared.");
+            }}
+          >
+            Clear results
+          </button>
+          <button className="btn-row" disabled={running} onClick={onClose}>
+            Close
+          </button>
+        </div>
+        <p className="status">{status}</p>
+        {report !== "" && (
+          <>
+            <textarea
+              ref={reportText}
+              className="lab-report"
+              readOnly
+              value={report}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+            <button className="btn-primary" onClick={() => void copy()}>
+              Copy report
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

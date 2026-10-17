@@ -23,6 +23,8 @@ import type { ButtonMask } from "./buttons";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
 import { FrameRenderer } from "./frameRenderer";
 import { Pacer } from "./pacing";
+import { FILL_EDGES, MS_EDGES, addToBin, emptyBins } from "./histogram";
+import type { Sample } from "./timeseries";
 import { StatsCollector } from "./debugStats";
 import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
 
@@ -63,6 +65,8 @@ let ringReadAt = 0;
 let audioStalled = false;
 /** The clock the resampler was last given, for the debug view. */
 let clockHz = 0;
+/** The worker's timer that makes the audio in the audio-paced mode, if running. */
+let audioTimer: ReturnType<typeof setInterval> | null = null;
 /** What drives the ticks: the page's frames, or its timer when they run slow. */
 let tickDriver: "frame" | "timer" = "frame";
 /** Gathers the tick samples for the debug view. */
@@ -71,6 +75,31 @@ const statsCollector = new StatsCollector();
 const REPORT_MS = 250;
 /** How long a full ring may go unread before the audio counts as stopped. */
 const AUDIO_STALL_MS = 100;
+/** How often the audio timer tops the ring up, in milliseconds. */
+const AUDIO_TIMER_MS = 4;
+/** The fill the ring is held at, and the audio timer's period: the lab tunes both. */
+let audioTargetFrames = AUDIO_FILL_TARGET_FRAMES;
+let audioTimerMs = AUDIO_TIMER_MS;
+/** How many times the device has stopped reading the ring. */
+let stallEvents = 0;
+/** When the audio timer last ran, and when a frame was last presented, for the gaps. */
+let lastProduceAt = 0;
+let lastPresentAt = 0;
+/** Counts of each timing, cumulative since the worker started. */
+const presentBins = emptyBins(MS_EDGES);
+const audioTimerBins = emptyBins(MS_EDGES);
+const fillBins = emptyBins(FILL_EDGES);
+/** Points made since the last report, for the time charts. */
+const presentPending: Sample[] = [];
+const audioTimerPending: Sample[] = [];
+const fillPending: Sample[] = [];
+/** Cuts a pending list short, so a page that stops reading cannot grow it. */
+function pushPending(list: Sample[], t: number, v: number): void {
+  list.push({ t, v });
+  if (list.length > 4000) {
+    list.shift();
+  }
+}
 let lastTickTime = 0;
 let nextReportAt = 0;
 const pixels = new Uint16Array(SCREEN_WIDTH * SCREEN_HEIGHT);
@@ -126,9 +155,9 @@ function convertInterleaved(frames: number): void {
  */
 function audioStopped(time: number, fill: number): boolean {
   const read = ring?.consumed() ?? 0;
-  // Below the prebuffer the worklet may still be waiting to start, which is not
+  // Below the fill target the worklet may still be waiting to start, which is not
   // a stop, so the clock is kept at the present.
-  if (read !== ringRead || fill < RING_PREBUFFER_FRAMES) {
+  if (read !== ringRead || fill < audioTargetFrames) {
     ringRead = read;
     ringReadAt = time;
   }
@@ -168,6 +197,78 @@ function pumpAudio(): void {
 }
 
 /**
+ * Whether the audio timer makes the audio: the audio sets the pace, and the ring
+ * has not stopped. The core then runs on the timer, and a tick only presents.
+ */
+function timerMakesAudio(): boolean {
+  return audioDriven && ring !== null && !audioStalled;
+}
+
+/**
+ * Top the ring up to its fill target, with the core run to match the device's
+ * clock. The timer runs on the worker, so a stall on the page cannot starve the
+ * device. The clock is untrimmed, so the device's clock sets the rate.
+ */
+function produceAudio(): void {
+  if (!engine || !ring || !audioDriven || !running) {
+    return;
+  }
+  const now = performance.now();
+  if (lastProduceAt > 0) {
+    addToBin(audioTimerBins, MS_EDGES, now - lastProduceAt);
+    pushPending(audioTimerPending, now, now - lastProduceAt);
+  }
+  lastProduceAt = now;
+  const fill = ring.available();
+  addToBin(fillBins, FILL_EDGES, fill);
+  pushPending(fillPending, now, fill);
+  setStalled(audioStopped(now, fill));
+  if (audioStalled) {
+    return;
+  }
+  engine.setOutputRate(outputRate);
+  clockHz = pacer.cyclesPerSecond;
+  engine.setAudioClock(clockHz);
+  const missing = Math.max(0, audioTargetFrames - fill);
+  const owed = Math.round((missing * clockHz) / outputRate);
+  if (owed > 0) {
+    engine.tickCycles(owed);
+    pumpAudio();
+  }
+}
+
+/** Set whether the device has stopped, counting each time it stops. */
+function setStalled(next: boolean): void {
+  if (next && !audioStalled) {
+    stallEvents += 1;
+  }
+  audioStalled = next;
+}
+
+/** Set the audio-paced fill target and timer period, and restart the timer with them. */
+function setTuning(target: number, timerMs: number): void {
+  audioTargetFrames = target;
+  audioTimerMs = timerMs;
+  if (audioTimer !== null) {
+    clearInterval(audioTimer);
+    audioTimer = null;
+  }
+  syncAudioTimer();
+}
+
+/** Run the audio timer while it makes the audio, and stop it otherwise. */
+function syncAudioTimer(): void {
+  const wanted = running && audioDriven && ring !== null;
+  if (wanted && audioTimer === null) {
+    audioTimer = setInterval(produceAudio, audioTimerMs);
+    lastProduceAt = 0;
+  } else if (!wanted && audioTimer !== null) {
+    clearInterval(audioTimer);
+    audioTimer = null;
+  }
+}
+
+/**
  * One display tick, at the time the display shows it: run the core up to that
  * time, pump its samples out, and present the frame it has completed. The frame
  * is then exactly the one due at that tick, not one finished somewhere between
@@ -181,28 +282,25 @@ function tick(time: number, delivery: number): void {
   lastTickTime = time;
   const wallOwed = pacer.owed(time);
   const fill = ring?.available() ?? 0;
+  if (ring) {
+    addToBin(fillBins, FILL_EDGES, fill);
+    pushPending(fillPending, performance.now(), fill);
+  }
   const wasStalled = audioStalled;
-  audioStalled = ring !== null && audioStopped(time, fill);
+  // While the audio timer makes the audio, it does the stop check, on the same
+  // clock as here: the worker's own.
+  if (!timerMakesAudio()) {
+    setStalled(ring !== null && audioStopped(performance.now(), fill));
+  }
   // The first tick after a stop still reads the stale ring, which the worklet has
   // only just cut back. The rate control leaves that tick out of its average.
   const resumed = wasStalled && !audioStalled;
   engine.setOutputRate(outputRate);
-  let owed = wallOwed;
+  let owed = 0;
   let trim = 0;
   let advanced = 0;
-  if (audioDriven && ring && !audioStalled) {
-    // The audio sets the pace: the core makes what the ring is short of, at the
-    // clock it runs at untrimmed. The fill holds at its target, so the device's
-    // clock sets the rate, and the wall clock's time is not paid back.
-    clockHz = pacer.cyclesPerSecond;
-    engine.setAudioClock(clockHz);
-    const missing = Math.max(0, AUDIO_FILL_TARGET_FRAMES - fill);
-    owed = Math.round((missing * clockHz) / outputRate);
-    if (owed > 0) {
-      advanced = engine.tickCycles(owed);
-      pumpAudio();
-    }
-  } else if (wallOwed > 0) {
+  if (!timerMakesAudio() && wallOwed > 0) {
+    owed = wallOwed;
     // The resampler is told the clock the core runs at, so the audio keeps its
     // rate per second of the host's time. The ring trims that by a fraction of
     // a percent, enough to hold its fill whatever the audio device's clock does.
@@ -247,6 +345,18 @@ function tick(time: number, delivery: number): void {
           }),
           sampleRate: outputRate,
           stalled: audioStalled,
+          target: timerMakesAudio() ? audioTargetFrames : RING_PREBUFFER_FRAMES,
+          stallEvents,
+        },
+        {
+          present: [...presentBins],
+          audioTimer: [...audioTimerBins],
+          fill: [...fillBins],
+        },
+        {
+          present: presentPending.splice(0),
+          audioTimer: audioTimerPending.splice(0),
+          fill: fillPending.splice(0),
         },
       ),
     });
@@ -262,6 +372,12 @@ function frame(): boolean {
   const frames = engine.framesCompleted();
   if (frames !== presentedFrames) {
     presentedFrames = frames;
+    const now = performance.now();
+    if (lastPresentAt > 0) {
+      addToBin(presentBins, MS_EDGES, now - lastPresentAt);
+      pushPending(presentPending, now, now - lastPresentAt);
+    }
+    lastPresentAt = now;
     present();
     postState();
     return true;
@@ -276,12 +392,15 @@ function start(): void {
   running = true;
   lastTickTime = 0;
   nextReportAt = 0;
+  lastPresentAt = 0;
   pacer.reset();
   rateControl = new RateControl(RING_PREBUFFER_FRAMES);
+  syncAudioTimer();
 }
 
 function pause(): void {
   running = false;
+  syncAudioTimer();
 }
 
 function setMask(mask: ButtonMask): void {
@@ -355,6 +474,7 @@ function init(canvas: OffscreenCanvas, audio: AudioEndpoint): void {
   } else {
     pageAudio = true;
   }
+  syncAudioTimer();
 }
 
 // The wasm core is instantiated here, before any message is handled.
@@ -396,12 +516,16 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
     case "mask":
       setMask(message.mask);
       break;
+    case "tuning":
+      setTuning(message.audioTarget, message.timerMs);
+      break;
     case "outputRate":
       outputRate = message.hz;
       break;
     case "pacing":
       pacer.setLock(message.lock);
       audioDriven = message.audio;
+      syncAudioTimer();
       break;
     case "rateControl":
       // Turning it on starts from a clean average, not from an old one.

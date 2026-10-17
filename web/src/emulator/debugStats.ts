@@ -2,6 +2,7 @@
  * What the debug view shows: the frame pacing, the audio clock and the ring,
  * gathered in the worker on each display tick and reported a few times a second.
  */
+import type { Sample } from "./timeseries";
 
 /** How many recent ticks the view's graphs show. */
 export const SERIES_LENGTH = 120;
@@ -39,6 +40,26 @@ export interface DebugStats {
   /** The rate the core makes its samples at, and whether the device has stopped reading. */
   sampleRate: number;
   stalled: boolean;
+  /** The fill the ring is held at, in frames. */
+  target: number;
+  /** The points since the last report. The page adds `raf` and `timer`. */
+  points: {
+    present: Sample[];
+    audioTimer: Sample[];
+    fill: Sample[];
+    raf: Sample[];
+    timer: Sample[];
+  };
+  /** How many times the device stopped reading the ring. */
+  stallEvents: number;
+  /** Counts of each timing since the worker started. The page adds `raf` and `timer`. */
+  hist: {
+    present: number[];
+    audioTimer: number[];
+    fill: number[];
+    raf: number[];
+    timer: number[];
+  };
   /** How long the ticks' messages took to arrive, median and worst, over the recent ticks. */
   deliveryMs: number;
   deliveryMaxMs: number;
@@ -119,7 +140,11 @@ export class StatsCollector {
       overflowFrames: number;
       sampleRate: number;
       stalled: boolean;
+      target: number;
+      stallEvents: number;
     },
+    histograms: { present: number[]; audioTimer: number[]; fill: number[] },
+    points: { present: Sample[]; audioTimer: Sample[]; fill: Sample[] },
   ): DebugStats {
     const last = this.#last;
     const sorted = [...this.#ticks].sort((a, b) => a - b);
@@ -144,6 +169,8 @@ export class StatsCollector {
       owed: last?.owed ?? 0,
       advanced: last?.advanced ?? 0,
       ...audio,
+      hist: { ...histograms, raf: [], timer: [] },
+      points: { ...points, raf: [], timer: [] },
       series: {
         fill: [...this.#fill],
         trim: [...this.#trim],

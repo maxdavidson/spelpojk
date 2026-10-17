@@ -13,6 +13,8 @@
 import type { ButtonMask } from "./buttons";
 import type { DebugStats } from "./debugStats";
 import { PACING_SETTINGS, type PacingMode } from "./pacingModes";
+import { MS_EDGES, addToBin, emptyBins } from "./histogram";
+import type { Sample } from "./timeseries";
 
 /** The timer's period when it drives the ticks, in milliseconds. */
 const TIMER_TICK_MS = 4;
@@ -80,6 +82,13 @@ export class Emulator {
   #pacing: PacingMode = "auto";
   readonly #frameGaps: number[] = [];
   #lastFrame = 0;
+  /** Gaps between display callbacks and between timer callbacks, cumulative. */
+  readonly #rafBins = emptyBins(MS_EDGES);
+  readonly #timerBins = emptyBins(MS_EDGES);
+  #lastTimer = 0;
+  /** Points since the last report, for the time charts. */
+  readonly #rafPending: Sample[] = [];
+  readonly #timerPending: Sample[] = [];
   /** The core's frame count, with the time each count arrived, over the window. */
   #frameSamples: Array<[number, number]> = [];
   #statusValue: EmulatorStatus = "idle";
@@ -162,6 +171,7 @@ export class Emulator {
     this.#send({ type: "start" });
     this.#frameGaps.length = 0;
     this.#lastFrame = 0;
+    this.#lastTimer = 0;
     this.#frameSamples = [];
     if (this.#frameRequest === 0) {
       this.#frameRequest = requestAnimationFrame(this.#onFrame);
@@ -239,6 +249,12 @@ export class Emulator {
   };
 
   readonly #onTimer = (): void => {
+    const now = performance.now();
+    if (this.#lastTimer > 0) {
+      addToBin(this.#timerBins, MS_EDGES, now - this.#lastTimer);
+      this.#timerPending.push({ t: now, v: now - this.#lastTimer });
+    }
+    this.#lastTimer = now;
     if (this.#timerDriven()) {
       this.#tick(performance.now());
     }
@@ -285,6 +301,11 @@ export class Emulator {
     this.#send({ type: "outputRate", hz });
   }
 
+  /** Tune the audio-paced mode: the ring's fill target, and the audio timer's period. */
+  setTuning(audioTarget: number, timerMs: number): void {
+    this.#send({ type: "tuning", audioTarget, timerMs });
+  }
+
   /** Set the pacing mode: the driver here, and the lock and audio pace in the worker. */
   setPacing(mode: PacingMode): void {
     this.#pacing = mode;
@@ -295,6 +316,8 @@ export class Emulator {
   /** Judge the frame rate from recent frames: slow ones hand the ticks to the timer. */
   #noteFrame(time: number): void {
     if (this.#lastFrame > 0) {
+      addToBin(this.#rafBins, MS_EDGES, time - this.#lastFrame);
+      this.#rafPending.push({ t: time, v: time - this.#lastFrame });
       this.#frameGaps.push(time - this.#lastFrame);
       if (this.#frameGaps.length > FRAME_SAMPLES) {
         this.#frameGaps.shift();
@@ -365,7 +388,19 @@ export class Emulator {
         this.#handlers.onAudio(message.samples);
         return;
       case "stats":
-        this.#handlers.onStats(message.stats);
+        this.#handlers.onStats({
+          ...message.stats,
+          hist: {
+            ...message.stats.hist,
+            raf: [...this.#rafBins],
+            timer: [...this.#timerBins],
+          },
+          points: {
+            ...message.stats.points,
+            raf: this.#rafPending.splice(0),
+            timer: this.#timerPending.splice(0),
+          },
+        });
         return;
       case "loaded":
       case "restored":

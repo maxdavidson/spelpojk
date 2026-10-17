@@ -31,7 +31,8 @@ import {
 import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
 import { BLEND_MODES } from "./emulator/blend";
-import { publishStats } from "./emulator/debugStore";
+import { getHistory, getStats, publishStats } from "./emulator/debugStore";
+import type { LabApi } from "./emulator/lab";
 import { InputManager } from "./emulator/input";
 import { PACING_MODES, type PacingMode } from "./emulator/pacingModes";
 import { Rumble } from "./haptics";
@@ -48,6 +49,7 @@ import { RomPicker } from "./components/RomPicker";
 import { Screen } from "./components/Screen";
 import { MenuIcon, SpeakerIcon } from "./components/icons";
 import { DebugPanel } from "./components/DebugPanel";
+import { LabSheet } from "./components/LabSheet";
 import { TouchControls } from "./components/TouchControls";
 import { useFullscreen } from "./components/useFullscreen";
 
@@ -110,6 +112,10 @@ export function App() {
   const [paused, setPaused] = useState(false);
   const [fps, setFps] = useState(0);
   const [device, setDevice] = useState<DeviceTiming | null>(null);
+  // The audio lab, opened from the debug view.
+  const [labOpen, setLabOpen] = useState(false);
+  // Counts the audio context's state changes, for the lab's report.
+  const stateChangesRef = useRef(0);
   // Whether the audio reaches the worker through the shared ring. Audio-paced mode needs it.
   const [audioRing, setAudioRing] = useState(true);
   const [pads, setPads] = useState(0);
@@ -119,6 +125,13 @@ export function App() {
   // Created once, on the first render. Both are plain objects with no side
   // effects until used.
   const [audio] = useState(() => new AudioController());
+  useEffect(
+    () =>
+      audio.onStateChange(() => {
+        stateChangesRef.current += 1;
+      }),
+    [audio],
+  );
   const [input] = useState(() => new InputManager());
   const [rumble] = useState(() => new Rumble());
   // The frame blend mode, for the pause sheet. A ref too, since a new emulator
@@ -420,6 +433,20 @@ export function App() {
     return () => window.clearInterval(id);
   }, [status, paused, audio]);
 
+  const labApi: LabApi = {
+    setPacing: (mode) => {
+      pacingRef.current = mode;
+      setPacingMode(mode);
+      hostRef.current?.setPacing(mode);
+    },
+    setTuning: (target, timerMs) => hostRef.current?.setTuning(target, timerMs),
+    stats: () => getStats(),
+    framesPerSecond: () => hostRef.current?.framesPerSecond ?? 0,
+    stateChanges: () => stateChangesRef.current,
+    history: (key) => getHistory(key),
+    device: () => audio.deviceTiming,
+  };
+
   // ---- render --------------------------------------------------------------
 
   // The canvas is only remembered here. It is handed to the worker, which owns
@@ -579,6 +606,15 @@ export function App() {
               audioRing={audioRing}
               rateOn={rateOn}
               onToggleRate={toggleRate}
+              onOpenLab={() => setLabOpen(true)}
+            />
+          )}
+          {labOpen && (
+            <LabSheet
+              api={labApi}
+              route={audioRing ? "shared ring" : "port or page"}
+              pacing={pacingMode}
+              onClose={() => setLabOpen(false)}
             />
           )}
         </>

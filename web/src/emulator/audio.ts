@@ -24,7 +24,7 @@ import workletUrl from "../audio/worklet.ts?worker&url";
 import {
   PAGE_BUFFER_FRAMES,
   PORT_PREBUFFER_FRAMES,
-  RING_PREBUFFER_FRAMES,
+  AUDIO_FILL_TARGET_FRAMES,
   SAMPLE_RATE,
 } from "../audio/constants";
 import {
@@ -233,7 +233,7 @@ export class AudioController {
     const node = new AudioWorkletNode(context, "emulator-audio", {
       outputChannelCount: [2],
       processorOptions: {
-        prebuffer: ring ? RING_PREBUFFER_FRAMES : PORT_PREBUFFER_FRAMES,
+        prebuffer: ring ? AUDIO_FILL_TARGET_FRAMES : PORT_PREBUFFER_FRAMES,
         ring,
       },
     });
