@@ -14,7 +14,8 @@
     "typecheck": "tsc -b --noEmit",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
-    "timer-suite": "node scripts/timer-suite.mjs"
+    "timer-suite": "node scripts/timer-suite.mjs",
+    "test": "node --test scripts/*.test.mjs"
   },
   "dependencies": {
     "react": "^19.3.0",

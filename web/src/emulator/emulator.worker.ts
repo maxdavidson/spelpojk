@@ -26,6 +26,7 @@ import {
   SCREEN_WIDTH,
 } from "./geometry";
 import { FrameRenderer } from "./frameRenderer";
+import { LockedPicture } from "./lockedPicture";
 import { Pacer } from "./pacing";
 import { FILL_EDGES, MS_EDGES, addToBin, emptyBins } from "./histogram";
 import type { Sample } from "./timeseries";
@@ -129,7 +130,8 @@ let busyWindowStart = 0;
 
 /** The share of the time since the last report that max speed spent emulating. */
 function takeBusyFraction(now: number): number {
-  const window = now - busyWindowStart;
+  // The first window has no start: it is not measured.
+  const window = busyWindowStart > 0 ? now - busyWindowStart : 0;
   const fraction = window > 0 ? busyMs / window : 0;
   busyMs = 0;
   busyWindowStart = now;
@@ -242,16 +244,8 @@ const HARDWARE_FPS = MASTER_CLOCK / FRAME_CYCLES;
 /** Whether the reserve has been built up, so frames may be shown. */
 let primed = false;
 const FRAME_QUEUE_MAX = 8;
-/**
- * Locked and audio-paced: the frame number the picture is due to show. It moves on
- * by the lock's step each display period, not by what the audio timer has made, so
- * the timer's bursts do not reach the picture. -1 until it is set.
- */
-let lockedTarget = -1;
-/** Frames the locked picture starts behind the newest. */
-const LOCKED_RESERVE = 2;
-/** Frames behind the newest past which the locked picture skips one to catch up. */
-const LOCKED_LAG_MAX = 4;
+/** Locked and audio-paced: which frame each tick shows. */
+const lockedPicture = new LockedPicture();
 /** Locked ticks so far: at 120 Hz, the even ones run a frame and the odd ones wait. */
 let lockedTickCount = 0;
 
@@ -376,10 +370,15 @@ function produceAudio(): void {
   engine.setAudioClock(clockHz);
   const missing = Math.max(0, audioTargetFrames - fill);
   const owed = Math.round((missing * clockHz) / outputRate);
-  if (owed > 0) {
-    engine.tickCycles(owed);
-    pumpAudio();
+  // Run to each frame boundary in turn and capture it: a late timer owes several
+  // frames, and the core keeps only its latest.
+  let left = owed;
+  while (left > 0) {
+    left -= engine.tickToVblank(left);
     captureFrame();
+  }
+  if (owed > 0) {
+    pumpAudio();
   }
 }
 
@@ -479,7 +478,7 @@ function tick(time: number, delivery: number): void {
       presented = presentLocked(interval);
     }
   } else {
-    lockedTarget = -1;
+    lockedPicture.reset();
     if (!presentFromWorker) {
       presented = presentFrame();
     }
@@ -622,13 +621,7 @@ function presentFrame(): boolean {
   return true;
 }
 
-/**
- * Locked and audio-paced: show the frame the lock's step has reached. Each display
- * period moves the picture on by 2 frames at 30 Hz, 1 at 60 Hz and half a frame at
- * 120 Hz, and a missed period moves it on by its frames too. The audio timer makes
- * frames in bursts, so the newest frame wanders by a frame or so around the
- * picture's; only when it drifts past the bounds is the picture moved by one frame.
- */
+/** Locked and audio-paced: show the frame the lock's step has reached (see `lockedPicture.ts`). */
 function presentLocked(interval: number): boolean {
   if (!renderer) {
     return false;
@@ -637,23 +630,8 @@ function presentLocked(interval: number): boolean {
   if (newest === undefined) {
     return false;
   }
-  const framesPerTick = 1 / pacer.ticksPerFrame;
-  if (lockedTarget < 0) {
-    lockedTarget = newest - LOCKED_RESERVE;
-  } else {
-    const periodMs = 1000 / (60 * framesPerTick);
-    const periods = interval > 0 ? Math.max(1, Math.round(interval / periodMs)) : 1;
-    lockedTarget += periods * framesPerTick;
-  }
-  const lag = newest - lockedTarget;
-  if (lag > LOCKED_LAG_MAX) {
-    lockedTarget += 1;
-  } else if (lag < 0) {
-    lockedTarget = newest;
-  }
-  // The newest frame at or before the target: the core may skip a capture when a
-  // timer burst completes two frames at once.
-  const due = Math.floor(lockedTarget);
+  const due = lockedPicture.due(newest, interval, pacer.ticksPerFrame);
+  // The newest queued frame at or before the one due.
   while ((frameQueue[1]?.index ?? Infinity) <= due) {
     frameQueue.shift();
   }
@@ -778,7 +756,7 @@ function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   frameQueue.length = 0;
   lastShownIndex = -1;
   primed = false;
-  lockedTarget = -1;
+  lockedPicture.reset();
   renderer?.reset();
   pacer.reset();
   postState();
@@ -798,7 +776,7 @@ function restore(id: number, state: Uint8Array): void {
   frameQueue.length = 0;
   lastShownIndex = -1;
   primed = false;
-  lockedTarget = -1;
+  lockedPicture.reset();
   renderer?.reset();
   present();
   postState();
