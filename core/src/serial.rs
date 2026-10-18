@@ -14,12 +14,15 @@ impl Serial {
     }
   }
 
-  /// Restore the serial state. Takes the state by value so the output queue
-  /// moves into the engine rather than being copied.
-  pub(crate) fn restore(&mut self, state: SerialSaveState) {
+  /// Restore the serial state. The output queue is copied into the one the
+  /// engine has, so it keeps its capacity, and only its newest bytes up to the
+  /// cap are kept.
+  pub(crate) fn restore(&mut self, state: &SerialSaveState) {
     self.sb = state.sb;
     self.sc = state.sc;
-    self.output = state.output;
+    self.output.clear();
+    let skip = state.output.len().saturating_sub(MAX_OUTPUT);
+    self.output.extend_from_slice(&state.output[skip..]);
     self.outgoing = state.outgoing;
     self.remaining = state.remaining;
   }
@@ -53,7 +56,7 @@ mod tests {
     s.write(0xFF02, 0x81, &mut mem);
     s.tick(TCycles(1000), EDGE, &mut mem);
     let mut restored = Serial::new_in_mode(crate::SystemMode::Dmg);
-    restored.restore(s.snapshot());
+    restored.restore(&s.snapshot());
     restored.tick(TCycles(TRANSFER_T_CYCLES - 1001), at(1000), &mut mem);
     assert_eq!(mem.interrupt_flags() & 0x08, 0, "one T-cycle still to go");
     restored.tick(TCycles(1), at(TRANSFER_T_CYCLES - 1), &mut mem);
@@ -181,6 +184,24 @@ mod tests {
     s.take_output_into(&mut buf);
     assert_eq!(buf, [0x55]);
   }
+
+  /// Undrained output stops growing at the cap, keeps its newest bytes and
+  /// never reallocates.
+  #[test]
+  #[allow(clippy::cast_possible_truncation)] // Bytes wrap on purpose.
+  fn undrained_output_is_capped() {
+    let mut mem = crate::memory::Memory::new();
+    let mut s = Serial::new_in_mode(crate::SystemMode::Dmg);
+    let capacity = s.output.capacity();
+    for i in 0..3 * MAX_OUTPUT {
+      s.write(0xFF01, i as u8, &mut mem);
+      s.write(0xFF02, 0x81, &mut mem);
+      finish(&mut s, &mut mem);
+    }
+    assert!(s.output.len() <= MAX_OUTPUT);
+    assert_eq!(s.output.capacity(), capacity);
+    assert_eq!(s.output.last(), Some(&((3 * MAX_OUTPUT - 1) as u8)));
+  }
 }
 
 /// Game Boy serial link: SB ($FF01) and SC ($FF02), plus the captured
@@ -194,6 +215,11 @@ pub(crate) struct Serial {
   /// Bits the in-flight transfer still has to shift; 0 when idle.
   remaining: u32,
 }
+
+/// Ceiling on captured output no host has drained. Test ROMs, its only
+/// readers, drain it often; a game sending a byte a frame to no reader would
+/// otherwise grow it, and every save state with it, without bound.
+const MAX_OUTPUT: usize = 4096;
 
 /// One transfer from counter zero: 8 bits at the 8192 Hz internal clock,
 /// 1 ms or 4096 T-cycles at normal speed (Pan Docs, "Serial Data Transfer
@@ -212,7 +238,7 @@ impl Serial {
     Self {
       sb: 0,
       sc,
-      output: Vec::new(),
+      output: Vec::with_capacity(MAX_OUTPUT),
       outgoing: 0,
       remaining: 0,
     }
@@ -251,6 +277,11 @@ impl Serial {
     }
     self.remaining -= edges;
     if self.remaining == 0 {
+      if self.output.len() == MAX_OUTPUT {
+        // Drop the older half rather than one byte, so a full queue is not
+        // shifted on every byte.
+        self.output.drain(..MAX_OUTPUT / 2);
+      }
       self.output.push(self.outgoing);
       self.sc &= !0x80;
       mem.request_interrupt(Interrupts::SERIAL);

@@ -271,7 +271,7 @@ impl Engine {
     self.ppu.restore(&state.ppu);
     self.timer.restore(&state.timer);
     self.apu.restore(state.apu);
-    self.serial.restore(state.serial);
+    self.serial.restore(&state.serial);
     self.joypad.restore(&state.joypad);
     self.mem.restore(&state.memory);
     self.cartridge.restore_snapshot(&state.cartridge);
