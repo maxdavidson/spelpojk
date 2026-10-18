@@ -29,6 +29,20 @@ export default defineConfig(({ mode }) => ({
     // `npm run dev:https` (mode `https`) serves a self-signed certificate, so a
     // phone on the LAN gets a secure context, and with it SharedArrayBuffer.
     ...(mode === "https" ? [basicSsl()] : []),
+    // `server.headers` is not sent on a 304, and Safari then refuses the
+    // revalidated modules of the worker, so a reload stops the emulator. Set
+    // ahead of Vite's own middleware, the headers go out on every response.
+    {
+      name: "isolation-on-every-response",
+      configureServer(server) {
+        server.middlewares.use((_req, res, next) => {
+          for (const [name, value] of Object.entries(isolation)) {
+            res.setHeader(name, value);
+          }
+          next();
+        });
+      },
+    },
   ],
   // A relative base keeps the built assets loadable from a file:// or subpath
   // deployment too.
