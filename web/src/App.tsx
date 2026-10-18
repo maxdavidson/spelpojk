@@ -440,6 +440,7 @@ export function App() {
       hostRef.current?.setPacing(mode);
     },
     setTuning: (target, timerMs) => hostRef.current?.setTuning(target, timerMs),
+    setPresenter: (fromWorker) => hostRef.current?.setPresenter(fromWorker),
     stats: () => getStats(),
     framesPerSecond: () => hostRef.current?.framesPerSecond ?? 0,
     stateChanges: () => stateChangesRef.current,

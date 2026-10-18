@@ -32,6 +32,8 @@ export function LabSheet({
 }) {
   const [running, setRunning] = useState(false);
   const [lowPower, setLowPower] = useState(false);
+  // Safari's unlocked rAF experimental feature; the page cannot tell, so it is recorded.
+  const [unlocked, setUnlocked] = useState(false);
   const [seconds, setSeconds] = useState(20);
   const [status, setStatus] = useState("");
   const [report, setReport] = useState("");
@@ -68,6 +70,7 @@ export function LabSheet({
           buildReport(results.current, {
             route,
             lowPowerMode: lowPower,
+            unlockedRaf: unlocked,
             seconds,
           }),
         );
@@ -79,6 +82,7 @@ export function LabSheet({
     // Put the game back as it was before the lab.
     api.setPacing(pacing);
     api.setTuning(LAB_DEFAULT_TARGET, LAB_DEFAULT_TIMER_MS);
+    api.setPresenter(false);
     setStatus(stopped.current ? "Stopped." : "Done. Copy the report below.");
     setRunning(false);
   }
@@ -108,6 +112,13 @@ export function LabSheet({
             onClick={() => setLowPower((on) => !on)}
           >
             Low Power Mode: {lowPower ? "on" : "off"}
+          </button>
+          <button
+            className="btn-row"
+            disabled={running}
+            onClick={() => setUnlocked((on) => !on)}
+          >
+            Unlocked rAF (Safari experimental): {unlocked ? "on" : "off"}
           </button>
           <div className="lab-durations">
             {DURATIONS.map((d) => (

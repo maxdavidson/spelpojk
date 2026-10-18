@@ -44,6 +44,7 @@ export type HostMessage =
   | { type: "blend"; weights: number[] }
   | { type: "rateControl"; on: boolean }
   | { type: "pacing"; lock: boolean; audio: boolean }
+  | { type: "presenter"; fromWorker: boolean }
   | { type: "tuning"; audioTarget: number; timerMs: number }
   | { type: "outputRate"; hz: number }
   | { type: "snapshot"; id: number }

@@ -41,8 +41,35 @@ export type AudioState = AudioContextState | "none";
 export interface DeviceTiming {
   /** Base latency plus output latency, in milliseconds; null if the browser does not say. */
   latencyMs: number | null;
-  /** The device clock against the page clock, in parts per million; null until measured. */
+  /** The device clock against the page clock, in parts per million; null until measured or when not believable. */
   driftPpm: number | null;
+  /** How fast the device's timestamps run against the page clock, in ppm; a check on the drift. */
+  timestampPpm: number | null;
+  /** The raw rows behind the drift: [page time, device timestamp, device sample time]. */
+  samples: Array<readonly [number, number, number]>;
+}
+
+/** A real device clock is within a few hundred ppm; more than this is a reading gone wrong. */
+const MAX_PLAUSIBLE_PPM = 1000;
+
+/** Samples are a second apart; a longer gap means the page was frozen. */
+const MAX_SAMPLE_GAP_MS = 2000;
+
+/** The least-squares slope of ys against xs, or null when it cannot be fitted. */
+function slope(xs: readonly number[], ys: readonly number[]): number | null {
+  const n = xs.length;
+  if (n < 2) {
+    return null;
+  }
+  const mx = xs.reduce((a, b) => a + b, 0) / n;
+  const my = ys.reduce((a, b) => a + b, 0) / n;
+  let sxy = 0;
+  let sxx = 0;
+  for (let i = 0; i < n; i += 1) {
+    sxy += ((xs[i] ?? 0) - mx) * ((ys[i] ?? 0) - my);
+    sxx += ((xs[i] ?? 0) - mx) ** 2;
+  }
+  return sxx > 0 ? sxy / sxx : null;
 }
 
 /** Timing samples kept for the drift: one a second, so about a minute. */
@@ -79,8 +106,8 @@ export class AudioController {
   /** Settles when the graph exists and `#endpoint` is set. Needs no gesture. */
   #graph: Promise<void> = Promise.resolve();
   #mutedValue = false;
-  /** (page time, device time) pairs from `sampleTiming`, oldest first. */
-  #timing: Array<readonly [number, number]> = [];
+  /** (page time, device timestamp, device sample time) from `sampleTiming`, oldest first. */
+  #timing: Array<readonly [number, number, number]> = [];
   #listeners = new Set<(state: AudioState) => void>();
 
   /**
@@ -142,8 +169,9 @@ export class AudioController {
   }
 
   /**
-   * Take one timing sample from the device: the sample it is playing, and when
-   * on the page clock. Called about once a second while the sound runs.
+   * Take one timing sample from the device: the sample it is playing, and its
+   * timestamps, with when they were read on the page clock. Called about once a
+   * second while the sound runs.
    */
   sampleTiming(): void {
     const context = this.#context;
@@ -151,34 +179,64 @@ export class AudioController {
       this.#timing.length = 0;
       return;
     }
-    // Either time may be missing, or zero before the device has played anything.
+    const now = performance.now();
     const { contextTime = 0, performanceTime = 0 } =
       context.getOutputTimestamp();
     if (contextTime === 0 || performanceTime === 0) {
       return;
     }
-    this.#timing.push([performanceTime, contextTime]);
+    // A gap this long means the page was frozen. Samples either side of it do not
+    // belong to one clock run, so the window starts again after it.
+    const last = this.#timing.at(-1);
+    if (last && now - last[0] > MAX_SAMPLE_GAP_MS) {
+      this.#timing.length = 0;
+    }
+    this.#timing.push([now, performanceTime, contextTime]);
     if (this.#timing.length > TIMING_SAMPLES) {
       this.#timing.shift();
     }
   }
 
-  /** The device's reported latency, and its clock's drift from the page clock. */
+  /**
+   * The device's reported latency, and its clock's drift from the page clock. The
+   * drift is only reported when the device's timestamps run at the page's rate,
+   * and the drift itself is plausible; otherwise it is null, not a wrong number.
+   */
   get deviceTiming(): DeviceTiming {
     const context = this.#context;
     const latencyMs =
       context && context.outputLatency !== undefined
         ? ((context.baseLatency ?? 0) + (context.outputLatency ?? 0)) * 1000
         : null;
-    const first = this.#timing[0];
-    const last = this.#timing.at(-1);
-    let driftPpm: number | null = null;
-    if (first && last && last[0] - first[0] >= DRIFT_SPAN_MS) {
-      // Device seconds advanced per page second, less one.
-      const slope = (last[1] - first[1]) / ((last[0] - first[0]) / 1000);
-      driftPpm = (slope - 1) * 1e6;
+    const timing = this.#timing;
+    const span = (timing.at(-1)?.[0] ?? 0) - (timing[0]?.[0] ?? 0);
+    if (span < DRIFT_SPAN_MS) {
+      return {
+        latencyMs,
+        driftPpm: null,
+        timestampPpm: null,
+        samples: timing.slice(),
+      };
     }
-    return { latencyMs, driftPpm };
+    const page = timing.map(([now]) => now);
+    const stamps = timing.map(([, performanceTime]) => performanceTime);
+    const device = timing.map(([, , contextTime]) => contextTime * 1000);
+    const timestampSlope = slope(page, stamps);
+    const driftSlope = slope(stamps, device);
+    const timestampPpm =
+      timestampSlope === null ? null : (timestampSlope - 1) * 1e6;
+    const driftPpm = driftSlope === null ? null : (driftSlope - 1) * 1e6;
+    const trusted =
+      timestampPpm !== null &&
+      Math.abs(timestampPpm) <= MAX_PLAUSIBLE_PPM &&
+      driftPpm !== null &&
+      Math.abs(driftPpm) <= MAX_PLAUSIBLE_PPM;
+    return {
+      latencyMs,
+      timestampPpm: timestampPpm === null ? null : Math.round(timestampPpm),
+      driftPpm: trusted ? Math.round(driftPpm) : null,
+      samples: timing.slice(),
+    };
   }
 
   /** The current state of the context. */

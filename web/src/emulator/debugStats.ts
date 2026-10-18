@@ -10,6 +10,7 @@ export const SERIES_LENGTH = 120;
 export interface DebugStats {
   /** What drives the ticks: the page's frames, or its timer when they run slow. */
   driver: "frame" | "timer";
+  presenter: "page" | "worker";
   /** The measured display refresh rate, in Hz; 0 until it is measured. */
   refreshHz: number;
   /** Display ticks per game frame while locked to 60 Hz; 0 when not locked. */
@@ -133,6 +134,7 @@ export class StatsCollector {
       ticksPerFrame: number;
       cyclesPerSecond: number;
       driver: "frame" | "timer";
+      presenter: "page" | "worker";
     },
     audio: {
       underrunBlocks: number;

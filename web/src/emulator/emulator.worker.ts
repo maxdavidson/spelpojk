@@ -36,6 +36,8 @@ import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
 interface WorkerScope {
   postMessage(message: WorkerMessage, transfer?: Transferable[]): void;
   onmessage: ((event: MessageEvent<HostMessage>) => void) | null;
+  /** Present from the worker's own frames, where the worker has them. */
+  requestAnimationFrame?(callback: (time: number) => void): number;
 }
 const scope = self as unknown as WorkerScope;
 
@@ -107,8 +109,15 @@ const pixels = new Uint16Array(SCREEN_WIDTH * SCREEN_HEIGHT);
 const samplesI16 = new Int16Array(RING_FRAMES * 2);
 const samplesF32 = new Float32Array(RING_FRAMES * 2);
 let running = false;
-/** The last frame count presented, so a frame is presented once. */
-let presentedFrames = 0;
+/** The last frame count captured, so each frame is captured once. */
+let capturedFrames = 0;
+/** Completed frames waiting to be shown, oldest first. */
+const frameQueue: Uint16Array[] = [];
+/** Whether the reserve has been built up, so frames may be shown. */
+let primed = false;
+const FRAME_QUEUE_MAX = 4;
+/** Page ticks since the page last presented a frame. */
+let ticksSincePresent = 0;
 
 function post(message: WorkerMessage, transfer: Transferable[] = []): void {
   scope.postMessage(message, transfer);
@@ -234,6 +243,7 @@ function produceAudio(): void {
   if (owed > 0) {
     engine.tickCycles(owed);
     pumpAudio();
+    captureFrame();
   }
 }
 
@@ -314,7 +324,16 @@ function tick(time: number, delivery: number): void {
     pacer.ran(wallOwed, advanced);
     pumpAudio();
   }
-  const presented = frame();
+  captureFrame();
+  // The page presents on its own ticks. In audio-paced mode that is once per display
+  // frame (the lock's ticks per frame), so the picture runs at the game's rate.
+  ticksSincePresent += 1;
+  const every = timerMakesAudio() ? Math.max(1, pacer.ticksPerFrame) : 1;
+  let presented = false;
+  if (!presentFromWorker && ticksSincePresent >= every) {
+    ticksSincePresent = 0;
+    presented = presentFrame();
+  }
   statsCollector.record({
     interval,
     delivery,
@@ -336,6 +355,7 @@ function tick(time: number, delivery: number): void {
           ticksPerFrame: pacer.ticksPerFrame,
           cyclesPerSecond: pacer.cyclesPerSecond,
           driver: tickDriver,
+          presenter: presentFromWorker ? "worker" : "page",
         },
         {
           ...(ring?.diagnostics() ?? {
@@ -363,26 +383,101 @@ function tick(time: number, delivery: number): void {
   }
 }
 
-/** Present a frame once, when it completes, at the display's rate. */
-/** Returns whether a new frame was presented. */
-function frame(): boolean {
+/**
+ * Copy each frame the core completes into the queue, in order. The core keeps only
+ * its latest frame, so a frame completed between two presentations would be lost.
+ */
+function captureFrame(): void {
   if (!engine) {
-    return false;
+    return;
   }
   const frames = engine.framesCompleted();
-  if (frames !== presentedFrames) {
-    presentedFrames = frames;
-    const now = performance.now();
-    if (lastPresentAt > 0) {
-      addToBin(presentBins, MS_EDGES, now - lastPresentAt);
-      pushPending(presentPending, now, now - lastPresentAt);
-    }
-    lastPresentAt = now;
-    present();
-    postState();
-    return true;
+  if (frames === capturedFrames) {
+    return;
   }
-  return false;
+  capturedFrames = frames;
+  if (engine.copyCompletedFrameBgr555(pixels) === 0) {
+    return;
+  }
+  frameQueue.push(pixels.slice());
+  if (frameQueue.length > FRAME_QUEUE_MAX) {
+    frameQueue.shift();
+  }
+  postState();
+}
+
+/**
+ * Show the oldest queued frame, if there is one. Audio-paced mode holds one frame
+ * in reserve, so a late frame leaves the picture on the last one rather than
+ * stalling it. The reserve is built before the first frame is shown.
+ */
+function presentFrame(): boolean {
+  if (!renderer) {
+    return false;
+  }
+  // Never fall further behind than the reserve: older frames are skipped.
+  const keep = timerMakesAudio() ? 2 : 1;
+  while (frameQueue.length > keep) {
+    frameQueue.shift();
+  }
+  if (!primed) {
+    if (frameQueue.length < (timerMakesAudio() ? 2 : 1)) {
+      return false;
+    }
+    primed = true;
+  }
+  const next = frameQueue.shift();
+  if (next === undefined) {
+    return false;
+  }
+  const now = performance.now();
+  if (lastPresentAt > 0) {
+    addToBin(presentBins, MS_EDGES, now - lastPresentAt);
+    pushPending(presentPending, now, now - lastPresentAt);
+  }
+  lastPresentAt = now;
+  renderer.draw(next);
+  return true;
+}
+
+/**
+ * Whether the worker presents the frames, from its own animation frames, instead
+ * of the page's ticks. Only where the worker has animation frames.
+ */
+let presentFromWorker = false;
+let presentLoopOn = false;
+
+/** Present a frame on each of the worker's animation frames while the game runs. */
+function presentLoop(): void {
+  if (
+    !presentFromWorker ||
+    !running ||
+    scope.requestAnimationFrame === undefined
+  ) {
+    presentLoopOn = false;
+    return;
+  }
+  presentFrame();
+  scope.requestAnimationFrame(presentLoop);
+}
+
+/** Start the worker's presenting loop, if it should run and is not already running. */
+function syncPresentLoop(): void {
+  if (
+    presentFromWorker &&
+    running &&
+    !presentLoopOn &&
+    scope.requestAnimationFrame !== undefined
+  ) {
+    presentLoopOn = true;
+    scope.requestAnimationFrame(presentLoop);
+  }
+}
+
+/** Choose who presents: the worker, if it has animation frames, or the page. */
+function setPresenter(fromWorker: boolean): void {
+  presentFromWorker = fromWorker && scope.requestAnimationFrame !== undefined;
+  syncPresentLoop();
 }
 
 function start(): void {
@@ -396,6 +491,7 @@ function start(): void {
   pacer.reset();
   rateControl = new RateControl(RING_PREBUFFER_FRAMES);
   syncAudioTimer();
+  syncPresentLoop();
 }
 
 function pause(): void {
@@ -422,7 +518,9 @@ function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   }
   engine?.free();
   engine = next;
-  presentedFrames = next.framesCompleted();
+  capturedFrames = next.framesCompleted();
+  frameQueue.length = 0;
+  primed = false;
   renderer?.reset();
   pacer.reset();
   postState();
@@ -438,7 +536,9 @@ function restore(id: number, state: Uint8Array): void {
     throw new Error("no game is loaded");
   }
   engine.loadState(state);
-  presentedFrames = engine.framesCompleted();
+  capturedFrames = engine.framesCompleted();
+  frameQueue.length = 0;
+  primed = false;
   renderer?.reset();
   present();
   postState();
@@ -521,6 +621,9 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
       break;
     case "outputRate":
       outputRate = message.hz;
+      break;
+    case "presenter":
+      setPresenter(message.fromWorker);
       break;
     case "pacing":
       pacer.setLock(message.lock);

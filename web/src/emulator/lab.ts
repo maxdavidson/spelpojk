@@ -18,6 +18,8 @@ export interface LabTrial {
   audioTarget: number;
   /** The audio timer's period, in milliseconds. */
   timerMs: number;
+  /** Who presents the frames; the page's display callbacks unless the trial says otherwise. */
+  presenter?: "page" | "worker";
 }
 
 /** The trials in the order they run. Each one changes one thing from the one before. */
@@ -70,6 +72,20 @@ export const LAB_TRIALS: readonly LabTrial[] = [
     audioTarget: 512,
     timerMs: 4,
   },
+  {
+    name: "audio · 768 frames · 4 ms · worker presents",
+    pacing: "audio",
+    audioTarget: 768,
+    timerMs: 4,
+    presenter: "worker",
+  },
+  {
+    name: "auto · worker presents",
+    pacing: "auto",
+    audioTarget: 768,
+    timerMs: 4,
+    presenter: "worker",
+  },
 ];
 
 /** The settings the lab restores when it finishes. */
@@ -84,6 +100,7 @@ const POLL_MS = 200;
 export interface LabApi {
   setPacing(mode: PacingMode): void;
   setTuning(audioTarget: number, timerMs: number): void;
+  setPresenter(fromWorker: boolean): void;
   /** The latest stats, or null before a game is running. */
   stats(): DebugStats | null;
   /** The emulated frame rate over the last few seconds. */
@@ -102,6 +119,9 @@ export interface TrialResult {
   audioTarget: number;
   timerMs: number;
   seconds: number;
+  presenter: "page" | "worker";
+  /** Who the worker reported presenting, at the end of the trial; "page" if it fell back. */
+  presenterActive: "page" | "worker";
   sampleRate: number;
   framesPerSecond: number;
   underrunBlocks: number;
@@ -145,6 +165,7 @@ export async function runTrial(
 ): Promise<TrialResult | null> {
   api.setPacing(trial.pacing);
   api.setTuning(trial.audioTarget, trial.timerMs);
+  api.setPresenter((trial.presenter ?? "page") === "worker");
   await sleep(WARMUP_MS);
   const before = capture(api);
   if (before === null) {
@@ -168,6 +189,8 @@ export async function runTrial(
     pacing: trial.pacing,
     audioTarget: trial.audioTarget,
     timerMs: trial.timerMs,
+    presenter: trial.presenter ?? "page",
+    presenterActive: a.presenter,
     seconds,
     sampleRate: a.sampleRate,
     framesPerSecond: api.framesPerSecond(),
@@ -197,7 +220,12 @@ export async function runTrial(
 /** The report as text, ready to copy and send back. */
 export function buildReport(
   trials: readonly TrialResult[],
-  meta: { route: string; lowPowerMode: boolean; seconds: number },
+  meta: {
+    route: string;
+    lowPowerMode: boolean;
+    unlockedRaf: boolean;
+    seconds: number;
+  },
 ): string {
   return JSON.stringify(
     {

@@ -307,6 +307,11 @@ export class Emulator {
   }
 
   /** Set the pacing mode: the driver here, and the lock and audio pace in the worker. */
+  /** Who presents the frames: the page's display callbacks, or the worker's own. */
+  setPresenter(fromWorker: boolean): void {
+    this.#send({ type: "presenter", fromWorker });
+  }
+
   setPacing(mode: PacingMode): void {
     this.#pacing = mode;
     const { lock, audio } = PACING_SETTINGS[mode];

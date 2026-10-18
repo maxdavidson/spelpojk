@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Timer suite</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 16px;
+        font:
+          14px/1.4 -apple-system,
+          system-ui,
+          sans-serif;
+        background: #111;
+        color: #eee;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0 0 8px;
+      }
+      button {
+        font: inherit;
+        padding: 10px 14px;
+        margin: 4px 4px 4px 0;
+        border-radius: 8px;
+        border: 1px solid #444;
+        background: #222;
+        color: #eee;
+      }
+      button:disabled {
+        opacity: 0.5;
+      }
+      #status {
+        min-height: 1.4em;
+        color: #9ecbff;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 12px;
+        margin-top: 8px;
+      }
+      th,
+      td {
+        border-bottom: 1px solid #333;
+        padding: 3px 4px;
+        text-align: right;
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+      }
+      tr.flag td {
+        color: #e0a040;
+      }
+      #output {
+        width: 100%;
+        height: 160px;
+        box-sizing: border-box;
+        font:
+          11px/1.3 ui-monospace,
+          Menlo,
+          monospace;
+        background: #1b1b1b;
+        color: #ccc;
+        border: 1px solid #333;
+        border-radius: 8px;
+        margin-top: 8px;
+      }
+      label {
+        display: block;
+        margin: 8px 0;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Timer suite</h1>
+    <label><input id="lpm" type="checkbox" /> Low Power Mode is on</label>
+    <label
+      ><input id="unlocked" type="checkbox" /> Unlocked rAF (Safari experimental
+      feature) is on</label
+    >
+    <button id="run">Run all</button>
+    <button id="copy">Copy report</button>
+    <p id="status">Press Run all. It takes about two minutes.</p>
+    <div id="report"></div>
+    <textarea id="output" readonly></textarea>
+    <script type="module" src="/timer-suite.js"></script>
+  </body>
+</html>
