@@ -69,6 +69,8 @@ export class Emulator {
   /** The page's animation-frame request that drives the ticks, or 0. */
   #frameRequest = 0;
   readonly #frameGaps: number[] = [];
+  /** Scratch the gaps are sorted in, so a frame finds the median without allocating. */
+  readonly #sortedGaps = new Float64Array(FRAME_SAMPLES);
   #lastFrame = 0;
   /** Gaps between display callbacks, cumulative. */
   readonly #rafBins = emptyBins(MS_EDGES);
@@ -339,8 +341,13 @@ export class Emulator {
     if (this.#frameGaps.length === 0) {
       return 16.67;
     }
-    const sorted = [...this.#frameGaps].sort((a, b) => a - b);
-    return sorted[sorted.length >> 1] ?? 16.67;
+    // Unused slots sort to the end, past the gaps. A typed array sorts
+    // numerically, in place.
+    const sorted = this.#sortedGaps;
+    sorted.fill(Infinity);
+    sorted.set(this.#frameGaps);
+    sorted.sort();
+    return sorted[this.#frameGaps.length >> 1] ?? 16.67;
   }
 
   /**

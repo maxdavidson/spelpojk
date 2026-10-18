@@ -63,6 +63,8 @@ export class Pacer {
   #speed = 1;
   /** Recent tick intervals, in milliseconds. */
   readonly #intervals: number[] = [];
+  /** Scratch the intervals are sorted in, so a tick finds the median without allocating. */
+  readonly #sorted = new Float64Array(RATE_SAMPLES);
   /**
    * Ticks per frame while locked: 1 at 60 Hz, 2 at 120 Hz, and 0.5 at 30 Hz, where
    * each tick is two game frames. 0 when not locked.
@@ -204,7 +206,10 @@ export class Pacer {
     // it gives the rate. A timestamp resolution of a millisecond makes the
     // median of 16 ms ticks read 16 or 17, which is 6% apart. The mean is not
     // thrown off that way, and one long stall is left out of it.
-    const sorted = [...this.#intervals].sort((a, b) => a - b);
+    // A typed array sorts numerically, in place.
+    const sorted = this.#sorted;
+    sorted.set(this.#intervals);
+    sorted.sort();
     const median = sorted[sorted.length >> 1] ?? interval;
     let sum = 0;
     let count = 0;
