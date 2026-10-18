@@ -610,16 +610,16 @@ impl Mode3 {
     }
 
     let mut bg_id = bg.id;
-    let mut bg_prio = bg.prio;
-    if !lcdc.contains(Lcdc::BG_ON) {
-      if cgb {
-        bg_prio = false;
-      } else {
-        bg_id = 0;
-      }
+    // On CGB, LCDC bit 0 clear keeps the background drawn but takes its
+    // priority away: objects go on top whatever their flags say (Pan Docs
+    // LCDC). On DMG the background is blanked instead.
+    let bg_priority = !(cgb && !lcdc.contains(Lcdc::BG_ON));
+    if !lcdc.contains(Lcdc::BG_ON) && !cgb {
+      bg_id = 0;
     }
     let draw_obj = obj.filter(|o| o.id != 0 && lcdc.contains(Lcdc::SPRITES_ON));
-    let draw_obj = draw_obj.filter(|o| !(bg_id != 0 && (bg_prio || o.behind)));
+    let draw_obj =
+      draw_obj.filter(|o| !(bg_priority && bg_id != 0 && (bg.prio || o.behind)));
     self
       .pending
       .push(Packed::new(self.lcd_x, bg, bg_id, draw_obj));

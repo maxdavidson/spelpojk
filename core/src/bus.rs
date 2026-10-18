@@ -515,6 +515,7 @@ impl Bus<'_> {
     let dst = self.mem.hdma_dst();
     let len = (u16::from(value & 0x7F) + 1).wrapping_mul(16);
     self.mem.add_dma_stall(u32::from(value & 0x7F) + 1);
+    let mut copied = 0;
     for j in 0..len {
       // Overflow past VRAM stops the transfer early (Pan Docs).
       if dst.wrapping_add(j) >= 0xA000 {
@@ -522,7 +523,8 @@ impl Bus<'_> {
       }
       let byte = self.read(src.wrapping_add(j));
       self.mem.write(dst.wrapping_add(j), byte);
+      copied += 1;
     }
-    self.mem.finish_gdma();
+    self.mem.finish_gdma(copied);
   }
 }

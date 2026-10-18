@@ -200,3 +200,20 @@ fn hblank_manual_termination_reports_inactive_with_remaining() {
   // bit: 0x80 | 7 = 0x87.
   assert_eq!(emu.read(0xFF55), 0x87);
 }
+
+#[test]
+fn gdma_moves_the_source_and_destination_on() {
+  let mut emu = cgb();
+  fill(&mut emu, 0xC000, 0x40, 0x10);
+  emu.write(0xFF51, 0xC0);
+  emu.write(0xFF52, 0x00);
+  emu.write(0xFF53, 0x80);
+  emu.write(0xFF54, 0x00);
+  // Two blocks, copied from $C000 to $8000.
+  emu.write(0xFF55, 0x01);
+  // The next transfer names only its length. It must carry on from where the
+  // first stopped: $C020 to $8020.
+  emu.write(0xFF55, 0x00);
+  assert_vram(&mut emu, 0x8000, 0x20, 0x10);
+  assert_vram(&mut emu, 0x8020, 0x10, 0x30);
+}

@@ -64,13 +64,14 @@ pub(crate) mod reg {
 /// live in ROM/SRAM which [`Memory`] alone cannot reach.
 #[derive(Default)]
 struct Hdma {
-  /// Current source base (FF51 hi + FF52 lo), lower four bits cleared.
+  /// Current source (FF51 hi + FF52 lo, lower four bits cleared), moved on by
+  /// each transfer as it copies.
   src: u16,
-  /// Current destination base (FF53 hi + FF54 lo), masked to VRAM.
+  /// Current destination (FF53 hi + FF54 lo, masked to VRAM), moved on by each
+  /// transfer as it copies.
   dst: u16,
-  /// Blocks transferred so far in a paced `HBlank` run. The source and
-  /// destination advance sixteen bytes per block from these bases, so this
-  /// counter indexes which block the next drain writes.
+  /// Blocks transferred so far in a paced `HBlank` run. Kept in save states;
+  /// the registers above are what addresses the next block.
   blocks_done: u8,
   /// 16-byte blocks remaining in the transfer: one to 128, because
   /// FF55's length field is seven bits of blocks-minus-one (Pan Docs
@@ -106,14 +107,22 @@ impl Hdma {
     }
   }
 
-  /// Current block's source and destination bases. Both advance sixteen
-  /// bytes per transferred block from the masked $FF51-$FF54 bases; GDMA
-  /// copies all blocks at once and never calls this, so `blocks_done` only
-  /// moves under paced `HBlank` draining. Wraps: a source near $FFF0 is
-  /// not a valid HDMA source, and an overflow must not panic a debug build.
+  /// The source and destination for the next block. They are the live
+  /// registers: each transfer moves them on by the bytes it copied, so a
+  /// later transfer that only rewrites the length continues where the last
+  /// one stopped (SameBoy and Gambatte both behave this way, and Polished
+  /// Crystal's Pokédex relies on it). Wraps: an overflow must not panic a
+  /// debug build.
   fn block(&self) -> (u16, u16) {
-    let offset = u16::from(self.blocks_done) * 16;
-    (self.src.wrapping_add(offset), self.dst.wrapping_add(offset))
+    (self.src, self.dst)
+  }
+
+  /// Move the source and destination on by `bytes`, as a transfer that copied
+  /// that many does. The destination runs on past VRAM's end, where the
+  /// transfer stops, rather than wrapping back into it.
+  fn step(&mut self, bytes: u16) {
+    self.src = self.src.wrapping_add(bytes);
+    self.dst = self.dst.wrapping_add(bytes);
   }
 }
 
@@ -621,9 +630,11 @@ impl Memory {
     h.terminated = false;
   }
 
-  /// End a synchronous GDMA (or stop an overflowed run): running clears
-  /// and $FF55 reads back $FF.
-  pub(crate) fn finish_gdma(&mut self) {
+  /// End a synchronous GDMA, after it copied `copied` bytes: the registers
+  /// move on past them, running clears and $FF55 reads back $FF. An
+  /// overflowed run passes 0, since nothing more was copied.
+  pub(crate) fn finish_gdma(&mut self, copied: u16) {
+    self.hdma.step(copied);
     self.hdma.active = false;
     self.hdma.terminated = false;
   }
@@ -641,6 +652,7 @@ impl Memory {
     let h = &mut self.hdma;
     h.blocks_done += 1;
     h.blocks_remaining -= 1;
+    h.step(16);
     if h.blocks_remaining == 0 {
       h.active = false;
       h.terminated = false;
@@ -834,8 +846,9 @@ impl Memory {
       }
       0xFF69 | 0xFF6B => {
         // Pan Docs $FF69 (BGPD): the index is six bits because the
-        // palette RAM is 64 bytes, and reads never advance it.
-        if self.mode == SystemMode::Cgb {
+        // palette RAM is 64 bytes, and reads never advance it. While the PPU
+        // reads palette RAM (mode 3), reads return $FF.
+        if self.mode == SystemMode::Cgb && !self.ppu_locks.cram {
           let (ram, idx) = if address == 0xFF69 {
             (&self.pal_bg, self.pal_bg_idx)
           } else {
@@ -978,7 +991,11 @@ impl Memory {
           } else {
             (&mut self.pal_obj, &mut self.pal_obj_idx)
           };
-          ram[usize::from(*idx & 0x3F)] = value;
+          // Mode 3 drops the write, but the index still advances (Pan Docs
+          // "Palettes": the index is incremented "even if the write fails").
+          if !self.ppu_locks.cram {
+            ram[usize::from(*idx & 0x3F)] = value;
+          }
           if *idx & 0x80 != 0 {
             // Auto-increment wraps the 6-bit address but keeps bit 7,
             // so the auto-increment flag survives the wrap: Pan Docs
@@ -1282,12 +1299,12 @@ mod tests {
 
   #[test]
   fn hdma_block_source_wraps_instead_of_overflowing() {
-    let hdma = Hdma {
+    let mut hdma = Hdma {
       src: 0xFFF0,
       dst: 0x9FF0,
-      blocks_done: 1,
       ..Hdma::default()
     };
+    hdma.step(16);
     assert_eq!(hdma.block(), (0x0000, 0xA000));
   }
 
@@ -1543,4 +1560,8 @@ pub(crate) struct PpuLocks {
   pub oam_write: bool,
   pub vram_read: bool,
   pub vram_write: bool,
+  /// Palette RAM, on both reads and writes. Not saved: the PPU sets it on every
+  /// tick, and leaving it out keeps the save-state layout that older states use.
+  #[serde(skip)]
+  pub cram: bool,
 }

@@ -255,7 +255,7 @@ fn drain_hdma_block(
   mem.clear_hdma_hblank_pending();
   let (src, dst) = mem.hdma_block();
   if dst.wrapping_add(16) > 0xA000 {
-    mem.finish_gdma();
+    mem.finish_gdma(0);
     return;
   }
   for j in 0..16u16 {

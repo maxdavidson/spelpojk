@@ -673,3 +673,86 @@ fn object_penalties_match_mooneye() {
   }
   assert_eq!(bad, 0);
 }
+
+#[test]
+fn cgb_bg_off_lets_sprites_over_their_priority() {
+  let mut ppu = PPU::new();
+  let mut mem = cgb_mem();
+  // LCDC bit 0 clear on CGB keeps the background drawn but gives it no
+  // priority: a sprite flagged behind it still draws over it (Pan Docs
+  // LCDC). Palette 5 makes the sprite's colour differ from the background's.
+  mem.write(reg::LCDC, 0x92);
+  put_sprite(&mut mem, 0, 8, 8, 1, 0x80 | 0x05);
+  run_lines(&mut ppu, &mut mem, 16);
+  assert_eq!(ppu.framebuffer.back[8 * 160 + 8], cgb_color(5, 3));
+}
+
+#[test]
+fn cgb_window_disable_resets_wy_condition() {
+  let mut ppu = PPU::new();
+  let mut mem = cgb_mem();
+  // Background map: tile 0, colour 0. Window map at $9C00: tile 2, colour 3.
+  for i in 0..32 * 32 {
+    mem.poke_vram(0, 0x1800 + i, 0);
+    mem.poke_vram(0, 0x1C00 + i, 2);
+  }
+  for row in 0..8usize {
+    mem.poke_vram(0, 32 + row * 2, 0xFF);
+    mem.poke_vram(0, 32 + row * 2 + 1, 0xFF);
+  }
+  // LCDC 0xF1: LCD on, window on with its map at $9C00, unsigned tiles, BG on.
+  mem.write(reg::LCDC, 0xF1);
+  mem.write(reg::WX, 7);
+  mem.write(reg::WY, 2);
+  run_lines(&mut ppu, &mut mem, 4);
+  assert_eq!(ppu.framebuffer.back[3 * 160], cgb_color(0, 3));
+  // Hide the window on line 4 and show it again on line 5. WY (2) is above LY,
+  // so on CGB the window stays hidden for the rest of the frame (Pan Docs
+  // "Window").
+  mem.write(reg::LCDC, 0x91);
+  run_lines(&mut ppu, &mut mem, 1);
+  mem.write(reg::LCDC, 0xF1);
+  run_lines(&mut ppu, &mut mem, 1);
+  assert_eq!(ppu.framebuffer.back[5 * 160], cgb_color(0, 0));
+}
+
+#[test]
+fn stat_reads_mode_1_at_the_first_dot_of_a_vblank_line() {
+  let mut ppu = PPU::new();
+  let mut mem = Memory::new();
+  mem.write(reg::LCDC, 0x91);
+  // Line 145 starts with the previous line, 144, in VBlank.
+  run_lines(&mut ppu, &mut mem, 145);
+  assert_eq!(mem.io_reg(reg::STAT) & 0b11, 1);
+}
+
+#[test]
+fn cgb_palette_writes_are_dropped_in_mode_3() {
+  let mut ppu = PPU::new();
+  let mut mem = cgb_mem();
+  mem.write(0xFF68, 0x00);
+  let original = mem.read(0xFF69);
+  // Dot 100 of line 0 is in mode 3, where palette RAM is locked (Pan Docs
+  // "Palettes").
+  ppu.tick(TCycles(100), &mut mem);
+  assert_eq!(mem.read(0xFF69), 0xFF);
+  mem.write(0xFF68, 0x80);
+  mem.write(0xFF69, 0x00);
+  // The index still advances after a blocked write.
+  assert_eq!(mem.read(0xFF68) & 0x3F, 1);
+  // Dot 300 is in HBlank, where the palette RAM is open again.
+  ppu.tick(TCycles(200), &mut mem);
+  mem.write(0xFF68, 0x00);
+  assert_eq!(mem.read(0xFF69), original);
+}
+
+#[test]
+fn lcd_off_blanks_the_picture() {
+  let mut ppu = PPU::new();
+  let mut mem = checker_mem();
+  run_lines(&mut ppu, &mut mem, 154);
+  assert!(ppu.completed_frame().iter().any(|&p| p != 0x7FFF));
+  mem.write(reg::LCDC, 0x00);
+  run_lines(&mut ppu, &mut mem, 1);
+  assert!(ppu.completed_frame().iter().all(|&p| p == 0x7FFF));
+}

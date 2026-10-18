@@ -83,6 +83,12 @@ impl Framebuffer {
   pub fn swap(&mut self) {
     std::mem::swap(&mut self.back, &mut self.front);
   }
+
+  /// Fill both buffers with one colour.
+  pub fn fill(&mut self, colour: u16) {
+    self.back.fill(colour);
+    self.front.fill(colour);
+  }
 }
 
 const CYCLES_PER_SCANLINE: u32 = 456;
@@ -135,6 +141,8 @@ pub struct PPU {
   /// Set while the LCD is off; cleared once the first line it turns on for has
   /// ended. That line has no OAM scan, so the OAM bug cannot fire on it.
   first_line_after_on: bool,
+  /// Whether the picture has been blanked since the LCD last went off.
+  blanked: bool,
 
   /// Whether the previous tick ended in a visible-line `HBlank` (mode 0 on
   /// line 0-143), for HDMA's rising-edge pacing: one block per `HBlank`
@@ -208,6 +216,7 @@ impl PPU {
       vblanks: 0,
       stat_irq_line: false,
       first_line_after_on: false,
+      blanked: false,
       hdma_prev_hblank: false,
       window_y: 0xFF,
       wy_triggered: false,
@@ -262,6 +271,12 @@ impl PPU {
       mem.set_ppu_locks(PpuLocks::default());
       mem.set_oam_bug_row(None);
       self.first_line_after_on = true;
+      // The screen is white while the LCD is off, so the last picture is
+      // blanked once, rather than left on the screen.
+      if !self.blanked {
+        self.framebuffer.fill(DMG_GRAY[0]);
+        self.blanked = true;
+      }
       mem.set_io_reg(reg::LY, 0);
       // The mode bits (STAT 1:0) read 0 while the PPU is disabled (Pan Docs
       // STAT: the mode "Reports 0 instead when the PPU is disabled"). Without
@@ -276,6 +291,7 @@ impl PPU {
       self.stat_irq_line = stat & 0x44 == 0x44;
       return;
     }
+    self.blanked = false;
     let mut left = cycles.0;
     while left > 0 {
       left -= self.dots(left, mem);
@@ -327,10 +343,12 @@ impl PPU {
     // CGB (fitted: Mooneye intr_2_mode0_timing_sprites and the ppu/intr_2
     // set on DMG, Gambatte's sprite tests on CGB).
     let vlag = if mem.cgb() { 2 } else { 1 };
+    // The first dots of a line still show the previous line, which is in
+    // VBlank on line 0 (the previous line is 153) and on lines 145 to 153.
     let (vis_dot, vis_vbl) = if dot >= vlag {
       (dot - vlag, in_vbl)
     } else {
-      (dot + CYCLES_PER_SCANLINE - vlag, self.line == 0)
+      (dot + CYCLES_PER_SCANLINE - vlag, self.line == 0 || self.line > 144)
     };
     // Mode 3 ends when its 160th pixel is out (see `fifo`); until then the
     // line is still in mode 3.
@@ -413,6 +431,8 @@ impl PPU {
       oam_write: mode3 || (scan && (4..80).contains(&dot)),
       vram_read: mode3 || (scan && dot == 80),
       vram_write: mode3,
+      // Palette RAM is locked for the whole of mode 3, on both reads and writes.
+      cram: mode3,
     });
     // The OAM bug corrupts the row mode 2 is scanning: row r in dots 4r..4r+3.
     // Row 0 has no row before it, so nothing is corrupted in dots 0-3.
@@ -474,6 +494,10 @@ impl PPU {
       // The WY condition latches once LY has matched WY in the frame, with
       // the window enabled (Pan Docs "Window"). A late WY or LCDC write is
       // seen on the same line (SameBoy `wy_check` after the write).
+      // On CGB, clearing LCDC bit 5 resets the WY condition (Pan Docs "Window").
+      if mem.cgb() && !lcdc.contains(Lcdc::WINDOW_ON) {
+        self.wy_triggered = false;
+      }
       if lcdc.contains(Lcdc::WINDOW_ON) && mem.io_reg(reg::WY) == self.line {
         self.wy_triggered = true;
       }
@@ -619,6 +643,8 @@ impl PPU {
     self.mode3.clone_from(&state.mode3);
     self.m3_end = state.m3_end;
     self.scanline_cycles = state.scanline_cycles;
+    // Whatever is on screen, the next time the LCD is off it is blanked.
+    self.blanked = false;
     assert_eq!(
       self.framebuffer.back.len(),
       state.back.len(),
