@@ -94,8 +94,10 @@ export class Pacer {
    * otherwise.
    */
   get cyclesPerSecond(): number {
-    if (this.#lockedTick && this.#hz > 0) {
-      return (FRAME_CYCLES * this.#hz) / this.#ticksPerFrame;
+    // Locked, the game runs at exactly 60 fps: the nominal rate, not the measured
+    // tick rate, which wobbles with the ticks and would shift the audio's pitch.
+    if (this.#ticksPerFrame > 0) {
+      return FRAME_CYCLES * 60;
     }
     return Number.isFinite(this.#speed)
       ? MASTER_CLOCK * this.#speed

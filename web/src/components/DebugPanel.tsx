@@ -17,30 +17,29 @@ import {
   subscribeStats,
   type StoreSnapshot,
 } from "../emulator/debugStore";
-import { lockLabel, speedLabel, type Speed } from "../emulator/pacingModes";
+import {
+  lockLabel,
+  speedFactor,
+  speedLabel,
+  type Speed,
+} from "../emulator/pacingModes";
 import type { Sample } from "../emulator/timeseries";
 
-const SPARK_WIDTH = 120;
-const SPARK_HEIGHT = 26;
 /** The span of time the charts show, in milliseconds. */
 const CHART_MS = 20000;
 const CHART_WIDTH = 300;
 const CHART_HEIGHT = 36;
 
-type Page = "status" | "charts";
-
 /** One value in the status grid: a small label above it. */
 function Cell({
   label,
-  wide,
   children,
 }: {
   readonly label: string;
-  readonly wide?: boolean;
   readonly children: ReactNode;
 }) {
   return (
-    <div className={wide ? "debug-cell wide" : "debug-cell"}>
+    <div className="debug-row">
       <span className="debug-label">{label}</span>
       <span>{children}</span>
     </div>
@@ -92,43 +91,6 @@ function usePageRefresh(): number {
     };
   }, []);
   return hz;
-}
-
-/** A graph of the recent values, scaled to their own range. */
-function Spark({
-  label,
-  values,
-}: {
-  readonly label: string;
-  readonly values: readonly number[];
-}) {
-  let points = "";
-  if (values.length > 1) {
-    const low = Math.min(...values);
-    const span = Math.max(...values) - low || 1;
-    points = values
-      .map((value, i) => {
-        const x = (i * SPARK_WIDTH) / (values.length - 1);
-        const y =
-          SPARK_HEIGHT - 2 - ((value - low) / span) * (SPARK_HEIGHT - 4);
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(" ");
-  }
-  return (
-    <div className="debug-chart">
-      <div className="debug-chart-head">
-        <span className="debug-label">{label}</span>
-      </div>
-      <svg
-        className="debug-spark"
-        viewBox={`0 0 ${SPARK_WIDTH} ${SPARK_HEIGHT}`}
-        preserveAspectRatio="none"
-      >
-        <polyline points={points} />
-      </svg>
-    </div>
-  );
 }
 
 /**
@@ -200,69 +162,58 @@ function StatusCells({
   const pageHz = usePageRefresh();
   return (
     <>
-      <Cell label="refresh" wide>
-        worker {s.refreshHz > 0 ? `${s.refreshHz.toFixed(2)} Hz` : "—"} · page{" "}
-        {pageHz > 0 ? `${pageHz.toFixed(2)} Hz` : "—"}
+      <Cell label="lock">
+        {lockLabel(s.ticksPerFrame, speed, framesPerSecond)}
+      </Cell>
+      <Cell label="frames">
+        {framesPerSecond.toFixed(1)}/s
+        {speed === "max" && ` · busy ${Math.round(s.busy * 100)}%`}
+      </Cell>
+      <Cell label="refresh">
+        worker {s.refreshHz > 0 ? s.refreshHz.toFixed(1) : "—"} · page{" "}
+        {pageHz > 0 ? pageHz.toFixed(1) : "—"} Hz
       </Cell>
       <Cell label="presenter">
         {s.presenter === "worker" ? "worker" : "page"}
       </Cell>
-      <Cell label="lock">
-        {lockLabel(s.ticksPerFrame, speed, framesPerSecond)}
-      </Cell>
-      {speed === "max" && <Cell label="busy">{Math.round(s.busy * 100)}%</Cell>}
-      <Cell label="frames">
-        {framesPerSecond.toFixed(1)}/s · hold {s.longestHoldTicks} ticks
-      </Cell>
-      <Cell label="tick">
-        {s.tickMs.toFixed(2)} ms · spread {s.tickSpreadMs.toFixed(2)}
-      </Cell>
+      <Cell label="tick">{s.tickMs.toFixed(2)} ms</Cell>
       <Cell label="delivery">
         {s.deliveryMs.toFixed(2)} ms · worst {s.deliveryMaxMs.toFixed(2)} ms
       </Cell>
-      <Cell label="clock">
-        {Math.round(s.clockHz)} Hz · due {Math.round(s.cyclesPerSecond)}
-      </Cell>
-      <Cell label="ring" wide>
+      <Cell label="clock">{Math.round(s.clockHz)} Hz</Cell>
+      <Cell label="ring">
         {s.fill} of {RING_FRAMES} · {s.fillMin}–{s.fillMax} · target {s.target}
       </Cell>
-      <Cell label="audio" wide>
+      <Cell label="audio">
         underruns {s.underrunBlocks} · silent {s.silentFrames} · dropped{" "}
         {s.overflowFrames}
       </Cell>
       <Cell label="output">
         {s.sampleRate} Hz · {s.stalled ? "stalled" : "flowing"}
       </Cell>
-      <Cell label="tick run">
-        owed {s.owed} · ran {s.advanced}
-      </Cell>
-      <Cell label="device" wide>
-        {device?.latencyMs != null ? `${device.latencyMs.toFixed(1)} ms` : "—"}{" "}
-        latency · clock{" "}
+      <Cell label="device">
+        {device?.latencyMs != null ? device.latencyMs.toFixed(1) : "—"} ms ·{" "}
         {device?.driftPpm != null
-          ? `${device.driftPpm >= 0 ? "+" : ""}${device.driftPpm.toFixed(0)} ppm`
-          : "—"}
+          ? `${device.driftPpm >= 0 ? "+" : ""}${device.driftPpm.toFixed(0)}`
+          : "—"}{" "}
+        ppm
       </Cell>
     </>
   );
 }
 
-/** The charts page: the picture and the audio over time, two to a row. */
-function ChartsPage({
+/** The charts: the picture and the audio over time, one under another. */
+function ChartsColumn({
   s,
+  speed,
   history,
 }: {
   readonly s: DebugStats;
+  readonly speed: Speed;
   readonly history: StoreSnapshot["history"];
 }) {
   return (
-    <div className="debug-grid">
-      <TimeChart
-        label="presented"
-        points={history.present}
-        floor={20}
-        reference={16.7}
-      />
+    <div className="debug-charts">
       <TimeChart
         label="game frames per picture"
         points={history.step}
@@ -270,16 +221,16 @@ function ChartsPage({
         reference={s.ticksPerFrame === 0.5 ? 2 : 1}
       />
       <TimeChart
-        label="on screen"
-        points={history.shown}
+        label="presented"
+        points={history.present}
         floor={20}
         reference={16.7}
       />
       <TimeChart
-        label="display"
-        points={history.raf}
-        floor={20}
-        reference={16.7}
+        label="actual speed"
+        points={history.speed}
+        floor={1}
+        reference={speedFactor(speed) === Infinity ? 0 : speedFactor(speed)}
       />
       <TimeChart
         label="audio timer"
@@ -293,7 +244,6 @@ function ChartsPage({
         floor={1024}
         reference={s.target}
       />
-      <Spark label="tick" values={s.series.tick} />
     </div>
   );
 }
@@ -314,21 +264,8 @@ export function DebugPanel({
   // The store hands over a new snapshot on every publish, so the charts update.
   const snapshot = useSyncExternalStore(subscribeStats, getSnapshot);
   const stats = snapshot.stats;
-  const [page, setPage] = useState<Page>("status");
   return (
     <div className="debug-panel" aria-label="Debug view">
-      <div className="debug-tabs">
-        {(["status", "charts"] as const).map((name) => (
-          <button
-            key={name}
-            className={page === name ? "debug-button active" : "debug-button"}
-            type="button"
-            onClick={() => setPage(name)}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
       <div className="debug-controls">
         <Control label="speed">
           <button className="debug-button" type="button" onClick={onCycleSpeed}>
@@ -343,17 +280,18 @@ export function DebugPanel({
       </div>
       {stats === null ? (
         "Waiting for the emulator…"
-      ) : page === "status" ? (
-        <div className="debug-grid">
-          <StatusCells
-            s={stats}
-            speed={speed}
-            framesPerSecond={framesPerSecond}
-            device={device}
-          />
-        </div>
       ) : (
-        <ChartsPage s={stats} history={snapshot.history} />
+        <div className="debug-body">
+          <div className="debug-list">
+            <StatusCells
+              s={stats}
+              speed={speed}
+              framesPerSecond={framesPerSecond}
+              device={device}
+            />
+          </div>
+          <ChartsColumn s={stats} speed={speed} history={snapshot.history} />
+        </div>
       )}
     </div>
   );

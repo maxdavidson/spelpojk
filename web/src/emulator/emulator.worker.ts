@@ -136,6 +136,22 @@ function takeBusyFraction(now: number): number {
   return fraction;
 }
 
+/** Record the actual speed since the last sample, from the frames completed. */
+function sampleSpeed(now: number, frames: number): void {
+  if (lastSpeedAt > 0 && frames >= lastSpeedFrames) {
+    const seconds = (now - lastSpeedAt) / 1000;
+    if (seconds > 0) {
+      pushPending(
+        speedPending,
+        now,
+        (frames - lastSpeedFrames) / seconds / HARDWARE_FPS,
+      );
+    }
+  }
+  lastSpeedAt = now;
+  lastSpeedFrames = frames;
+}
+
 /** Keep the max-speed loop queued while the game runs at max. */
 function syncMaxLoop(): void {
   const wanted =
@@ -217,11 +233,25 @@ const frameQueue: { pixels: Uint16Array; index: number }[] = [];
 let lastShownIndex = -1;
 /** Game frames each picture advanced since the last report, for the steps chart. */
 const stepPending: Sample[] = [];
+/** Actual speed samples since the last report, and the frame count they were taken at. */
+const speedPending: Sample[] = [];
+let lastSpeedAt = 0;
+let lastSpeedFrames = 0;
+/** The frame rate the hardware runs at, for the actual speed. */
+const HARDWARE_FPS = MASTER_CLOCK / FRAME_CYCLES;
 /** Whether the reserve has been built up, so frames may be shown. */
 let primed = false;
-const FRAME_QUEUE_MAX = 4;
-/** Page ticks since the page last presented a frame. */
-let ticksSincePresent = 0;
+const FRAME_QUEUE_MAX = 8;
+/**
+ * Locked and audio-paced: the frame number the picture is due to show. It moves on
+ * by the lock's step each display period, not by what the audio timer has made, so
+ * the timer's bursts do not reach the picture. -1 until it is set.
+ */
+let lockedTarget = -1;
+/** Frames the locked picture starts behind the newest. */
+const LOCKED_RESERVE = 2;
+/** Frames behind the newest past which the locked picture skips one to catch up. */
+const LOCKED_LAG_MAX = 4;
 /** Locked ticks so far: at 120 Hz, the even ones run a frame and the odd ones wait. */
 let lockedTickCount = 0;
 
@@ -441,14 +471,18 @@ function tick(time: number, delivery: number): void {
     pumpAudio();
   }
   captureFrame();
-  // The page presents on its own ticks. In audio-paced mode that is once per display
-  // frame (the lock's ticks per frame), so the picture runs at the game's rate.
-  ticksSincePresent += 1;
-  const every = timerMakesAudio() ? Math.max(1, pacer.ticksPerFrame) : 1;
+  // The page presents on its own ticks. Locked and audio-paced, the picture moves by
+  // the lock's step; otherwise it shows the oldest frame past the reserve.
   let presented = false;
-  if (!presentFromWorker && ticksSincePresent >= every) {
-    ticksSincePresent = 0;
-    presented = presentFrame();
+  if (timerMakesAudio() && pacer.ticksPerFrame > 0) {
+    if (!presentFromWorker) {
+      presented = presentLocked(interval);
+    }
+  } else {
+    lockedTarget = -1;
+    if (!presentFromWorker) {
+      presented = presentFrame();
+    }
   }
   statsCollector.record({
     interval,
@@ -461,13 +495,13 @@ function tick(time: number, delivery: number): void {
   });
   if (time >= nextReportAt) {
     nextReportAt = time + REPORT_MS;
+    sampleSpeed(performance.now(), engine.framesCompleted());
     post({
       type: "stats",
       stats: statsCollector.report(
         {
           refreshHz: pacer.refreshHz,
           ticksPerFrame: pacer.ticksPerFrame,
-          cyclesPerSecond: pacer.cyclesPerSecond,
           busy: takeBusyFraction(performance.now()),
           presenter: presentFromWorker ? "worker" : "page",
         },
@@ -492,6 +526,7 @@ function tick(time: number, delivery: number): void {
           audioTimer: audioTimerPending.splice(0),
           fill: fillPending.splice(0),
           step: stepPending.splice(0),
+          speed: speedPending.splice(0),
         },
       ),
     });
@@ -583,6 +618,59 @@ function presentFrame(): boolean {
   if (next === undefined) {
     return false;
   }
+  draw(next);
+  return true;
+}
+
+/**
+ * Locked and audio-paced: show the frame the lock's step has reached. Each display
+ * period moves the picture on by 2 frames at 30 Hz, 1 at 60 Hz and half a frame at
+ * 120 Hz, and a missed period moves it on by its frames too. The audio timer makes
+ * frames in bursts, so the newest frame wanders by a frame or so around the
+ * picture's; only when it drifts past the bounds is the picture moved by one frame.
+ */
+function presentLocked(interval: number): boolean {
+  if (!renderer) {
+    return false;
+  }
+  const newest = frameQueue.at(-1)?.index;
+  if (newest === undefined) {
+    return false;
+  }
+  const framesPerTick = 1 / pacer.ticksPerFrame;
+  if (lockedTarget < 0) {
+    lockedTarget = newest - LOCKED_RESERVE;
+  } else {
+    const periodMs = 1000 / (60 * framesPerTick);
+    const periods = interval > 0 ? Math.max(1, Math.round(interval / periodMs)) : 1;
+    lockedTarget += periods * framesPerTick;
+  }
+  const lag = newest - lockedTarget;
+  if (lag > LOCKED_LAG_MAX) {
+    lockedTarget += 1;
+  } else if (lag < 0) {
+    lockedTarget = newest;
+  }
+  // The newest frame at or before the target: the core may skip a capture when a
+  // timer burst completes two frames at once.
+  const due = Math.floor(lockedTarget);
+  while ((frameQueue[1]?.index ?? Infinity) <= due) {
+    frameQueue.shift();
+  }
+  const next = frameQueue[0];
+  if (next === undefined || next.index > due || next.index === lastShownIndex) {
+    return false;
+  }
+  frameQueue.shift();
+  draw(next);
+  return true;
+}
+
+/** Draw a frame, and count its gap and its step. */
+function draw(next: { pixels: Uint16Array; index: number }): void {
+  if (!renderer) {
+    return;
+  }
   const now = performance.now();
   if (lastPresentAt > 0) {
     addToBin(presentBins, MS_EDGES, now - lastPresentAt);
@@ -599,7 +687,6 @@ function presentFrame(): boolean {
   if (shownCounter !== null) {
     Atomics.add(shownCounter, 0, 1);
   }
-  return true;
 }
 
 /**
@@ -691,6 +778,7 @@ function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   frameQueue.length = 0;
   lastShownIndex = -1;
   primed = false;
+  lockedTarget = -1;
   renderer?.reset();
   pacer.reset();
   postState();
@@ -710,6 +798,7 @@ function restore(id: number, state: Uint8Array): void {
   frameQueue.length = 0;
   lastShownIndex = -1;
   primed = false;
+  lockedTarget = -1;
   renderer?.reset();
   present();
   postState();

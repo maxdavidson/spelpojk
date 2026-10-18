@@ -14,8 +14,6 @@ export interface DebugStats {
   readonly refreshHz: number;
   /** Display ticks per game frame while locked to 60 Hz; 0 when not locked. */
   readonly ticksPerFrame: number;
-  /** The T-cycles per second the game is due to run at. */
-  readonly cyclesPerSecond: number;
   /** The share of the time since the last report spent emulating at max speed. */
   readonly busy: number;
   /** The clock the resampler was last given, in T-cycles per second. */
@@ -24,14 +22,8 @@ export interface DebugStats {
   readonly fill: number;
   readonly fillMin: number;
   readonly fillMax: number;
-  /** The median display tick interval, and the spread of the recent ticks. */
+  /** The median display tick interval. */
   readonly tickMs: number;
-  readonly tickSpreadMs: number;
-  /** The longest run of ticks without a new frame. */
-  readonly longestHoldTicks: number;
-  /** The T-cycles the last tick was due, and what the core ran. */
-  readonly owed: number;
-  readonly advanced: number;
   /** Counters the audio ring keeps: worklet underruns, silent frames, dropped frames. */
   readonly underrunBlocks: number;
   readonly silentFrames: number;
@@ -51,6 +43,8 @@ export interface DebugStats {
     readonly shown: readonly Sample[];
     /** Game frames each picture advanced: 1 or 2 when the steps are even. */
     readonly step: readonly Sample[];
+    /** The actual speed, as a multiple of hardware speed. */
+    readonly speed: readonly Sample[];
   };
   /** How many times the device stopped reading the ring. */
   readonly stallEvents: number;
@@ -68,7 +62,6 @@ export interface DebugStats {
   /** The recent series, oldest first, for the graphs. */
   readonly series: {
     fill: readonly number[];
-    tick: readonly number[];
   };
 }
 
@@ -101,8 +94,6 @@ export class StatsCollector {
   readonly #ticks: number[] = [];
   readonly #fill: number[] = [];
   readonly #delivery: number[] = [];
-  #holdRun = 0;
-  #longestHold = 0;
   #fillMin = Number.POSITIVE_INFINITY;
   #fillMax = Number.NEGATIVE_INFINITY;
   #last: TickSample | null = null;
@@ -115,12 +106,6 @@ export class StatsCollector {
     push(this.#fill, sample.fill);
     this.#fillMin = Math.min(this.#fillMin, sample.fill);
     this.#fillMax = Math.max(this.#fillMax, sample.fill);
-    if (sample.presented) {
-      this.#longestHold = Math.max(this.#longestHold, this.#holdRun);
-      this.#holdRun = 0;
-    } else {
-      this.#holdRun += 1;
-    }
     this.#last = sample;
   }
 
@@ -132,7 +117,6 @@ export class StatsCollector {
     pacing: {
       refreshHz: number;
       ticksPerFrame: number;
-      cyclesPerSecond: number;
       busy: number;
       presenter: "page" | "worker";
     },
@@ -151,12 +135,10 @@ export class StatsCollector {
       audioTimer: Sample[];
       fill: Sample[];
       step: Sample[];
+      speed: Sample[];
     },
   ): DebugStats {
     const last = this.#last;
-    const sorted = [...this.#ticks].sort((a, b) => a - b);
-    const spread =
-      sorted.length > 0 ? (sorted.at(-1) ?? 0) - (sorted[0] ?? 0) : 0;
     const stats: DebugStats = {
       ...pacing,
       clockHz: last?.clockHz ?? 0,
@@ -164,24 +146,18 @@ export class StatsCollector {
       fillMin: Number.isFinite(this.#fillMin) ? this.#fillMin : 0,
       fillMax: Number.isFinite(this.#fillMax) ? this.#fillMax : 0,
       tickMs: median(this.#ticks),
-      tickSpreadMs: spread,
-      longestHoldTicks: Math.max(this.#longestHold, this.#holdRun),
       deliveryMs: median(this.#delivery),
       deliveryMaxMs: this.#delivery.reduce(
         (worst, value) => Math.max(worst, value),
         0,
       ),
-      owed: last?.owed ?? 0,
-      advanced: last?.advanced ?? 0,
       ...audio,
       hist: { ...histograms, raf: [], timer: [] },
       points: { ...points, raf: [], timer: [], shown: [] },
       series: {
         fill: [...this.#fill],
-        tick: [...this.#ticks],
       },
     };
-    this.#longestHold = 0;
     this.#fillMin = Number.POSITIVE_INFINITY;
     this.#fillMax = Number.NEGATIVE_INFINITY;
     return stats;

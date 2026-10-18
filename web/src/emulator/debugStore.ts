@@ -27,6 +27,7 @@ const empty: StoreSnapshot = {
     timer: [],
     shown: [],
     step: [],
+    speed: [],
   },
 };
 
@@ -37,7 +38,11 @@ export function publishStats(stats: DebugStats): void {
   const history = Object.fromEntries(
     SERIES_KEYS.map((key) => [
       key,
-      appendHistory(snapshot.history[key], stats.points[key]),
+      appendHistory(
+        snapshot.history[key],
+        stats.points[key],
+        key === "audioTimer",
+      ),
     ]),
   ) as Record<SeriesKey, Sample[]>;
   snapshot = { stats, history };

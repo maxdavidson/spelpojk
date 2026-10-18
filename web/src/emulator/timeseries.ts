@@ -18,7 +18,8 @@ export type SeriesKey =
   | "raf"
   | "timer"
   | "shown"
-  | "step";
+  | "step"
+  | "speed";
 
 export const SERIES_KEYS: readonly SeriesKey[] = [
   "present",
@@ -28,6 +29,7 @@ export const SERIES_KEYS: readonly SeriesKey[] = [
   "timer",
   "shown",
   "step",
+  "speed",
 ];
 
 /** How much history is kept, in milliseconds. */
@@ -43,12 +45,18 @@ export const HISTORY_BUCKET_MS = 100;
 export function appendHistory(
   history: readonly Sample[],
   points: readonly Sample[],
+  bucket: boolean,
 ): Sample[] {
-  // Points are folded into buckets as they arrive, keeping the largest value in each.
-  // The charts cannot show finer than that, and an audio timer at 4 ms would
-  // otherwise keep about 10,000 points in the window, rebuilt several times a second.
+  // A bucketed series keeps the largest value in each bucket. That is for the
+  // audio timer, which at 4 ms would otherwise keep about 10,000 points in the
+  // window. Every other series keeps each point, so the lab's evenness counts
+  // are of gaps, not of buckets.
   const all = [...history];
   for (const point of points) {
+    if (!bucket) {
+      all.push(point);
+      continue;
+    }
     const t = Math.floor(point.t / HISTORY_BUCKET_MS) * HISTORY_BUCKET_MS;
     const last = all.at(-1);
     if (last && last.t === t) {

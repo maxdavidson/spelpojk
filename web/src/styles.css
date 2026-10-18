@@ -1149,3 +1149,39 @@ p.empty {
 .icon-button.active {
   color: var(--accent);
 }
+
+/* The status page: one label and value a row, so the list never splits into columns. */
+.debug-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.debug-row {
+  display: grid;
+  grid-template-columns: 6.5em minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+/* Values start in one column, so a wrapped value stays under its own start. */
+.debug-row > span:last-child {
+  text-align: left;
+}
+
+/* The debug view on one page: the status on the left, the charts on the right, both
+   aligned to the top. */
+.debug-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.debug-charts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}

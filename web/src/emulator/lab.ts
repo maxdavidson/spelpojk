@@ -43,6 +43,13 @@ export const LAB_TRIALS: readonly LabTrial[] = [
     timerMs: 4,
   },
   {
+    name: "sound · 1× · 2048 frames · 4 ms",
+    sound: true,
+    speed: 1,
+    audioTarget: 2048,
+    timerMs: 4,
+  },
+  {
     name: "sound · 1× · worker presents",
     sound: true,
     speed: 1,
@@ -209,6 +216,7 @@ export async function runTrial(
       fill: recentBuckets(api.history("fill"), seconds),
       shown: recentBuckets(api.history("shown"), seconds),
       step: recentBuckets(api.history("step"), seconds),
+      speed: recentBuckets(api.history("speed"), seconds),
     },
     evenness: {
       presented: evenness(recentValues(api.history("present"), seconds)),
