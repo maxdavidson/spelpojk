@@ -189,6 +189,25 @@ impl Engine {
     pixels.len()
   }
 
+  /// Where the last complete frame (160x144 BGR555) is in wasm memory, as a
+  /// byte offset. The page reads it in place, through a view on the module's
+  /// memory, so nothing is allocated or copied in: the copy functions'
+  /// `&mut [u16]` makes wasm-bindgen allocate a buffer and copy both ways on
+  /// every call. Valid until the next call into the engine.
+  #[wasm_bindgen(js_name = completedFramePtr)]
+  pub fn completed_frame_ptr(&self) -> usize {
+    self.inner.completed_frame().as_ptr() as usize
+  }
+
+  /// Where the pending stereo frames (L,R interleaved `i16`) are in wasm
+  /// memory, as a byte offset: [`Engine::audio_frames_available`] of them.
+  /// Read in place, as [`Engine::completed_frame_ptr`], then release them with
+  /// [`Engine::consume_audio`]. Valid until the next call into the engine.
+  #[wasm_bindgen(js_name = audioPtr)]
+  pub fn audio_ptr(&mut self) -> usize {
+    self.inner.audio_buffer().as_ptr() as usize
+  }
+
   /// Set every button from a mask: bit `1 << button` is held while set, for
   /// each `Button` value. This replaces the whole state, so a button left out
   /// is released. Bits above the eighth are ignored.

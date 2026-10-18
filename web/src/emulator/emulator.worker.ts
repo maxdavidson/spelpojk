@@ -49,6 +49,33 @@ const scope = self as unknown as WorkerScope;
 const I16_TO_F32 = 1 / 32768;
 
 let engine: Engine | null = null;
+/** The module's memory: the frame and the samples are read from it in place. */
+let wasmMemory: WebAssembly.Memory | null = null;
+/** Views on `wasmMemory`, remade when it grows, which detaches the old buffer. */
+let memoryU16 = new Uint16Array(0);
+let memoryI16 = new Int16Array(0);
+
+/** Make the memory views current. Call after the last engine call before a read. */
+function syncMemoryViews(): void {
+  const buffer = wasmMemory?.buffer;
+  if (buffer !== undefined && memoryU16.buffer !== buffer) {
+    memoryU16 = new Uint16Array(buffer);
+    memoryI16 = new Int16Array(buffer);
+  }
+}
+
+/**
+ * Copy the core's completed frame into `out`, straight from wasm memory: the
+ * bindings' copy would allocate in wasm and copy both ways on every call.
+ */
+function readFrame(out: Uint16Array): void {
+  if (!engine) {
+    return;
+  }
+  const at = engine.completedFramePtr() >>> 1;
+  syncMemoryViews();
+  out.set(memoryU16.subarray(at, at + out.length));
+}
 let renderer: FrameRenderer | null = null;
 /** The frame blend's weights, kept for a renderer made later. */
 let blendWeights: number[] = [1];
@@ -227,13 +254,17 @@ let lastTickTime = 0;
 let nextReportAt = 0;
 const pixels = new Uint16Array(SCREEN_WIDTH * SCREEN_HEIGHT);
 /** Scratch for the core's samples: at most one ring's worth per call. */
-const samplesI16 = new Int16Array(RING_FRAMES * 2);
 const samplesF32 = new Float32Array(RING_FRAMES * 2);
 let running = false;
 /** The last frame count captured, so each frame is captured once. */
 let capturedFrames = 0;
-/** Completed frames waiting to be shown, oldest first, with their frame numbers. */
-const frameQueue: { pixels: Uint16Array; index: number }[] = [];
+/** A captured frame: its pixels and its frame number. */
+interface QueuedFrame {
+  pixels: Uint16Array;
+  index: number;
+}
+/** Completed frames waiting to be shown, oldest first. */
+const frameQueue: QueuedFrame[] = [];
 /** The frame number last shown, so each picture's step can be counted. */
 let lastShownIndex = -1;
 /** Game frames each picture advanced since the last report, for the steps chart. */
@@ -247,6 +278,29 @@ const HARDWARE_FPS = MASTER_CLOCK / FRAME_CYCLES;
 /** Whether the reserve has been built up, so frames may be shown. */
 let primed = false;
 const FRAME_QUEUE_MAX = 8;
+/**
+ * Frames not in the queue, to capture into. One more than the queue holds, so
+ * a capture always finds one and no frame is allocated while the game runs.
+ */
+const freeFrames: QueuedFrame[] = Array.from(
+  { length: FRAME_QUEUE_MAX + 1 },
+  () => ({ pixels: new Uint16Array(SCREEN_WIDTH * SCREEN_HEIGHT), index: 0 }),
+);
+
+/** Drop the oldest queued frame, back to the free ones. */
+function dropOldestFrame(): void {
+  const frame = frameQueue.shift();
+  if (frame !== undefined) {
+    freeFrames.push(frame);
+  }
+}
+
+/** Empty the queue, back to the free frames. */
+function clearFrameQueue(): void {
+  while (frameQueue.length > 0) {
+    dropOldestFrame();
+  }
+}
 /** Locked and audio-paced: which frame each tick shows. */
 const lockedPicture = new LockedPicture();
 /** Locked ticks so far: at 120 Hz, the even ones run a frame and the odd ones wait. */
@@ -276,16 +330,21 @@ function present(): void {
   if (!engine || !renderer) {
     return;
   }
-  if (engine.copyCompletedFrameBgr555(pixels) === 0) {
-    return;
-  }
+  readFrame(pixels);
   renderer.draw(pixels);
 }
 
-/** Convert the core's interleaved i16 samples to f32 into `samplesF32`. */
-function convertInterleaved(frames: number): void {
+/**
+ * Convert `frames` of the core's interleaved i16 samples, from `at` in the
+ * memory view, to f32 in `out`.
+ */
+function convertInterleaved(
+  at: number,
+  frames: number,
+  out: Float32Array,
+): void {
   for (let i = 0; i < frames * 2; i += 1) {
-    samplesF32[i] = (samplesI16[i] ?? 0) * I16_TO_F32;
+    out[i] = (memoryI16[at + i] ?? 0) * I16_TO_F32;
   }
 }
 
@@ -308,34 +367,35 @@ function audioStopped(time: number, fill: number): boolean {
 
 /** Move what the core has mixed since the last call to the audio transport. */
 function pumpAudio(): void {
-  if (!engine || engine.audioFramesAvailable() === 0) {
+  if (!engine) {
     return;
   }
-  const written = engine.copyAudioStereo(samplesI16);
+  const written = Math.min(engine.audioFramesAvailable(), RING_FRAMES);
   if (written === 0) {
     return;
   }
-  engine.consumeAudio(written);
+  // The samples are read in place, before they are consumed.
+  const at = engine.audioPtr() >>> 1;
+  syncMemoryViews();
   if (ring) {
     // A stopped device takes no samples: they are dropped, not queued behind
     // the ones it would play once it runs again.
     if (!audioStalled) {
-      convertInterleaved(written);
+      convertInterleaved(at, written, samplesF32);
       ring.push(samplesF32, written);
     }
   } else if (port) {
     // A fresh packet each time: the port takes it by transfer, so nothing is
     // copied on the way to the worklet.
     const packet = new Float32Array(written * 2);
-    for (let i = 0; i < written * 2; i += 1) {
-      packet[i] = (samplesI16[i] ?? 0) * I16_TO_F32;
-    }
+    convertInterleaved(at, written, packet);
     port.postMessage({ samples: packet }, [packet.buffer]);
   } else if (pageAudio) {
-    convertInterleaved(written);
+    convertInterleaved(at, written, samplesF32);
     const packet = samplesF32.slice(0, written * 2);
     post({ type: "audio", samples: packet }, [packet.buffer]);
   }
+  engine.consumeAudio(written);
 }
 
 /**
@@ -581,12 +641,16 @@ function captureFrame(): void {
     return;
   }
   capturedFrames = frames;
-  if (engine.copyCompletedFrameBgr555(pixels) === 0) {
+  // The queue holds at most FRAME_QUEUE_MAX, so a free frame is always left.
+  const frame = freeFrames.pop();
+  if (frame === undefined) {
     return;
   }
-  frameQueue.push({ pixels: pixels.slice(), index: frames });
+  readFrame(frame.pixels);
+  frame.index = frames;
+  frameQueue.push(frame);
   if (frameQueue.length > FRAME_QUEUE_MAX) {
-    frameQueue.shift();
+    dropOldestFrame();
   }
   postState();
 }
@@ -608,7 +672,7 @@ function presentFrame(): boolean {
   // Never fall further behind than the reserve: older frames are skipped.
   const keep = reserveFrames();
   while (frameQueue.length > keep) {
-    frameQueue.shift();
+    dropOldestFrame();
   }
   if (!primed) {
     if (frameQueue.length < keep) {
@@ -636,7 +700,7 @@ function presentLocked(interval: number): boolean {
   const due = lockedPicture.due(newest, interval, pacer.ticksPerFrame);
   // The newest queued frame at or before the one due.
   while ((frameQueue[1]?.index ?? Infinity) <= due) {
-    frameQueue.shift();
+    dropOldestFrame();
   }
   const next = frameQueue[0];
   if (next === undefined || next.index > due || next.index === lastShownIndex) {
@@ -647,8 +711,10 @@ function presentLocked(interval: number): boolean {
   return true;
 }
 
-/** Draw a frame, and count its gap and its step. */
-function draw(next: { pixels: Uint16Array; index: number }): void {
+/** Draw a frame taken off the queue, count its gap and its step, and free it. */
+function draw(next: QueuedFrame): void {
+  // The upload copies the pixels, so the frame is free again after it.
+  freeFrames.push(next);
   if (!renderer) {
     return;
   }
@@ -756,7 +822,7 @@ function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   next.setAudioEnabled(audioOn());
   syncMaxLoop();
   capturedFrames = next.framesCompleted();
-  frameQueue.length = 0;
+  clearFrameQueue();
   lastShownIndex = -1;
   primed = false;
   lockedPicture.reset();
@@ -776,7 +842,7 @@ function restore(id: number, state: Uint8Array): void {
   }
   engine.loadState(state);
   capturedFrames = engine.framesCompleted();
-  frameQueue.length = 0;
+  clearFrameQueue();
   lastShownIndex = -1;
   primed = false;
   lockedPicture.reset();
@@ -794,7 +860,7 @@ function snapshot(id: number): void {
   if (!engine) {
     throw new Error("no game is loaded");
   }
-  engine.copyCompletedFrameBgr555(pixels);
+  readFrame(pixels);
   const battery = engine.saveBattery();
   const state = engine.saveState();
   const frame = pixels.slice();
@@ -825,7 +891,7 @@ function init(
 }
 
 // The wasm core is instantiated here, before any message is handled.
-await initWasm();
+wasmMemory = (await initWasm()).memory;
 
 scope.onmessage = (event: MessageEvent<HostMessage>) => {
   const message = event.data;
