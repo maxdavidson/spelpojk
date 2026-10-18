@@ -172,6 +172,33 @@ export function App() {
     setBlendMode(next);
     hostRef.current?.setBlend(BLEND_MODES[next]?.weights ?? [1]);
   }, []);
+  // V cycles the frame blend, as the pause sheet's row does. Matched on `key`, so
+  // it is the letter printed on the keyboard in use. Modified keys (Cmd+V paste)
+  // and typing in a field are left alone.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key?.toLowerCase() !== "v" ||
+        event.repeat ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          /^(INPUT|SELECT|TEXTAREA)$/.test(target.tagName))
+      ) {
+        return;
+      }
+      cycleBlend();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cycleBlend]);
 
   // ---- persistence ---------------------------------------------------------
 
