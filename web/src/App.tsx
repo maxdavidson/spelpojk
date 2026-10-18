@@ -147,8 +147,10 @@ export function App() {
   // reads it.
   // The debug view, shown from a tap on the frame rate.
   const [debugOn, setDebugOn] = useState(false);
-  const [blendMode, setBlendMode] = useState(0);
-  const blendRef = useRef(0);
+  // The index of 50/50 in BLEND_MODES: the default, since it removes the flicker
+  // of sprites that blink every other frame.
+  const [blendMode, setBlendMode] = useState(1);
+  const blendRef = useRef(1);
   // The game's speed, picked in the debug view. A ref too, since a new emulator
   // reads it.
   const [speed, setSpeed] = useState<Speed>(1);
@@ -174,9 +176,9 @@ export function App() {
     hostRef.current?.setBlend(BLEND_MODES[next]?.weights ?? [1]);
   }, []);
   // The pixel grid, as the pause sheet's row sets it. A ref too, since a new
-  // emulator reads it.
-  const [gridMode, setGridMode] = useState(0);
-  const gridRef = useRef(0);
+  // emulator reads it. On by default: the index of "on" in GRID_MODES.
+  const [gridMode, setGridMode] = useState(1);
+  const gridRef = useRef(1);
   const cycleGrid = useCallback(() => {
     const next = (gridRef.current + 1) % GRID_MODES.length;
     gridRef.current = next;
