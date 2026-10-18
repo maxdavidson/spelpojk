@@ -59,6 +59,8 @@ export class Pacer {
   #overshoot = 0;
   /** Whether the game may lock to a display's 60 Hz multiple. */
   #lockEnabled = true;
+  /** The multiple of hardware speed the game runs at: Infinity for as fast as possible. */
+  #speed = 1;
   /** Recent tick intervals, in milliseconds. */
   readonly #intervals: number[] = [];
   /**
@@ -95,7 +97,20 @@ export class Pacer {
     if (this.#lockedTick && this.#hz > 0) {
       return (FRAME_CYCLES * this.#hz) / this.#ticksPerFrame;
     }
-    return MASTER_CLOCK;
+    return Number.isFinite(this.#speed)
+      ? MASTER_CLOCK * this.#speed
+      : MASTER_CLOCK;
+  }
+
+  /** Run at this multiple of hardware speed; Infinity runs as fast as possible. */
+  setSpeed(factor: number): void {
+    this.#speed = factor;
+    this.#debt = 0;
+  }
+
+  /** Whether the latest tick was paid the locked share of a frame. */
+  get lockedTick(): boolean {
+    return this.#lockedTick;
   }
 
   /** Turn the lock to 60 Hz multiples on or off; off drops any lock at once. */
@@ -156,7 +171,7 @@ export class Pacer {
     const elapsed = Math.min(interval, MAX_CATCHUP_MS);
     // A 60 Hz tick owes about 69 905 T-cycles, a little under one frame. The
     // total follows the master clock, not the display.
-    this.#debt += (elapsed / 1000) * MASTER_CLOCK;
+    this.#debt += (elapsed / 1000) * MASTER_CLOCK * this.#speed;
     const owed = Math.floor(this.#debt);
     this.#debt -= owed;
     return owed;

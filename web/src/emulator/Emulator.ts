@@ -12,20 +12,13 @@
  */
 import type { ButtonMask } from "./buttons";
 import type { DebugStats } from "./debugStats";
-import { PACING_SETTINGS, type PacingMode } from "./pacingModes";
 import { MS_EDGES, addToBin, emptyBins } from "./histogram";
 import type { Sample } from "./timeseries";
 
-/** The timer's period when it drives the ticks, in milliseconds. */
-const TIMER_TICK_MS = 4;
-/** Frames slower than this (under 40 Hz) hand the ticks to the timer... */
-const SLOW_FRAME_MS = 25;
-/** ...which hands them back once the frames run at 50 Hz or better. */
-const FAST_FRAME_MS = 20;
 /** How many recent frames judge the frame gaps. */
 const FRAME_SAMPLES = 30;
 /** The frame rate is measured over this many milliseconds of frames. */
-const FRAME_RATE_WINDOW_MS = 10_000;
+const FRAME_RATE_WINDOW_MS = 2_000;
 import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
 
 export type EmulatorStatus = "idle" | "running" | "paused" | "error";
@@ -74,19 +67,10 @@ export class Emulator {
   #nextId = 1;
   /** The page's animation-frame request that drives the ticks, or 0. */
   #frameRequest = 0;
-  /** The timer that drives the ticks when the page's frames run slow, or 0. */
-  #timer = 0;
-  /** Whether the timer may take over the ticks while the page's frames run slow. */
-  #timerFallback = true;
-  /** Whether the page's frames are too slow to drive the ticks. */
-  #slow = false;
-  /** The pacing mode the page is set to. */
   readonly #frameGaps: number[] = [];
   #lastFrame = 0;
-  /** Gaps between display callbacks and between timer callbacks, cumulative. */
+  /** Gaps between display callbacks, cumulative. */
   readonly #rafBins = emptyBins(MS_EDGES);
-  readonly #timerBins = emptyBins(MS_EDGES);
-  #lastTimer = 0;
   /** The shared count of pictures presented, and what the page has seen of it. */
   #shownCounter: Int32Array | null = null;
   #shownLast = -1;
@@ -95,7 +79,6 @@ export class Emulator {
   #presenterWorker = false;
   /** Points since the last report, for the time charts. */
   readonly #rafPending: Sample[] = [];
-  readonly #timerPending: Sample[] = [];
   /** The core's frame count, with the time each count arrived, over the window. */
   #frameSamples: Array<[number, number]> = [];
   #statusValue: EmulatorStatus = "idle";
@@ -183,13 +166,9 @@ export class Emulator {
     this.#send({ type: "start" });
     this.#frameGaps.length = 0;
     this.#lastFrame = 0;
-    this.#lastTimer = 0;
     this.#frameSamples = [];
     if (this.#frameRequest === 0) {
       this.#frameRequest = requestAnimationFrame(this.#onFrame);
-    }
-    if (this.#timer === 0) {
-      this.#timer = setInterval(this.#onTimer, TIMER_TICK_MS);
     }
   }
 
@@ -207,16 +186,6 @@ export class Emulator {
   }
 
   /** Mix each frame with the ones before it by these weights, newest first. */
-  /** Whether the audio clock is trimmed to hold the ring's fill. */
-  setRateControl(on: boolean): void {
-    this.#send({ type: "rateControl", on });
-  }
-
-  /** Hold the picture one frame further behind its sound, to check the sync. */
-  setVideoDelay(on: boolean): void {
-    this.#send({ type: "videoDelay", on });
-  }
-
   setBlend(weights: readonly number[]): void {
     this.#send({ type: "blend", weights: [...weights] });
   }
@@ -254,28 +223,14 @@ export class Emulator {
   /**
    * The page's animation frames drive the core, not the worker's own: the worker's
    * frames ran a little slow on iOS (57 to 58 Hz) while the page's held 60 or 120.
-   * In Low Power Mode the page's frames drop to about 24 Hz, too slow to carry
-   * the audio, so a timer takes over the ticks until the frames speed up again.
+   * In Low Power Mode the page's frames drop to about 24 to 30 Hz. The game follows
+   * them as they come: the audio ring sets the pace, so the frames only show it.
    */
   readonly #onFrame = (time: number): void => {
     this.#noteFrame(time);
     this.#noteShown();
-    if (!this.#timerDriven()) {
-      this.#tick(time);
-    }
+    this.#tick(time);
     this.#frameRequest = requestAnimationFrame(this.#onFrame);
-  };
-
-  readonly #onTimer = (): void => {
-    const now = performance.now();
-    if (this.#lastTimer > 0) {
-      addToBin(this.#timerBins, MS_EDGES, now - this.#lastTimer);
-      this.#timerPending.push({ t: now, v: now - this.#lastTimer });
-    }
-    this.#lastTimer = now;
-    if (this.#timerDriven()) {
-      this.#tick(performance.now());
-    }
   };
 
   #tick(time: number): void {
@@ -284,7 +239,6 @@ export class Emulator {
       type: "tick",
       time,
       sent: performance.timeOrigin + performance.now(),
-      driver: this.#timerDriven() ? "timer" : "frame",
     });
   }
 
@@ -306,16 +260,6 @@ export class Emulator {
     ) {
       this.#frameSamples.shift();
     }
-  }
-
-  /** Whether the timer sends the ticks: while the page's frames run slow, if it may. */
-  #timerDriven(): boolean {
-    return this.#timerFallback && this.#slow;
-  }
-
-  /** Let the timer take over the ticks when the page's frames run slow, or not. */
-  setTimerFallback(on: boolean): void {
-    this.#timerFallback = on;
   }
 
   /** The rate the audio device runs at: the core makes its samples at this rate. */
@@ -378,13 +322,17 @@ export class Emulator {
     return sorted[sorted.length >> 1] ?? 16.67;
   }
 
-  /** Set the pacing mode: the lock and the audio pace, in the worker. */
-  setPacing(mode: PacingMode): void {
-    const { lock, audio } = PACING_SETTINGS[mode];
-    this.#send({ type: "pacing", lock, audio });
+  /**
+   * Set the clock: whether sound plays (at 1x the audio ring then sets the pace),
+   * and the speed. The worker holds the pacing; this passes it on.
+   */
+  setClock(sound: boolean, factor: number): void {
+    // The frames counted before a change of speed say nothing about the new one.
+    this.#frameSamples = [];
+    this.#send({ type: "clock", sound, speed: factor });
   }
 
-  /** Judge the frame rate from recent frames: slow ones hand the ticks to the timer. */
+  /** Keep the frame gaps the refresh period is measured from. */
   #noteFrame(time: number): void {
     if (this.#lastFrame > 0) {
       addToBin(this.#rafBins, MS_EDGES, time - this.#lastFrame);
@@ -395,16 +343,6 @@ export class Emulator {
       }
     }
     this.#lastFrame = time;
-    if (this.#frameGaps.length < FRAME_SAMPLES) {
-      return;
-    }
-    const sorted = [...this.#frameGaps].sort((a, b) => a - b);
-    const median = sorted[sorted.length >> 1] ?? 0;
-    if (median > SLOW_FRAME_MS) {
-      this.#slow = true;
-    } else if (median < FAST_FRAME_MS) {
-      this.#slow = false;
-    }
   }
 
   #stopTicks(): void {
@@ -412,10 +350,6 @@ export class Emulator {
       cancelAnimationFrame(this.#frameRequest);
     }
     this.#frameRequest = 0;
-    if (this.#timer !== 0) {
-      clearInterval(this.#timer);
-    }
-    this.#timer = 0;
   }
 
   #send(message: HostMessage, transfer: Transferable[] = []): void {
@@ -464,12 +398,12 @@ export class Emulator {
           hist: {
             ...message.stats.hist,
             raf: [...this.#rafBins],
-            timer: [...this.#timerBins],
+            timer: [],
           },
           points: {
             ...message.stats.points,
             raf: this.#rafPending.splice(0),
-            timer: this.#timerPending.splice(0),
+            timer: [],
             shown: this.#shownPending.splice(0),
           },
         });

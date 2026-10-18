@@ -1,24 +1,73 @@
+import { FRAME_CYCLES, MASTER_CLOCK } from "./geometry";
+
 /**
- * The pacing modes. "audio" is the audio ring setting the pace, with the lock to
- * 60 Hz multiples on. "auto" is the page's frames, with the timer taking over when
- * they run slow, kept as the reference the audio mode is compared against.
+ * The game's speed: a multiple of the hardware's, or "max", as fast as the device
+ * can run the core. Sound plays only at 1x, where the audio ring sets the pace;
+ * at any other speed the core makes no audio, which is faster.
  */
-export type PacingMode = "auto" | "audio";
+export type Speed = 1 | 2 | 5 | 10 | "max";
 
-export const PACING_MODES: readonly PacingMode[] = ["auto", "audio"];
+export const SPEEDS: readonly Speed[] = [1, 2, 5, 10, "max"];
 
-/** The names the debug view's picker shows. */
-export const PACING_LABELS: Record<PacingMode, string> = {
-  auto: "auto",
-  audio: "audio",
-};
+/** The speed as the debug view and the header show it. */
+export function speedLabel(speed: Speed): string {
+  return speed === "max" ? "max" : `${speed}×`;
+}
 
-export const PACING_SETTINGS: Record<
-  PacingMode,
-  { lock: boolean; audio: boolean }
-> = {
-  // The page's frames, with the timer taking over when they run slow.
-  auto: { lock: true, audio: false },
-  // The audio ring sets the pace; the clock sets the speed.
-  audio: { lock: true, audio: true },
-};
+/** The multiple of hardware speed the pacer runs at: Infinity for max. */
+export function speedFactor(speed: Speed): number {
+  return speed === "max" ? Infinity : speed;
+}
+
+/** The frame rate the hardware runs at: about 59.7275 frames a second. */
+const HARDWARE_FPS = MASTER_CLOCK / FRAME_CYCLES;
+
+/**
+ * The lock as the views show it: the frame rate it holds, or "free" when unlocked.
+ * Away from 1x, the multiple of hardware speed the game is actually running at.
+ */
+export function lockLabel(
+  ticksPerFrame: number,
+  speed: Speed,
+  framesPerSecond: number,
+): string {
+  if (speed !== 1) {
+    const multiple = framesPerSecond / HARDWARE_FPS;
+    // Max has no target, so it always shows the speed it reaches. A fixed speed
+    // shows the actual figure only when it falls behind its target.
+    if (speed === "max") {
+      return multiple > 0 ? `max · ${multiple.toFixed(1)}×` : "max";
+    }
+    if (multiple > 0 && multiple < speed * 0.95) {
+      return `${speedLabel(speed)} · ${multiple.toFixed(1)}×`;
+    }
+    return speedLabel(speed);
+  }
+  if (ticksPerFrame === 0.5) {
+    return "30Hz";
+  }
+  return ticksPerFrame > 0 ? "60Hz" : "free";
+}
+
+/**
+ * The speed chip in the header: the speed, with the lock at 1x and the actual speed
+ * when a fixed speed falls behind or at max.
+ */
+export function speedChip(
+  ticksPerFrame: number,
+  speed: Speed,
+  framesPerSecond: number,
+): string {
+  const multiple = framesPerSecond / HARDWARE_FPS;
+  if (speed === 1) {
+    const lock = lockLabel(ticksPerFrame, 1, framesPerSecond);
+    return lock === "free" ? "1×" : `1× · ${lock}`;
+  }
+  if (speed === "max") {
+    return multiple > 0 ? `max · ${multiple.toFixed(1)}×` : "max";
+  }
+  if (multiple > 0 && multiple < speed * 0.95) {
+    return `${speedLabel(speed)} · ${multiple.toFixed(1)}×`;
+  }
+  return speedLabel(speed);
+}

@@ -17,7 +17,7 @@ import {
   subscribeStats,
   type StoreSnapshot,
 } from "../emulator/debugStore";
-import { PACING_LABELS, type PacingMode } from "../emulator/pacingModes";
+import { lockLabel, speedLabel, type Speed } from "../emulator/pacingModes";
 import type { Sample } from "../emulator/timeseries";
 
 const SPARK_WIDTH = 120;
@@ -188,33 +188,29 @@ function TimeChart({
 /** The numbers on the status page, two to a row. */
 function StatusCells({
   s,
+  speed,
   framesPerSecond,
   device,
 }: {
   readonly s: DebugStats;
+  readonly speed: Speed;
   readonly framesPerSecond: number;
   readonly device: DeviceTiming | null;
 }) {
   const pageHz = usePageRefresh();
-  const locked = s.ticksPerFrame > 0;
   return (
     <>
       <Cell label="refresh" wide>
-        worker{" "}
-        {s.driver === "frame" && s.refreshHz > 0
-          ? `${s.refreshHz.toFixed(2)} Hz`
-          : "—"}{" "}
-        · page {pageHz > 0 ? `${pageHz.toFixed(2)} Hz` : "—"}
-      </Cell>
-      <Cell label="driver">
-        {s.driver === "timer" ? "timer (frames slow)" : "page frames"}
+        worker {s.refreshHz > 0 ? `${s.refreshHz.toFixed(2)} Hz` : "—"} · page{" "}
+        {pageHz > 0 ? `${pageHz.toFixed(2)} Hz` : "—"}
       </Cell>
       <Cell label="presenter">
         {s.presenter === "worker" ? "worker" : "page"}
       </Cell>
       <Cell label="lock">
-        {locked ? `${s.ticksPerFrame} tick/frame` : "wall clock"}
+        {lockLabel(s.ticksPerFrame, speed, framesPerSecond)}
       </Cell>
+      {speed === "max" && <Cell label="busy">{Math.round(s.busy * 100)}%</Cell>}
       <Cell label="frames">
         {framesPerSecond.toFixed(1)}/s · hold {s.longestHoldTicks} ticks
       </Cell>
@@ -226,10 +222,6 @@ function StatusCells({
       </Cell>
       <Cell label="clock">
         {Math.round(s.clockHz)} Hz · due {Math.round(s.cyclesPerSecond)}
-      </Cell>
-      <Cell label="trim">
-        {(s.trim * 100).toFixed(3)} % · rate control{" "}
-        {s.rateControlOn ? "on" : "off"}
       </Cell>
       <Cell label="ring" wide>
         {s.fill} of {RING_FRAMES} · {s.fillMin}–{s.fillMax} · target {s.target}
@@ -272,6 +264,12 @@ function ChartsPage({
         reference={16.7}
       />
       <TimeChart
+        label="game frames per picture"
+        points={history.step}
+        floor={3}
+        reference={s.ticksPerFrame === 0.5 ? 2 : 1}
+      />
+      <TimeChart
         label="on screen"
         points={history.shown}
         floor={20}
@@ -295,44 +293,28 @@ function ChartsPage({
         floor={1024}
         reference={s.target}
       />
-      <Spark label="trim" values={s.series.trim} />
       <Spark label="tick" values={s.series.tick} />
     </div>
   );
 }
 
 export function DebugPanel({
-  pacing,
-  onCyclePacing,
+  speed,
+  onCycleSpeed,
   framesPerSecond,
   device,
-  audioRing,
-  rateOn,
-  onToggleRate,
-  videoDelayOn,
-  onToggleVideoDelay,
   onOpenLab,
 }: {
-  readonly pacing: PacingMode;
-  readonly onCyclePacing: () => void;
+  readonly speed: Speed;
+  readonly onCycleSpeed: () => void;
   readonly framesPerSecond: number;
   readonly device: DeviceTiming | null;
-  readonly audioRing: boolean;
-  readonly rateOn: boolean;
-  readonly onToggleRate: () => void;
-  readonly videoDelayOn: boolean;
-  readonly onToggleVideoDelay: () => void;
   readonly onOpenLab: () => void;
 }) {
   // The store hands over a new snapshot on every publish, so the charts update.
   const snapshot = useSyncExternalStore(subscribeStats, getSnapshot);
   const stats = snapshot.stats;
   const [page, setPage] = useState<Page>("status");
-  // Audio mode without the shared ring falls back to the wall clock; say so.
-  const label =
-    pacing === "audio" && !audioRing
-      ? `${PACING_LABELS[pacing]} (no ring)`
-      : PACING_LABELS[pacing];
   return (
     <div className="debug-panel" aria-label="Debug view">
       <div className="debug-tabs">
@@ -348,27 +330,9 @@ export function DebugPanel({
         ))}
       </div>
       <div className="debug-controls">
-        <Control label="pacing">
-          <button
-            className="debug-button"
-            type="button"
-            onClick={onCyclePacing}
-          >
-            {label}
-          </button>
-        </Control>
-        <Control label="rate">
-          <button className="debug-button" type="button" onClick={onToggleRate}>
-            {rateOn ? "on" : "off"}
-          </button>
-        </Control>
-        <Control label="video delay">
-          <button
-            className="debug-button"
-            type="button"
-            onClick={onToggleVideoDelay}
-          >
-            {videoDelayOn ? "on" : "off"}
+        <Control label="speed">
+          <button className="debug-button" type="button" onClick={onCycleSpeed}>
+            {speedLabel(speed)}
           </button>
         </Control>
         <Control label="lab">
@@ -383,6 +347,7 @@ export function DebugPanel({
         <div className="debug-grid">
           <StatusCells
             s={stats}
+            speed={speed}
             framesPerSecond={framesPerSecond}
             device={device}
           />

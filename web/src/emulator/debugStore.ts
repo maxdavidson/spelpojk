@@ -26,6 +26,7 @@ const empty: StoreSnapshot = {
     raf: [],
     timer: [],
     shown: [],
+    step: [],
   },
 };
 

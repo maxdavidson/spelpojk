@@ -150,6 +150,10 @@ pub(crate) struct APU {
   /// Output samples per second of the host's time: the rate of the audio
   /// device the host plays them on. Not saved, like `clock_hz`.
   rate_hz: u32,
+  /// Whether the oscillators and mixer run. Off, the registers and timers still
+  /// advance, so the game behaves the same, but no samples are made. Not saved:
+  /// the host sets it.
+  audio_on: bool,
   /// Mixed stereo frames (44.1 kHz `i16` L,R interleaved) since the
   /// last drain.
   samples: Vec<i16>,
@@ -206,6 +210,7 @@ impl APU {
       res_acc: 0,
       clock_hz: DEFAULT_CLOCK_HZ,
       rate_hz: DEFAULT_RATE_HZ,
+      audio_on: true,
       samples: Vec::new(),
       synth_valid: false,
       synth_gains: (0, 0),
@@ -519,6 +524,17 @@ impl APU {
     self.rate_hz = hz.clamp(MIN_RATE_HZ, MAX_RATE_HZ);
   }
 
+  /// Turn the oscillators and mixer on or off. Off, the core runs the same
+  /// instructions and timers but makes no samples, which is faster. Turning it
+  /// off first mixes what is owed, so the audio stops cleanly.
+  pub fn set_audio_enabled(&mut self, on: bool) {
+    if !on {
+      self.flush_synth();
+    }
+    self.audio_on = on;
+    self.synth_valid = false;
+  }
+
   pub fn tick(&mut self, cycles: TCycles) {
     let cycles = cycles.0;
     self.t_cycles += u64::from(cycles);
@@ -582,6 +598,10 @@ impl APU {
   /// change calls this first), so one run is the same as one per tick.
   pub(super) fn flush_synth(&mut self) {
     let pending = std::mem::take(&mut self.pending);
+    if !self.audio_on {
+      // Nothing listens: the oscillators and mixer are skipped altogether.
+      return;
+    }
     self.run_synth(pending);
   }
 }

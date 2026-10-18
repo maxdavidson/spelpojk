@@ -1,5 +1,5 @@
 /**
- * The audio lab: timed trials of the pacing and audio settings, run on the phone
+ * The audio lab: timed trials of the sound and speed settings, run on the phone
  * itself. Each trial reports what changed while it ran, so the reports from
  * different modes and devices can be compared side by side.
  */
@@ -14,20 +14,19 @@ import {
   type Evenness,
   type SeriesKey,
 } from "./timeseries";
-import type { PacingMode } from "./pacingModes";
+import { speedFactor, speedLabel, type Speed } from "./pacingModes";
 
 /** One configuration to run. */
 export interface LabTrial {
   readonly name: string;
-  readonly pacing: PacingMode;
+  readonly sound: boolean;
+  readonly speed: Speed;
   /** The fill the audio timer holds the ring at, in frames. */
   readonly audioTarget: number;
   /** The audio timer's period, in milliseconds. */
   readonly timerMs: number;
   /** Who presents the frames; the page's display callbacks unless the trial says otherwise. */
   presenter?: "page" | "worker";
-  /** Whether the timer may take over the ticks when the page's frames run slow. On unless the trial says otherwise. */
-  timerFallback?: boolean;
 }
 
 /**
@@ -37,28 +36,31 @@ export interface LabTrial {
  */
 export const LAB_TRIALS: readonly LabTrial[] = [
   {
-    name: "audio · 768 frames · 4 ms",
-    pacing: "audio",
+    name: "sound · 1× · 768 frames · 4 ms",
+    sound: true,
+    speed: 1,
     audioTarget: 768,
     timerMs: 4,
   },
   {
-    name: "audio · 768 frames · page frames only",
-    pacing: "audio",
-    audioTarget: 768,
-    timerMs: 4,
-    timerFallback: false,
-  },
-  {
-    name: "audio · 768 frames · 4 ms · worker presents",
-    pacing: "audio",
+    name: "sound · 1× · worker presents",
+    sound: true,
+    speed: 1,
     audioTarget: 768,
     timerMs: 4,
     presenter: "worker",
   },
   {
-    name: "auto · page frames",
-    pacing: "auto",
+    name: "sound off · 1×",
+    sound: false,
+    speed: 1,
+    audioTarget: 768,
+    timerMs: 4,
+  },
+  {
+    name: "sound off · 2×",
+    sound: false,
+    speed: 2,
     audioTarget: 768,
     timerMs: 4,
   },
@@ -74,10 +76,9 @@ const POLL_MS = 200;
 
 /** What the lab reads from the running game. */
 export interface LabApi {
-  setPacing(mode: PacingMode): void;
+  setClock(sound: boolean, factor: number): void;
   setTuning(audioTarget: number, timerMs: number): void;
   setPresenter(choice: "page" | "worker"): void;
-  setTimerFallback(on: boolean): void;
   /** The latest stats, or null before a game is running. */
   stats(): DebugStats | null;
   /** The emulated frame rate over the last few seconds. */
@@ -92,7 +93,8 @@ export interface LabApi {
 /** What one trial measured: counts over the trial, and histograms of its timing. */
 export interface TrialResult {
   readonly name: string;
-  readonly pacing: PacingMode;
+  readonly sound: boolean;
+  readonly speed: string;
   readonly audioTarget: number;
   readonly timerMs: number;
   readonly seconds: number;
@@ -100,8 +102,6 @@ export interface TrialResult {
   readonly lowPowerMode: boolean;
   readonly unlockedRaf: boolean;
   readonly presenter: "page" | "worker";
-  /** Whether the timer could take over the ticks, as the trial set it. */
-  readonly timerFallback: boolean;
   /** Who the worker reported presenting, at the end of the trial; "page" if it fell back. */
   readonly presenterActive: "page" | "worker";
   readonly sampleRate: number;
@@ -162,10 +162,9 @@ export async function runTrial(
   cancelled: () => boolean,
   conditions: Conditions,
 ): Promise<TrialResult | null> {
-  api.setPacing(trial.pacing);
+  api.setClock(trial.sound, speedFactor(trial.speed));
   api.setTuning(trial.audioTarget, trial.timerMs);
   api.setPresenter(trial.presenter ?? "page");
-  api.setTimerFallback(trial.timerFallback ?? true);
   await sleep(WARMUP_MS);
   const before = capture(api);
   if (before === null) {
@@ -186,11 +185,11 @@ export async function runTrial(
   const b = before.stats;
   return {
     name: trial.name,
-    pacing: trial.pacing,
+    sound: trial.sound,
+    speed: speedLabel(trial.speed),
     audioTarget: trial.audioTarget,
     timerMs: trial.timerMs,
     presenter: trial.presenter ?? "page",
-    timerFallback: trial.timerFallback ?? true,
     presenterActive: a.presenter,
     seconds,
     lowPowerMode: conditions.lowPowerMode,
@@ -209,6 +208,7 @@ export async function runTrial(
       audioTimer: recentBuckets(api.history("audioTimer"), seconds),
       fill: recentBuckets(api.history("fill"), seconds),
       shown: recentBuckets(api.history("shown"), seconds),
+      step: recentBuckets(api.history("step"), seconds),
     },
     evenness: {
       presented: evenness(recentValues(api.history("present"), seconds)),

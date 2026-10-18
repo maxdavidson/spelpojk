@@ -43,13 +43,11 @@ export type HostMessage =
     }
   | { type: "start" }
   /** One display tick, stamped by the page's animation frame. */
-  | { type: "tick"; time: number; sent: number; driver: "frame" | "timer" }
+  | { type: "tick"; time: number; sent: number }
   | { type: "pause" }
   | { type: "mask"; mask: ButtonMask }
   | { type: "blend"; weights: number[] }
-  | { type: "rateControl"; on: boolean }
-  | { type: "videoDelay"; on: boolean }
-  | { type: "pacing"; lock: boolean; audio: boolean }
+  | { type: "clock"; sound: boolean; speed: number }
   | { type: "presenter"; fromWorker: boolean }
   | { type: "tuning"; audioTarget: number; timerMs: number }
   | { type: "outputRate"; hz: number }

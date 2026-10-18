@@ -18,9 +18,13 @@ import {
   RING_PREBUFFER_FRAMES,
   SAMPLE_RATE,
 } from "../audio/constants";
-import { RateControl } from "../audio/rateControl";
 import type { ButtonMask } from "./buttons";
-import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
+import {
+  FRAME_CYCLES,
+  MASTER_CLOCK,
+  SCREEN_HEIGHT,
+  SCREEN_WIDTH,
+} from "./geometry";
 import { FrameRenderer } from "./frameRenderer";
 import { Pacer } from "./pacing";
 import { FILL_EDGES, MS_EDGES, addToBin, emptyBins } from "./histogram";
@@ -52,12 +56,31 @@ let port: MessagePort | null = null;
 /** No worklet on the page: samples are posted to it instead. */
 let pageAudio = false;
 const pacer = new Pacer();
-/** Holds the audio ring near its prebuffer by trimming the resampler's clock. */
-let rateControl = new RateControl(RING_PREBUFFER_FRAMES);
-/** Whether the rate control trims the clock; off gives the untrimmed clock. */
-let rateControlOn = true;
 /** Whether the audio ring sets the pace, instead of the wall clock. */
 let audioDriven = false;
+
+/** Whether the audio plays: the page wants sound, and the speed is 1x. */
+function audioOn(): boolean {
+  return soundWanted && speedFactor === 1;
+}
+
+/** Set the clock from the page: whether sound is wanted, and the speed. */
+function setClock(sound: boolean, speed: number): void {
+  const changed = speed !== speedFactor;
+  speedFactor = speed;
+  soundWanted = sound;
+  pacer.setSpeed(speed);
+  pacer.setLock(speed === 1);
+  audioDriven = audioOn();
+  engine?.setAudioEnabled(audioOn());
+  if (changed) {
+    pendingCycles = 0;
+    pacer.reset();
+  }
+  syncAudioTimer();
+  syncMaxLoop();
+}
+
 /** The rate the audio device runs at: the core makes its samples at this rate. */
 let outputRate = SAMPLE_RATE;
 /** The ring's read counter and when it last moved, for the stop check. */
@@ -69,9 +92,86 @@ let audioStalled = false;
 let clockHz = 0;
 /** The worker's timer that makes the audio in the audio-paced mode, if running. */
 let audioTimer: ReturnType<typeof setInterval> | null = null;
-/** What drives the ticks: the page's frames, or its timer when they run slow. */
-let tickDriver: "frame" | "timer" = "frame";
-/** Gathers the tick samples for the debug view. */
+/** The game's speed as a multiple of hardware speed: Infinity for as fast as possible. */
+let speedFactor = 1;
+/** Whether the page wants sound. It plays only at 1x. */
+let soundWanted = true;
+/** Cycles owed at a fixed speed above 1x, still to be run in chunks. */
+let pendingCycles = 0;
+/** Milliseconds of emulation per chunk at max speed, between yields. */
+const MAX_CHUNK_MS = 12;
+
+/**
+ * A macrotask queue that does not clamp. setTimeout(0) is clamped to about 4 ms
+ * after a few nested levels, which idles the max loop for as long as it works. A
+ * message to a port is not clamped. One task at a time: the slot holds it until the
+ * message arrives, so no closure is made per call.
+ */
+const macrotaskChannel = new MessageChannel();
+let macrotask: (() => void) | null = null;
+macrotaskChannel.port1.onmessage = () => {
+  const task = macrotask;
+  macrotask = null;
+  task?.();
+};
+
+/** Run `task` as a new macrotask, after the current one. Only one may be queued. */
+function queueMacrotask(task: () => void): void {
+  macrotask = task;
+  macrotaskChannel.port2.postMessage(null);
+}
+
+/** Whether a max-speed chunk is queued to run. */
+let maxQueued = false;
+/** Milliseconds spent emulating at max speed since the last report, and when it began. */
+let busyMs = 0;
+let busyWindowStart = 0;
+
+/** The share of the time since the last report that max speed spent emulating. */
+function takeBusyFraction(now: number): number {
+  const window = now - busyWindowStart;
+  const fraction = window > 0 ? busyMs / window : 0;
+  busyMs = 0;
+  busyWindowStart = now;
+  return fraction;
+}
+
+/** Keep the max-speed loop queued while the game runs at max. */
+function syncMaxLoop(): void {
+  const wanted =
+    running &&
+    speedFactor > 1 &&
+    (speedFactor === Infinity || pendingCycles > 0);
+  if (wanted && !maxQueued) {
+    maxQueued = true;
+    queueMacrotask(runMaxChunk);
+  }
+}
+
+/**
+ * Run the core in chunks, yielding between them so messages can arrive. At max it
+ * runs on until stopped. At a fixed speed it runs the cycles the ticks have owed,
+ * and stops when they are paid.
+ */
+function runMaxChunk(): void {
+  maxQueued = false;
+  if (!engine || !running || speedFactor <= 1) {
+    return;
+  }
+  const max = speedFactor === Infinity;
+  const start = performance.now();
+  const end = start + MAX_CHUNK_MS;
+  while (performance.now() < end && (max || pendingCycles > 0)) {
+    if (max) {
+      engine.tickCycles(FRAME_CYCLES);
+    } else {
+      pendingCycles -= engine.tickCycles(Math.min(pendingCycles, FRAME_CYCLES));
+    }
+  }
+  busyMs += performance.now() - start;
+  syncMaxLoop();
+}
+/** The rate the audio device runs at: the core makes its samples at this rate. */
 const statsCollector = new StatsCollector();
 /** How often the debug view's stats are sent, in milliseconds. */
 const REPORT_MS = 250;
@@ -111,15 +211,19 @@ const samplesF32 = new Float32Array(RING_FRAMES * 2);
 let running = false;
 /** The last frame count captured, so each frame is captured once. */
 let capturedFrames = 0;
-/** Completed frames waiting to be shown, oldest first. */
-const frameQueue: Uint16Array[] = [];
+/** Completed frames waiting to be shown, oldest first, with their frame numbers. */
+const frameQueue: { pixels: Uint16Array; index: number }[] = [];
+/** The frame number last shown, so each picture's step can be counted. */
+let lastShownIndex = -1;
+/** Game frames each picture advanced since the last report, for the steps chart. */
+const stepPending: Sample[] = [];
 /** Whether the reserve has been built up, so frames may be shown. */
 let primed = false;
-/** Whether the picture runs one frame further behind than its reserve, to check it against the sound. */
-let videoDelay = false;
 const FRAME_QUEUE_MAX = 4;
 /** Page ticks since the page last presented a frame. */
 let ticksSincePresent = 0;
+/** Locked ticks so far: at 120 Hz, the even ones run a frame and the odd ones wait. */
+let lockedTickCount = 0;
 
 function post(message: WorkerMessage, transfer: Transferable[] = []): void {
   scope.postMessage(message, transfer);
@@ -292,35 +396,45 @@ function tick(time: number, delivery: number): void {
   }
   const interval = lastTickTime === 0 ? 0 : time - lastTickTime;
   lastTickTime = time;
-  const wallOwed = pacer.owed(time);
+  const wallOwed = speedFactor === Infinity ? 0 : pacer.owed(time);
   const fill = ring?.available() ?? 0;
   if (ring) {
     addToBin(fillBins, FILL_EDGES, fill);
     pushPending(fillPending, performance.now(), fill);
   }
-  const wasStalled = audioStalled;
   // While the audio timer makes the audio, it does the stop check, on the same
   // clock as here: the worker's own.
   if (!timerMakesAudio()) {
     setStalled(ring !== null && audioStopped(performance.now(), fill));
   }
-  // The first tick after a stop still reads the stale ring, which the worklet has
-  // only just cut back. The rate control leaves that tick out of its average.
-  const resumed = wasStalled && !audioStalled;
   engine.setOutputRate(outputRate);
   let owed = 0;
-  let trim = 0;
   let advanced = 0;
-  if (!timerMakesAudio() && wallOwed > 0) {
+  // Above 1x, and below max, the owed cycles run in chunks between messages, as max does.
+  const chunked = speedFactor > 1 && speedFactor !== Infinity;
+  if (chunked) {
+    pendingCycles = Math.min(
+      pendingCycles + wallOwed,
+      speedFactor * MASTER_CLOCK,
+    );
+    syncMaxLoop();
+  }
+  // Locked and not making the audio: run to the frame boundaries the lock asks for.
+  let handled = chunked;
+  if (!timerMakesAudio() && pacer.lockedTick) {
+    clockHz = pacer.cyclesPerSecond;
+    engine.setAudioClock(clockHz);
+    const ran = runLockedFrames();
+    if (ran !== null) {
+      handled = true;
+      owed = wallOwed;
+      advanced = ran;
+      pacer.ran(wallOwed, ran);
+    }
+  }
+  if (!handled && !timerMakesAudio() && wallOwed > 0) {
     owed = wallOwed;
-    // The resampler is told the clock the core runs at, so the audio keeps its
-    // rate per second of the host's time. The ring trims that by a fraction of
-    // a percent, enough to hold its fill whatever the audio device's clock does.
-    trim =
-      ring && rateControlOn && !audioStalled && !resumed
-        ? rateControl.update(fill)
-        : 0;
-    clockHz = pacer.cyclesPerSecond / (1 + trim);
+    clockHz = pacer.cyclesPerSecond;
     engine.setAudioClock(clockHz);
     advanced = engine.tickCycles(wallOwed);
     pacer.ran(wallOwed, advanced);
@@ -340,12 +454,10 @@ function tick(time: number, delivery: number): void {
     interval,
     delivery,
     fill,
-    trim,
     presented,
     owed,
     advanced,
     clockHz,
-    rateControlOn,
   });
   if (time >= nextReportAt) {
     nextReportAt = time + REPORT_MS;
@@ -356,7 +468,7 @@ function tick(time: number, delivery: number): void {
           refreshHz: pacer.refreshHz,
           ticksPerFrame: pacer.ticksPerFrame,
           cyclesPerSecond: pacer.cyclesPerSecond,
-          driver: tickDriver,
+          busy: takeBusyFraction(performance.now()),
           presenter: presentFromWorker ? "worker" : "page",
         },
         {
@@ -379,10 +491,44 @@ function tick(time: number, delivery: number): void {
           present: presentPending.splice(0),
           audioTimer: audioTimerPending.splice(0),
           fill: fillPending.splice(0),
+          step: stepPending.splice(0),
         },
       ),
     });
   }
+}
+
+/**
+ * Run the game to whole frames, for a lock: one frame a tick at 60 Hz, two at 30 Hz,
+ * and at 120 Hz a frame on every other tick. Each frame is copied out as it
+ * completes, so no frame is lost. Returns the cycles run, or null when the lock is
+ * one this does not handle.
+ */
+function runLockedFrames(): number | null {
+  const ticksPerFrame = pacer.ticksPerFrame;
+  let frames: number;
+  if (ticksPerFrame === 0.5) {
+    frames = 2;
+  } else if (ticksPerFrame === 1) {
+    frames = 1;
+  } else if (ticksPerFrame === 2) {
+    frames = lockedTickCount % 2 === 0 ? 1 : 0;
+  } else {
+    return null;
+  }
+  lockedTickCount += 1;
+  if (!engine) {
+    return null;
+  }
+  let advanced = 0;
+  for (let n = 0; n < frames; n += 1) {
+    advanced += engine.tickToVblank(2 * FRAME_CYCLES);
+    captureFrame();
+  }
+  if (frames > 0) {
+    pumpAudio();
+  }
+  return advanced;
 }
 
 /**
@@ -401,16 +547,16 @@ function captureFrame(): void {
   if (engine.copyCompletedFrameBgr555(pixels) === 0) {
     return;
   }
-  frameQueue.push(pixels.slice());
+  frameQueue.push({ pixels: pixels.slice(), index: frames });
   if (frameQueue.length > FRAME_QUEUE_MAX) {
     frameQueue.shift();
   }
   postState();
 }
 
-/** Frames kept in hand before the oldest is shown: the reserve, plus one with video delay on. */
+/** Frames kept in hand before the oldest is shown: the reserve. */
 function reserveFrames(): number {
-  return (timerMakesAudio() ? 2 : 1) + (videoDelay ? 1 : 0);
+  return timerMakesAudio() ? 2 : 1;
 }
 
 /**
@@ -443,7 +589,13 @@ function presentFrame(): boolean {
     pushPending(presentPending, now, now - lastPresentAt);
   }
   lastPresentAt = now;
-  renderer.draw(next);
+  // Game frames this picture advanced: 1 when every frame is shown, 2 when every
+  // other one is.
+  if (lastShownIndex >= 0) {
+    pushPending(stepPending, now, next.index - lastShownIndex);
+  }
+  lastShownIndex = next.index;
+  renderer.draw(next.pixels);
   if (shownCounter !== null) {
     Atomics.add(shownCounter, 0, 1);
   }
@@ -496,18 +648,21 @@ function start(): void {
   if (running) {
     return;
   }
+  // Cycles owed before a pause are not paid back as a burst on resume.
+  pendingCycles = 0;
   running = true;
+  syncMaxLoop();
   lastTickTime = 0;
   nextReportAt = 0;
   lastPresentAt = 0;
   pacer.reset();
-  rateControl = new RateControl(RING_PREBUFFER_FRAMES);
   syncAudioTimer();
   syncPresentLoop();
 }
 
 function pause(): void {
   running = false;
+  syncMaxLoop();
   syncAudioTimer();
 }
 
@@ -530,8 +685,11 @@ function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   }
   engine?.free();
   engine = next;
+  next.setAudioEnabled(audioOn());
+  syncMaxLoop();
   capturedFrames = next.framesCompleted();
   frameQueue.length = 0;
+  lastShownIndex = -1;
   primed = false;
   renderer?.reset();
   pacer.reset();
@@ -550,6 +708,7 @@ function restore(id: number, state: Uint8Array): void {
   engine.loadState(state);
   capturedFrames = engine.framesCompleted();
   frameQueue.length = 0;
+  lastShownIndex = -1;
   primed = false;
   renderer?.reset();
   present();
@@ -622,7 +781,6 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
         // How long the tick's message took to arrive, on the epoch clock both sides share.
         const delivery =
           performance.timeOrigin + performance.now() - message.sent;
-        tickDriver = message.driver;
         tick(message.time, delivery);
       }
       break;
@@ -642,20 +800,8 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
     case "presenter":
       setPresenter(message.fromWorker);
       break;
-    case "pacing":
-      pacer.setLock(message.lock);
-      audioDriven = message.audio;
-      syncAudioTimer();
-      break;
-    case "videoDelay":
-      videoDelay = message.on;
-      break;
-    case "rateControl":
-      // Turning it on starts from a clean average, not from an old one.
-      if (message.on && !rateControlOn) {
-        rateControl = new RateControl(RING_PREBUFFER_FRAMES);
-      }
-      rateControlOn = message.on;
+    case "clock":
+      setClock(message.sound, message.speed);
       break;
     case "blend":
       blendWeights = message.weights;

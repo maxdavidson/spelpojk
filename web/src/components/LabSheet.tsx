@@ -12,7 +12,7 @@ import {
   type LabApi,
   type TrialResult,
 } from "../emulator/lab";
-import type { PacingMode } from "../emulator/pacingModes";
+import { speedFactor, type Speed } from "../emulator/pacingModes";
 
 /** How long each trial measures, in seconds. */
 const DURATIONS = [10, 20, 30, 60];
@@ -20,14 +20,16 @@ const DURATIONS = [10, 20, 30, 60];
 export function LabSheet({
   api,
   route,
-  pacing,
+  sound,
+  speed,
   onClose,
 }: {
   readonly api: LabApi;
   /** How the audio reaches the worker, for the report. */
   readonly route: string;
-  /** The pacing mode to restore when the lab is done. */
-  readonly pacing: PacingMode;
+  /** The sound and speed to restore when the lab is done. */
+  readonly sound: boolean;
+  readonly speed: Speed;
   readonly onClose: () => void;
 }) {
   const [running, setRunning] = useState(false);
@@ -79,10 +81,9 @@ export function LabSheet({
       }
     }
     // Put the game back as it was before the lab.
-    api.setPacing(pacing);
+    api.setClock(sound, speedFactor(speed));
     api.setTuning(LAB_DEFAULT_TARGET, LAB_DEFAULT_TIMER_MS);
     api.setPresenter("page");
-    api.setTimerFallback(true);
     setStatus(stopped.current ? "Stopped." : "Done. Copy the report below.");
     setRunning(false);
   }

@@ -1119,3 +1119,33 @@ p.empty {
   white-space: nowrap;
   overflow: hidden;
 }
+
+/* A small pill for a readout in the header: the lock, or the speed. Its own
+   class, so the sound prompt's .chip rules do not leak into it. */
+.readout-chip {
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Sound is off only because the speed is not 1x: the icon is dimmed, not changed. */
+.icon-button.implicit-off {
+  opacity: 0.45;
+}
+
+/* The debug view button, while the view is open. */
+.icon-button.active {
+  color: var(--accent);
+}

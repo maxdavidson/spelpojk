@@ -157,6 +157,12 @@ impl Engine {
     self.apu.set_rate_hz(hz);
   }
 
+  /// Turn the audio on or off. Off, the core runs the same instructions and
+  /// timers but makes no samples, which is faster.
+  pub fn set_audio_enabled(&mut self, on: bool) {
+    self.apu.set_audio_enabled(on);
+  }
+
   pub fn take_serial(&mut self) -> Box<[u8]> {
     let mut out = Vec::new();
     self.serial.take_output_into(&mut out);

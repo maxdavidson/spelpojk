@@ -17,7 +17,8 @@ export type SeriesKey =
   | "fill"
   | "raf"
   | "timer"
-  | "shown";
+  | "shown"
+  | "step";
 
 export const SERIES_KEYS: readonly SeriesKey[] = [
   "present",
@@ -26,10 +27,14 @@ export const SERIES_KEYS: readonly SeriesKey[] = [
   "raf",
   "timer",
   "shown",
+  "step",
 ];
 
 /** How much history is kept, in milliseconds. */
 export const HISTORY_MS = 40_000;
+
+/** The resolution of the kept history, in milliseconds: one bucket per point. */
+export const HISTORY_BUCKET_MS = 100;
 
 /**
  * The history with `points` added in time order, and what is older than the history
@@ -39,7 +44,19 @@ export function appendHistory(
   history: readonly Sample[],
   points: readonly Sample[],
 ): Sample[] {
-  const all = [...history, ...points];
+  // Points are folded into buckets as they arrive, keeping the largest value in each.
+  // The charts cannot show finer than that, and an audio timer at 4 ms would
+  // otherwise keep about 10,000 points in the window, rebuilt several times a second.
+  const all = [...history];
+  for (const point of points) {
+    const t = Math.floor(point.t / HISTORY_BUCKET_MS) * HISTORY_BUCKET_MS;
+    const last = all.at(-1);
+    if (last && last.t === t) {
+      all[all.length - 1] = { t, v: Math.max(last.v, point.v) };
+    } else {
+      all.push({ t, v: point.v });
+    }
+  }
   const newest = all.at(-1)?.t ?? 0;
   const first = all.findIndex((point) => newest - point.t <= HISTORY_MS);
   return first > 0 ? all.slice(first) : all;

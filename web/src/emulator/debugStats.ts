@@ -9,7 +9,6 @@ export const SERIES_LENGTH = 120;
 
 export interface DebugStats {
   /** What drives the ticks: the page's frames, or its timer when they run slow. */
-  readonly driver: "frame" | "timer";
   readonly presenter: "page" | "worker";
   /** The measured display refresh rate, in Hz; 0 until it is measured. */
   readonly refreshHz: number;
@@ -17,11 +16,10 @@ export interface DebugStats {
   readonly ticksPerFrame: number;
   /** The T-cycles per second the game is due to run at. */
   readonly cyclesPerSecond: number;
+  /** The share of the time since the last report spent emulating at max speed. */
+  readonly busy: number;
   /** The clock the resampler was last given, in T-cycles per second. */
   readonly clockHz: number;
-  /** The rate control's trim on that clock, as a share (0.001 is 0.1%). */
-  readonly trim: number;
-  readonly rateControlOn: boolean;
   /** The audio ring's fill now, and its range over the report window. */
   readonly fill: number;
   readonly fillMin: number;
@@ -51,6 +49,8 @@ export interface DebugStats {
     readonly raf: readonly Sample[];
     readonly timer: readonly Sample[];
     readonly shown: readonly Sample[];
+    /** Game frames each picture advanced: 1 or 2 when the steps are even. */
+    readonly step: readonly Sample[];
   };
   /** How many times the device stopped reading the ring. */
   readonly stallEvents: number;
@@ -68,7 +68,6 @@ export interface DebugStats {
   /** The recent series, oldest first, for the graphs. */
   readonly series: {
     fill: readonly number[];
-    trim: readonly number[];
     tick: readonly number[];
   };
 }
@@ -79,12 +78,10 @@ export interface TickSample {
   /** Ms the tick's message took to arrive from the page. */
   delivery: number;
   fill: number;
-  trim: number;
   presented: boolean;
   owed: number;
   advanced: number;
   clockHz: number;
-  rateControlOn: boolean;
 }
 
 function median(values: readonly number[]): number {
@@ -103,7 +100,6 @@ function push(series: number[], value: number): void {
 export class StatsCollector {
   readonly #ticks: number[] = [];
   readonly #fill: number[] = [];
-  readonly #trim: number[] = [];
   readonly #delivery: number[] = [];
   #holdRun = 0;
   #longestHold = 0;
@@ -117,7 +113,6 @@ export class StatsCollector {
     }
     push(this.#delivery, sample.delivery);
     push(this.#fill, sample.fill);
-    push(this.#trim, sample.trim);
     this.#fillMin = Math.min(this.#fillMin, sample.fill);
     this.#fillMax = Math.max(this.#fillMax, sample.fill);
     if (sample.presented) {
@@ -138,7 +133,7 @@ export class StatsCollector {
       refreshHz: number;
       ticksPerFrame: number;
       cyclesPerSecond: number;
-      driver: "frame" | "timer";
+      busy: number;
       presenter: "page" | "worker";
     },
     audio: {
@@ -151,7 +146,12 @@ export class StatsCollector {
       stallEvents: number;
     },
     histograms: { present: number[]; audioTimer: number[]; fill: number[] },
-    points: { present: Sample[]; audioTimer: Sample[]; fill: Sample[] },
+    points: {
+      present: Sample[];
+      audioTimer: Sample[];
+      fill: Sample[];
+      step: Sample[];
+    },
   ): DebugStats {
     const last = this.#last;
     const sorted = [...this.#ticks].sort((a, b) => a - b);
@@ -160,8 +160,6 @@ export class StatsCollector {
     const stats: DebugStats = {
       ...pacing,
       clockHz: last?.clockHz ?? 0,
-      trim: last?.trim ?? 0,
-      rateControlOn: last?.rateControlOn ?? false,
       fill: last?.fill ?? 0,
       fillMin: Number.isFinite(this.#fillMin) ? this.#fillMin : 0,
       fillMax: Number.isFinite(this.#fillMax) ? this.#fillMax : 0,
@@ -180,7 +178,6 @@ export class StatsCollector {
       points: { ...points, raf: [], timer: [], shown: [] },
       series: {
         fill: [...this.#fill],
-        trim: [...this.#trim],
         tick: [...this.#ticks],
       },
     };

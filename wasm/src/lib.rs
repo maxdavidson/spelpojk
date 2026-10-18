@@ -152,6 +152,19 @@ impl Engine {
     u32::try_from(self.inner.tick_cycles(u64::from(cycles))).unwrap_or(u32::MAX)
   }
 
+  /// Run until the next VBlank, or for at most `max` cycles if the LCD is off.
+  /// Returns the cycles run.
+  /// Turn the audio on or off. Off, the core makes no samples, which is faster.
+  #[wasm_bindgen(js_name = setAudioEnabled)]
+  pub fn set_audio_enabled(&mut self, on: bool) {
+    self.inner.set_audio_enabled(on);
+  }
+
+  #[wasm_bindgen(js_name = tickToVblank)]
+  pub fn tick_to_vblank(&mut self, max: u32) -> u32 {
+    u32::try_from(self.inner.tick_to_vblank(u64::from(max))).unwrap_or(u32::MAX)
+  }
+
   /// Completed frames since power-on. Advancing by one means a whole new
   /// frame is available to present.
   #[wasm_bindgen(js_name = framesCompleted)]

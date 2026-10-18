@@ -34,7 +34,12 @@ import { BLEND_MODES } from "./emulator/blend";
 import { getHistory, getStats, publishStats } from "./emulator/debugStore";
 import type { LabApi } from "./emulator/lab";
 import { InputManager } from "./emulator/input";
-import { PACING_MODES, type PacingMode } from "./emulator/pacingModes";
+import {
+  SPEEDS,
+  speedChip,
+  speedFactor,
+  type Speed,
+} from "./emulator/pacingModes";
 import { Rumble } from "./haptics";
 import {
   deleteProgress,
@@ -47,7 +52,7 @@ import { frameThumbnail } from "./emulator/thumbnail";
 import { formatClock } from "./components/format";
 import { RomPicker } from "./components/RomPicker";
 import { Screen } from "./components/Screen";
-import { MenuIcon, SpeakerIcon } from "./components/icons";
+import { DebugIcon, MenuIcon, SpeakerIcon } from "./components/icons";
 import { DebugPanel } from "./components/DebugPanel";
 import { LabSheet } from "./components/LabSheet";
 import { TouchControls } from "./components/TouchControls";
@@ -108,9 +113,12 @@ export function App() {
   // When the automatic save was taken, while the pause sheet is open.
   const [autoSavedAt, setAutoSavedAt] = useState<number | null>(null);
   const [muted, setMuted] = useState(false);
+  const mutedRef = useRef(false);
   const [audioState, setAudioState] = useState<AudioState>("none");
   const [paused, setPaused] = useState(false);
   const [fps, setFps] = useState(0);
+  // The lock, as the header shows it: "lock (60Hz)", "lock (30Hz)", "free", or a speed.
+  const [chipText, setChipText] = useState("");
   const [device, setDevice] = useState<DeviceTiming | null>(null);
   // The audio lab, opened from the debug view.
   const [labOpen, setLabOpen] = useState(false);
@@ -140,34 +148,23 @@ export function App() {
   const [debugOn, setDebugOn] = useState(false);
   const [blendMode, setBlendMode] = useState(0);
   const blendRef = useRef(0);
-  // The pacing mode, picked in the debug view. A ref too, since a new emulator
+  // The game's speed, picked in the debug view. A ref too, since a new emulator
   // reads it.
-  const [pacingMode, setPacingMode] = useState<PacingMode>("auto");
-  const pacingRef = useRef<PacingMode>("auto");
-  const cyclePacing = useCallback(() => {
-    const index = PACING_MODES.indexOf(pacingRef.current);
-    const next = PACING_MODES[(index + 1) % PACING_MODES.length] ?? "auto";
-    pacingRef.current = next;
-    setPacingMode(next);
-    hostRef.current?.setPacing(next);
-  }, []);
-  // The audio rate control, toggled in the debug view. On by default.
-  const [rateOn, setRateOn] = useState(true);
-  const rateRef = useRef(true);
-  const toggleRate = useCallback(() => {
-    const on = !rateRef.current;
-    rateRef.current = on;
-    setRateOn(on);
-    hostRef.current?.setRateControl(on);
-  }, []);
-  // The video delay, toggled in the debug view. Off by default.
-  const [videoDelayOn, setVideoDelayOn] = useState(false);
-  const videoDelayRef = useRef(false);
-  const toggleVideoDelay = useCallback(() => {
-    const on = !videoDelayRef.current;
-    videoDelayRef.current = on;
-    setVideoDelayOn(on);
-    hostRef.current?.setVideoDelay(on);
+  const [speed, setSpeed] = useState<Speed>(1);
+  const speedRef = useRef<Speed>(1);
+  const cycleSpeed = useCallback(() => {
+    const index = SPEEDS.indexOf(speedRef.current);
+    const next = SPEEDS[(index + 1) % SPEEDS.length] ?? 1;
+    speedRef.current = next;
+    setSpeed(next);
+    setChipText(
+      speedChip(
+        getStats()?.ticksPerFrame ?? 0,
+        next,
+        hostRef.current?.framesPerSecond ?? 0,
+      ),
+    );
+    hostRef.current?.setClock(!mutedRef.current, speedFactor(next));
   }, []);
   const cycleBlend = useCallback(() => {
     const next = (blendRef.current + 1) % BLEND_MODES.length;
@@ -275,9 +272,7 @@ export function App() {
           });
           hostRef.current = host;
           host.setBlend(BLEND_MODES[blendRef.current]?.weights ?? [1]);
-          host.setRateControl(rateRef.current);
-          host.setVideoDelay(videoDelayRef.current);
-          host.setPacing(pacingRef.current);
+          host.setClock(!mutedRef.current, speedFactor(speedRef.current));
           host.setOutputRate(audio.sampleRate);
           setAudioRing(endpoint.kind === "sab");
         }
@@ -432,11 +427,27 @@ export function App() {
   useEffect(() => {
     if (status !== "running" || paused) {
       setFps(0);
+      setChipText("");
       setDevice(null);
       return;
     }
+    // Show the chip at once, rather than a second from now.
+    setChipText(
+      speedChip(
+        getStats()?.ticksPerFrame ?? 0,
+        speedRef.current,
+        hostRef.current?.framesPerSecond ?? 0,
+      ),
+    );
     const id = window.setInterval(() => {
       setFps(hostRef.current?.framesPerSecond ?? 0);
+      setChipText(
+        speedChip(
+          getStats()?.ticksPerFrame ?? 0,
+          speedRef.current,
+          hostRef.current?.framesPerSecond ?? 0,
+        ),
+      );
       audio.sampleTiming();
       setDevice(audio.deviceTiming);
     }, 1000);
@@ -444,14 +455,9 @@ export function App() {
   }, [status, paused, audio]);
 
   const labApi: LabApi = {
-    setPacing: (mode) => {
-      pacingRef.current = mode;
-      setPacingMode(mode);
-      hostRef.current?.setPacing(mode);
-    },
+    setClock: (sound, speed) => hostRef.current?.setClock(sound, speed),
     setTuning: (target, timerMs) => hostRef.current?.setTuning(target, timerMs),
     setPresenter: (fromWorker) => hostRef.current?.setPresenter(fromWorker),
-    setTimerFallback: (on) => hostRef.current?.setTimerFallback(on),
     stats: () => getStats(),
     framesPerSecond: () => hostRef.current?.framesPerSecond ?? 0,
     stateChanges: () => stateChangesRef.current,
@@ -496,9 +502,14 @@ export function App() {
     setMenuOpen(true);
   }, [pauseGame]);
 
+  // Sound plays only at 1x: away from it the icon shows sound as off, without
+  // changing the mute setting.
+  const soundPaused = speed !== 1;
   const toggleMute = useCallback(() => {
     audio.setMuted(!audio.muted);
     setMuted(audio.muted);
+    mutedRef.current = audio.muted;
+    hostRef.current?.setClock(!audio.muted, speedFactor(speedRef.current));
   }, [audio]);
 
   /**
@@ -590,36 +601,53 @@ export function App() {
                   Tap for sound
                 </button>
               )}
-              {status === "running" && fps > 0 && (
+              {status === "running" && (
                 <button
-                  className="fps"
-                  aria-label="Frame rate: tap for the debug view"
-                  onClick={() => setDebugOn((on) => !on)}
+                  className="readout-chip"
+                  aria-label="Speed: tap to change"
+                  onClick={cycleSpeed}
                 >
-                  {fps.toFixed(1)} fps
+                  {chipText}
                 </button>
               )}
               <button
-                className="icon-button"
+                className={
+                  soundPaused && !muted
+                    ? "icon-button implicit-off"
+                    : "icon-button"
+                }
+                disabled={soundPaused}
                 aria-label={muted ? "Unmute" : "Mute"}
+                title={
+                  soundPaused && !muted
+                    ? "Sound is off at this speed"
+                    : undefined
+                }
                 onClick={toggleMute}
               >
-                <SpeakerIcon muted={muted} />
+                <SpeakerIcon muted={muted || soundPaused} />
               </button>
+              {status === "running" && (
+                <button
+                  className={debugOn ? "icon-button active" : "icon-button"}
+                  aria-label={
+                    debugOn ? "Close the debug view" : "Open the debug view"
+                  }
+                  aria-pressed={debugOn}
+                  onClick={() => setDebugOn((on) => !on)}
+                >
+                  <DebugIcon />
+                </button>
+              )}
             </div>
           </header>
           <TouchControls onPress={onPress} input={input} />
           {debugOn && (
             <DebugPanel
-              pacing={pacingMode}
-              onCyclePacing={cyclePacing}
+              speed={speed}
+              onCycleSpeed={cycleSpeed}
               framesPerSecond={fps}
               device={device}
-              audioRing={audioRing}
-              rateOn={rateOn}
-              onToggleRate={toggleRate}
-              videoDelayOn={videoDelayOn}
-              onToggleVideoDelay={toggleVideoDelay}
               onOpenLab={() => setLabOpen(true)}
             />
           )}
@@ -627,7 +655,8 @@ export function App() {
             <LabSheet
               api={labApi}
               route={audioRing ? "shared ring" : "port or page"}
-              pacing={pacingMode}
+              sound={!muted}
+              speed={speed}
               onClose={() => setLabOpen(false)}
             />
           )}

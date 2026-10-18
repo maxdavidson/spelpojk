@@ -480,3 +480,21 @@ fn pcm_with_pending_cycles_matches_caught_up_state() {
     }
   }
 }
+
+#[test]
+fn audio_off_makes_no_samples_and_on_again_does() {
+  let mut apu = APU::new(SystemMode::Dmg);
+  apu.write(0xFF26, 0x80); // power on
+  apu.set_clock_hz(4_194_304);
+  apu.set_rate_hz(48_000);
+  apu.set_audio_enabled(false);
+  for _ in 0..1000 {
+    apu.tick(TCycles(70));
+  }
+  assert!(apu.take_samples().is_empty(), "no samples while audio is off");
+  apu.set_audio_enabled(true);
+  for _ in 0..1000 {
+    apu.tick(TCycles(70));
+  }
+  assert!(!apu.take_samples().is_empty(), "samples again once audio is on");
+}
