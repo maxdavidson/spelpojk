@@ -31,6 +31,7 @@ import {
 import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
 import { BLEND_MODES } from "./emulator/blend";
+import { GRID_MODES } from "./emulator/grid";
 import { getHistory, getStats, publishStats } from "./emulator/debugStore";
 import type { LabApi } from "./emulator/lab";
 import { InputManager } from "./emulator/input";
@@ -172,16 +173,27 @@ export function App() {
     setBlendMode(next);
     hostRef.current?.setBlend(BLEND_MODES[next]?.weights ?? [1]);
   }, []);
-  // V cycles the speed, and B the frame blend, as the header chip and the pause
-  // sheet's row do. The chip shows only while the game runs, so V waits for that;
-  // the blend row is in the sheet, so B waits for a game to be loaded. Matched on
-  // `key`, so it is the letter printed on the keyboard in use. Modified keys
-  // (Cmd+V paste) and typing in a field are left alone.
+  // The pixel grid, as the pause sheet's row sets it. A ref too, since a new
+  // emulator reads it.
+  const [gridMode, setGridMode] = useState(0);
+  const gridRef = useRef(0);
+  const cycleGrid = useCallback(() => {
+    const next = (gridRef.current + 1) % GRID_MODES.length;
+    gridRef.current = next;
+    setGridMode(next);
+    const grid = GRID_MODES[next];
+    hostRef.current?.setGrid(grid?.gap ?? 0, grid?.level ?? 1);
+  }, []);
+  // V cycles the speed, B the frame blend and G the pixel grid. The chip shows
+  // only while the game runs, so V waits for that; the blend and grid rows are in
+  // the sheet, so B and G wait for a game to be loaded. Matched on `key`, so it is
+  // the letter printed on the keyboard in use. Modified keys (Cmd+V paste) and
+  // typing in a field are left alone.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const key = event.key?.toLowerCase();
       if (
-        (key !== "v" && key !== "b") ||
+        (key !== "v" && key !== "b" && key !== "g") ||
         event.repeat ||
         event.ctrlKey ||
         event.metaKey ||
@@ -202,12 +214,16 @@ export function App() {
           cycleSpeed();
         }
       } else if (title !== null) {
-        cycleBlend();
+        if (key === "b") {
+          cycleBlend();
+        } else {
+          cycleGrid();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cycleSpeed, cycleBlend, status, title]);
+  }, [cycleSpeed, cycleBlend, cycleGrid, status, title]);
 
   // ---- persistence ---------------------------------------------------------
 
@@ -308,6 +324,8 @@ export function App() {
           });
           hostRef.current = host;
           host.setBlend(BLEND_MODES[blendRef.current]?.weights ?? [1]);
+          const grid = GRID_MODES[gridRef.current];
+          host.setGrid(grid?.gap ?? 0, grid?.level ?? 1);
           host.setClock(!mutedRef.current, speedFactor(speedRef.current));
           host.setOutputRate(audio.sampleRate);
           setAudioRing(endpoint.kind === "sab");
@@ -727,6 +745,9 @@ export function App() {
               </button>
               <button className="btn-row" onClick={cycleBlend}>
                 Frame blend: {BLEND_MODES[blendMode]?.label}
+              </button>
+              <button className="btn-row" onClick={cycleGrid}>
+                Pixel grid: {GRID_MODES[gridMode]?.label}
               </button>
               {fullscreen.supported && (
                 <button className="btn-row" onClick={fullscreen.toggle}>

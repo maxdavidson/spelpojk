@@ -47,6 +47,8 @@ export type HostMessage =
   | { type: "pause" }
   | { type: "mask"; mask: ButtonMask }
   | { type: "blend"; weights: number[] }
+  | { type: "grid"; gap: number; level: number }
+  | { type: "screen"; width: number; height: number }
   | { type: "clock"; sound: boolean; speed: number }
   | { type: "presenter"; fromWorker: boolean }
   | { type: "tuning"; audioTarget: number; timerMs: number }

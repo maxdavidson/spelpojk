@@ -52,6 +52,9 @@ let engine: Engine | null = null;
 let renderer: FrameRenderer | null = null;
 /** The frame blend's weights, kept for a renderer made later. */
 let blendWeights: number[] = [1];
+/** The pixel grid's gap and light, kept for a renderer made later. */
+let gridGap = 0;
+let gridLevel = 1;
 let ring: AudioRing | null = null;
 let port: MessagePort | null = null;
 /** No worklet on the page: samples are posted to it instead. */
@@ -810,6 +813,7 @@ function init(
   shownCounter = shown === null ? null : new Int32Array(shown);
   renderer = new FrameRenderer(canvas);
   renderer.setBlend(blendWeights);
+  renderer.setGrid(gridGap, gridLevel);
   if (audio.kind === "sab") {
     ring = new AudioRing(audio.ring);
   } else if (audio.kind === "port") {
@@ -873,6 +877,14 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
     case "blend":
       blendWeights = message.weights;
       renderer?.setBlend(blendWeights);
+      break;
+    case "grid":
+      gridGap = message.gap;
+      gridLevel = message.level;
+      renderer?.setGrid(gridGap, gridLevel);
+      break;
+    case "screen":
+      renderer?.resize(message.width, message.height);
       break;
     case "snapshot":
       try {

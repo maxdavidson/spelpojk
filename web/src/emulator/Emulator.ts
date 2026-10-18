@@ -12,6 +12,7 @@
  */
 import type { ButtonMask } from "./buttons";
 import type { DebugStats } from "./debugStats";
+import { canvasSize } from "./grid";
 import { MS_EDGES, addToBin, emptyBins } from "./histogram";
 import type { Sample } from "./timeseries";
 
@@ -82,6 +83,12 @@ export class Emulator {
   /** The core's frame count, with the time each count arrived, over the window. */
   #frameSamples: Array<[number, number]> = [];
   #statusValue: EmulatorStatus = "idle";
+  /** The canvas the picture is drawn to, watched for its size on the page. */
+  #element: HTMLCanvasElement | null = null;
+  #sizer: ResizeObserver | null = null;
+  /** Whether the pixel grid is on, and the canvas size last sent for it. */
+  #grid = false;
+  #screenSent = "";
 
   /** Use `connect`, which also transfers the canvas and the audio endpoint. */
   constructor(worker: Worker, handlers: EmulatorHandlers) {
@@ -123,6 +130,10 @@ export class Emulator {
         : new SharedArrayBuffer(4);
     emulator.#shownCounter = shown === null ? null : new Int32Array(shown);
     emulator.#send({ type: "init", canvas: offscreen, audio, shown }, transfer);
+    emulator.#element = canvas;
+    emulator.#sizer = new ResizeObserver(() => emulator.#sendScreen());
+    emulator.#sizer.observe(canvas);
+    emulator.#sendScreen();
     return emulator;
   }
 
@@ -190,8 +201,18 @@ export class Emulator {
     this.#send({ type: "blend", weights: [...weights] });
   }
 
+  /** The pixel grid: the gap across each pixel, and how bright it is. 0 is none. */
+  setGrid(gap: number, level: number): void {
+    this.#grid = gap > 0;
+    this.#send({ type: "grid", gap, level });
+    this.#sendScreen();
+  }
+
   /** Stop the worker's game and release it. */
   dispose(): void {
+    this.#sizer?.disconnect();
+    this.#sizer = null;
+    this.#element = null;
     this.#stopTicks();
     this.#send({ type: "dispose" });
     this.#worker.terminate();
@@ -350,6 +371,26 @@ export class Emulator {
       cancelAnimationFrame(this.#frameRequest);
     }
     this.#frameRequest = 0;
+  }
+
+  /**
+   * Tell the worker the size to draw the picture at, for the canvas's size on the
+   * page now. Sent only when that size changes.
+   */
+  #sendScreen(): void {
+    const canvas = this.#element;
+    if (!canvas) {
+      return;
+    }
+    const displayWidth =
+      canvas.getBoundingClientRect().width * devicePixelRatio;
+    const size = canvasSize(displayWidth, this.#grid);
+    const key = `${size.width}x${size.height}`;
+    if (key === this.#screenSent) {
+      return;
+    }
+    this.#screenSent = key;
+    this.#send({ type: "screen", ...size });
   }
 
   #send(message: HostMessage, transfer: Transferable[] = []): void {
