@@ -437,6 +437,10 @@ impl Memory {
     self.dma_stall += blocks * per_block + 2;
   }
 
+  pub(crate) fn dma_stall_pending(&self) -> bool {
+    self.dma_stall > 0
+  }
+
   pub(crate) fn take_dma_stall(&mut self) -> u32 {
     std::mem::take(&mut self.dma_stall)
   }

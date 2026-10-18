@@ -105,9 +105,14 @@ impl Engine {
     let mut out = String::new();
 
     // Track (PC, SP) states to detect infinite loops.
-    let mut seen: Vec<(u16, u16)> = Vec::new();
+    let mut seen: Vec<[u16; 6]> = Vec::new();
 
     for _ in 0..count {
+      // A pending DMA stall runs no instruction: burn it first so the line
+      // below is the instruction that follows.
+      if mem.dma_stall_pending() {
+        run_instruction(cpu, joypad, apu, timer, serial, cartridge, mem, ppu);
+      }
       let pc_start = cpu.regs().pc();
 
       // Decode the instruction we are about to run so we can label it.
@@ -133,7 +138,7 @@ impl Engine {
       if cpu.regs().halt() && pending == 0 {
         let _ = writeln!(
           out,
-          "{pc_start:>4}: HALT (stalled, no pending interrupt) IF={iflag:02X} IE={ie:02X}"
+          "{pc_start:04X}: HALT (stalled, no pending interrupt) IF={iflag:02X} IE={ie:02X}"
         );
         break;
       }
@@ -174,15 +179,24 @@ impl Engine {
         },
       );
 
-      // Loop detection: a repeated (PC, SP) means we are stuck.
-      if seen.contains(&(pc_start, sp_end)) {
+      // Loop detection: a repeated PC, SP and register state means we are stuck.
+      let r = after;
+      let state = [
+        pc_start,
+        sp_end,
+        (u16::from(r.a()) << 8) | u16::from(r.f()),
+        (u16::from(r.b()) << 8) | u16::from(r.c()),
+        (u16::from(r.d()) << 8) | u16::from(r.e()),
+        (u16::from(r.h()) << 8) | u16::from(r.l()),
+      ];
+      if seen.contains(&state) {
         let _ = writeln!(
           out,
           "  [LOOP: PC={pc_start:04X} SP={sp_end:04X} seen before]"
         );
         break;
       }
-      seen.push((pc_start, sp_end));
+      seen.push(state);
     }
     out
   }
