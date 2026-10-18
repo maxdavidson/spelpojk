@@ -172,13 +172,16 @@ export function App() {
     setBlendMode(next);
     hostRef.current?.setBlend(BLEND_MODES[next]?.weights ?? [1]);
   }, []);
-  // V cycles the frame blend, as the pause sheet's row does. Matched on `key`, so
-  // it is the letter printed on the keyboard in use. Modified keys (Cmd+V paste)
-  // and typing in a field are left alone.
+  // V cycles the speed, and B the frame blend, as the header chip and the pause
+  // sheet's row do. The chip shows only while the game runs, so V waits for that;
+  // the blend row is in the sheet, so B waits for a game to be loaded. Matched on
+  // `key`, so it is the letter printed on the keyboard in use. Modified keys
+  // (Cmd+V paste) and typing in a field are left alone.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      const key = event.key?.toLowerCase();
       if (
-        event.key?.toLowerCase() !== "v" ||
+        (key !== "v" && key !== "b") ||
         event.repeat ||
         event.ctrlKey ||
         event.metaKey ||
@@ -194,11 +197,17 @@ export function App() {
       ) {
         return;
       }
-      cycleBlend();
+      if (key === "v") {
+        if (status === "running") {
+          cycleSpeed();
+        }
+      } else if (title !== null) {
+        cycleBlend();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cycleBlend]);
+  }, [cycleSpeed, cycleBlend, status, title]);
 
   // ---- persistence ---------------------------------------------------------
 
