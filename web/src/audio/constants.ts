@@ -19,12 +19,9 @@ export const SAMPLE_RATE = 44_100;
 export const RING_FRAMES = 8192;
 
 /**
- * Frames the worklet waits for before it starts, on the SharedArrayBuffer ring:
- * 1024 is about 23 ms. The worker hands over one display tick's samples at a
- * time, about 17 ms at 60 Hz, so the prebuffer must cover a whole tick plus the
- * timing slack around it. It is the audio latency's floor, and the margin
- * against underruns. The ring never waits on the page, so a stall elsewhere
- * does not reach this path.
+ * The ring's target when the audio timer does not make the audio: the rate
+ * control aims the fill here. 1024 is about 23 ms at 44.1 kHz. It is not the
+ * worklet's start point; on the shared ring that is AUDIO_FILL_TARGET_FRAMES.
  */
 export const RING_PREBUFFER_FRAMES = 1024;
 
@@ -37,9 +34,10 @@ export const RING_PREBUFFER_FRAMES = 1024;
 export const MAX_QUEUED_FRAMES = 4096;
 
 /**
- * The fill the audio timer keeps the ring at, in frames: about 17 ms. The timer
- * on iOS fires about every 8 to 12 ms, so this covers a late top-up with room
- * to spare.
+ * The fill the audio timer keeps the ring at, in frames: about 17 ms at 44.1 kHz.
+ * The timer asks for 4 ms and runs about every 5 ms on iOS, but gaps of 10 to 16
+ * ms were seen under Low Power Mode, so this covers a late top-up. On the shared
+ * ring the worklet also waits for this fill before it starts.
  */
 export const AUDIO_FILL_TARGET_FRAMES = 768;
 

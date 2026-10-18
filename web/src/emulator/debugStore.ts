@@ -1,7 +1,8 @@
 /**
- * The latest debug stats, kept on the page so the debug view can read them
- * without the rest of the app re-rendering several times a second. The timed
- * values are kept here too, for the time charts.
+ * The latest debug stats, and the recent history of each timed series, kept on the
+ * page for the debug view. Every publish makes a new snapshot object, with new
+ * arrays, and never changes the ones already published: React reads the snapshot
+ * through the store hook, so it sees each change.
  */
 import type { DebugStats } from "./debugStats";
 import {
@@ -11,33 +12,51 @@ import {
   type SeriesKey,
 } from "./timeseries";
 
-let latest: DebugStats | null = null;
-const listeners = new Set<() => void>();
-const history: Record<SeriesKey, Sample[]> = {
-  present: [],
-  audioTimer: [],
-  fill: [],
-  raf: [],
-  timer: [],
+export interface StoreSnapshot {
+  readonly stats: DebugStats | null;
+  readonly history: Readonly<Record<SeriesKey, readonly Sample[]>>;
+}
+
+const empty: StoreSnapshot = {
+  stats: null,
+  history: {
+    present: [],
+    audioTimer: [],
+    fill: [],
+    raf: [],
+    timer: [],
+    shown: [],
+  },
 };
 
+let snapshot: StoreSnapshot = empty;
+const listeners = new Set<() => void>();
+
 export function publishStats(stats: DebugStats): void {
-  for (const key of SERIES_KEYS) {
-    appendHistory(history[key], stats.points[key]);
-  }
-  latest = stats;
+  const history = Object.fromEntries(
+    SERIES_KEYS.map((key) => [
+      key,
+      appendHistory(snapshot.history[key], stats.points[key]),
+    ]),
+  ) as Record<SeriesKey, Sample[]>;
+  snapshot = { stats, history };
   for (const listener of listeners) {
     listener();
   }
 }
 
-export function getStats(): DebugStats | null {
-  return latest;
+/** The latest snapshot. A new object after every publish. */
+export function getSnapshot(): StoreSnapshot {
+  return snapshot;
 }
 
-/** The recent points of one series, oldest first. */
+export function getStats(): DebugStats | null {
+  return snapshot.stats;
+}
+
+/** The recent points of one series, oldest first, as of the latest publish. */
 export function getHistory(key: SeriesKey): readonly Sample[] {
-  return history[key];
+  return snapshot.history[key];
 }
 
 export function subscribeStats(listener: () => void): () => void {

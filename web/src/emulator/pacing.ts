@@ -35,6 +35,21 @@ const EXIT_MS = 3000;
  */
 const TICK_TOLERANCE = 0.25;
 
+/**
+ * The ticks per frame a measured rate locks to: 0.5 at 30 Hz (two frames a tick),
+ * 1 at 60 Hz, 2 at 120 Hz. 0 when the rate is none of them.
+ */
+const LOCKABLE_TICKS_PER_FRAME = [0.5, 1, 2, 3, 4];
+
+function lockFor(hz: number): number {
+  for (const ticks of LOCKABLE_TICKS_PER_FRAME) {
+    if (Math.abs(hz / (60 * ticks) - 1) < LOCK_TOLERANCE) {
+      return ticks;
+    }
+  }
+  return 0;
+}
+
 export class Pacer {
   /** Timestamp of the previous tick, or 0 before the first one. */
   #last = 0;
@@ -46,7 +61,10 @@ export class Pacer {
   #lockEnabled = true;
   /** Recent tick intervals, in milliseconds. */
   readonly #intervals: number[] = [];
-  /** Ticks per frame while the display is locked to 60 Hz; 0 when not locked. */
+  /**
+   * Ticks per frame while locked: 1 at 60 Hz, 2 at 120 Hz, and 0.5 at 30 Hz, where
+   * each tick is two game frames. 0 when not locked.
+   */
   #ticksPerFrame = 0;
   /** The measured refresh rate, in Hz; 0 until it is measured. */
   #hz = 0;
@@ -181,12 +199,7 @@ export class Pacer {
     }
     const hz = count > 0 ? (1000 * count) / sum : 0;
     this.#hz = hz;
-    const ticks = Math.round(hz / 60);
-    const matches =
-      this.#lockEnabled &&
-      ticks >= 1 &&
-      Math.abs(hz / (60 * ticks) - 1) < LOCK_TOLERANCE;
-    const candidate = matches ? ticks : 0;
+    const candidate = this.#lockEnabled ? lockFor(hz) : 0;
     if (candidate === this.#candidate) {
       // A stall is counted up to one catch-up's worth, so one long stall cannot
       // complete a hold on its own.

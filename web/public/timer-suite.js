@@ -113,22 +113,6 @@ function intervalFor(delay, duration) {
   });
 }
 
-/** `count` requestIdleCallback calls, each scheduled from the last one. */
-function chainedIdle(count) {
-  return new Promise((done) => {
-    const stamps = [];
-    const step = () => {
-      stamps.push(performance.now());
-      if (stamps.length < count) {
-        requestIdleCallback(step);
-      } else {
-        done(stamps);
-      }
-    };
-    requestIdleCallback(step);
-  });
-}
-
 /** Round trips over a MessageChannel: the time each message took there and back. */
 function channelRoundTrips(count) {
   return new Promise((done) => {
@@ -146,27 +130,6 @@ function channelRoundTrips(count) {
       }
     };
     port1.postMessage(performance.now());
-  });
-}
-
-/** Round trips over window.postMessage. */
-function windowRoundTrips(count) {
-  return new Promise((done) => {
-    const rtts = [];
-    const onMessage = (event) => {
-      if (!event.data || event.data.tag !== "timer-suite") {
-        return;
-      }
-      rtts.push(performance.now() - event.data.t);
-      if (rtts.length < count) {
-        window.postMessage({ tag: "timer-suite", t: performance.now() }, "*");
-      } else {
-        window.removeEventListener("message", onMessage);
-        done(rtts);
-      }
-    };
-    window.addEventListener("message", onMessage);
-    window.postMessage({ tag: "timer-suite", t: performance.now() }, "*");
   });
 }
 
@@ -238,7 +201,6 @@ const WORKER_SOURCE =
     frames,
     chainedTimeout,
     intervalFor,
-    chainedIdle,
     perfResolution,
     atomicsSleeps,
     canvasFrames,
@@ -252,7 +214,6 @@ self.onmessage = async (event) => {
   if (kind === "perf") values = perfResolution();
   else if (kind === "timeout") values = gaps(await chainedTimeout(arg.delay, arg.count));
   else if (kind === "interval") values = gaps(await intervalFor(arg.delay, arg.duration));
-  else if (kind === "idle") values = typeof requestIdleCallback === "function" ? gaps(await chainedIdle(arg.count)) : null;
   else if (kind === "raf") values = typeof requestAnimationFrame === "function" ? gaps((await frames(arg.count)).now) : null;
   else if (kind === "raf-canvas") values = typeof requestAnimationFrame === "function" ? gaps(await canvasFrames(arg.count, arg.canvas)) : null;
   else if (kind === "atomics") values = self.crossOriginIsolated ? atomicsSleeps(arg.count, arg.ms) : null;
@@ -402,22 +363,10 @@ const MAIN_TESTS = [
     run: async () => gaps((await frames(300)).stamp),
   },
   {
-    id: "main.timeout0",
-    name: "setTimeout 0, chained",
-    target: 0,
-    run: async () => gaps(await chainedTimeout(0, 200)),
-  },
-  {
     id: "main.timeout4",
     name: "setTimeout 4, chained",
     target: 4,
     run: async () => gaps(await chainedTimeout(4, 200)),
-  },
-  {
-    id: "main.timeout16",
-    name: "setTimeout 16, chained",
-    target: 16,
-    run: async () => gaps(await chainedTimeout(16, 100)),
   },
   {
     id: "main.interval4",
@@ -426,39 +375,10 @@ const MAIN_TESTS = [
     run: async () => gaps(await intervalFor(4, 3000)),
   },
   {
-    id: "main.interval8",
-    name: "setInterval 8 (3 s)",
-    target: 8,
-    run: async () => gaps(await intervalFor(8, 3000)),
-  },
-  {
-    id: "main.interval16",
-    name: "setInterval 16 (3 s)",
-    target: 16,
-    run: async () => gaps(await intervalFor(16, 3000)),
-  },
-  {
-    id: "main.idle",
-    name: "requestIdleCallback, chained",
-    target: null,
-    run: async () => {
-      if (typeof requestIdleCallback !== "function") {
-        return null;
-      }
-      return gaps(await chainedIdle(100));
-    },
-  },
-  {
     id: "main.channel",
     name: "MessageChannel round trip",
     target: 0,
     run: () => channelRoundTrips(300),
-  },
-  {
-    id: "main.window-message",
-    name: "window.postMessage round trip",
-    target: 0,
-    run: () => windowRoundTrips(300),
   },
   {
     id: "main.waitasync-wake",
@@ -506,34 +426,10 @@ const WORKER_TESTS = [
     run: () => runInWorker("timeout", { delay: 4, count: 200 }),
   },
   {
-    id: "worker.timeout16",
-    name: "setTimeout 16, chained",
-    target: 16,
-    run: () => runInWorker("timeout", { delay: 16, count: 100 }),
-  },
-  {
     id: "worker.interval4",
     name: "setInterval 4 (3 s)",
     target: 4,
     run: () => runInWorker("interval", { delay: 4, duration: 3000 }),
-  },
-  {
-    id: "worker.interval8",
-    name: "setInterval 8 (3 s)",
-    target: 8,
-    run: () => runInWorker("interval", { delay: 8, duration: 3000 }),
-  },
-  {
-    id: "worker.interval16",
-    name: "setInterval 16 (3 s)",
-    target: 16,
-    run: () => runInWorker("interval", { delay: 16, duration: 3000 }),
-  },
-  {
-    id: "worker.idle",
-    name: "requestIdleCallback, chained",
-    target: null,
-    run: () => runInWorker("idle", { count: 100 }),
   },
   {
     id: "worker.raf",

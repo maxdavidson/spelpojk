@@ -115,6 +115,8 @@ let capturedFrames = 0;
 const frameQueue: Uint16Array[] = [];
 /** Whether the reserve has been built up, so frames may be shown. */
 let primed = false;
+/** Whether the picture runs one frame further behind than its reserve, to check it against the sound. */
+let videoDelay = false;
 const FRAME_QUEUE_MAX = 4;
 /** Page ticks since the page last presented a frame. */
 let ticksSincePresent = 0;
@@ -406,6 +408,11 @@ function captureFrame(): void {
   postState();
 }
 
+/** Frames kept in hand before the oldest is shown: the reserve, plus one with video delay on. */
+function reserveFrames(): number {
+  return (timerMakesAudio() ? 2 : 1) + (videoDelay ? 1 : 0);
+}
+
 /**
  * Show the oldest queued frame, if there is one. Audio-paced mode holds one frame
  * in reserve, so a late frame leaves the picture on the last one rather than
@@ -416,12 +423,12 @@ function presentFrame(): boolean {
     return false;
   }
   // Never fall further behind than the reserve: older frames are skipped.
-  const keep = timerMakesAudio() ? 2 : 1;
+  const keep = reserveFrames();
   while (frameQueue.length > keep) {
     frameQueue.shift();
   }
   if (!primed) {
-    if (frameQueue.length < (timerMakesAudio() ? 2 : 1)) {
+    if (frameQueue.length < keep) {
       return false;
     }
     primed = true;
@@ -437,6 +444,9 @@ function presentFrame(): boolean {
   }
   lastPresentAt = now;
   renderer.draw(next);
+  if (shownCounter !== null) {
+    Atomics.add(shownCounter, 0, 1);
+  }
   return true;
 }
 
@@ -446,6 +456,8 @@ function presentFrame(): boolean {
  */
 let presentFromWorker = false;
 let presentLoopOn = false;
+/** Counts each picture presented, in shared memory, so the page can see it change. */
+let shownCounter: Int32Array | null = null;
 
 /** Present a frame on each of the worker's animation frames while the game runs. */
 function presentLoop(): void {
@@ -564,7 +576,12 @@ function snapshot(id: number): void {
   ]);
 }
 
-function init(canvas: OffscreenCanvas, audio: AudioEndpoint): void {
+function init(
+  canvas: OffscreenCanvas,
+  audio: AudioEndpoint,
+  shown: SharedArrayBuffer | null,
+): void {
+  shownCounter = shown === null ? null : new Int32Array(shown);
   renderer = new FrameRenderer(canvas);
   renderer.setBlend(blendWeights);
   if (audio.kind === "sab") {
@@ -585,7 +602,7 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
   switch (message.type) {
     case "init":
       try {
-        init(message.canvas, message.audio);
+        init(message.canvas, message.audio, message.shown);
       } catch (cause) {
         post({ type: "error", id: null, message: errorText(cause) });
       }
@@ -629,6 +646,9 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
       pacer.setLock(message.lock);
       audioDriven = message.audio;
       syncAudioTimer();
+      break;
+    case "videoDelay":
+      videoDelay = message.on;
       break;
     case "rateControl":
       // Turning it on starts from a clean average, not from an old one.

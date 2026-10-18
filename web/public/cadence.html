@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Picture cadence test</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      background: #000;
+      overflow: hidden;
+      font: 16px ui-monospace, Menlo, monospace;
+      color: #fff;
+    }
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+    }
+    #label {
+      position: fixed;
+      left: 12px;
+      top: 12px;
+      padding: 6px 10px;
+      background: rgba(0, 0, 0, 0.7);
+      color: #f55;
+      font-weight: 600;
+    }
+    #menu a {
+      display: block;
+      margin: 14px 0;
+      color: #fff;
+      font-size: 22px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="screen"></canvas>
+  <div id="label"></div>
+  <script>
+    /**
+     * Flips the whole screen between black and white on a known schedule, to check
+     * how the picture's timing reaches the screen. Each mode uses the same timing
+     * source as the emulator's drivers and presenters:
+     *   raf     every animation frame (the page presenter, with frames)
+     *   raf2    every second animation frame
+     *   timer4  every tick of a 4 ms setInterval (the page timer driver, which
+     *           Low Power Mode holds to a 30 ms grid)
+     *   worker  every animation frame in a worker, drawing to an OffscreenCanvas
+     *
+     * Record the screen while a mode runs, then run scripts/screen-holds.mjs on the
+     * recording. The label shows the page's own view of the flip gaps: the screen
+     * is the truth, and this is for comparison.
+     */
+    const MODES = {
+      raf: "animation frame",
+      raf2: "every 2nd animation frame",
+      timer4: "4 ms timer",
+      worker: "worker animation frame",
+      vfc: "video frame callback, from a canvas captured into a video",
+      flip10: "10 Hz timer, to check the recorder",
+      flip2: "2 Hz timer, to check the recorder",
+    };
+    /** The setInterval period of the timer modes, in ms. */
+    const INTERVAL_MS = { timer4: 4, flip10: 100, flip2: 500 };
+    const mode = new URLSearchParams(location.search).get("mode");
+    const label = document.getElementById("label");
+    const canvas = document.getElementById("screen");
+
+    if (!MODES[mode]) {
+      document.body.innerHTML = `<div id="menu" style="padding:24px">
+        <p>Picture cadence test. Pick a mode, then record the screen.</p>
+        ${Object.entries(MODES)
+          .map(([name, text]) => `<a href="?mode=${name}">${name}: ${text}</a>`)
+          .join("")}
+      </div>`;
+    } else {
+      canvas.width = innerWidth;
+      canvas.height = innerHeight;
+      const gaps = [];
+      let last = 0;
+      let on = false;
+      let count = 0;
+
+      /** Record one flip: the gap since the last one, and the label. */
+      function noteFlip(now) {
+        count += 1;
+        if (last > 0) {
+          gaps.push(now - last);
+          if (gaps.length > 120) {
+            gaps.shift();
+          }
+        }
+        last = now;
+        if (count % 10 === 0 || count < 10) {
+          const sorted = [...gaps].sort((a, b) => a - b);
+          const at = (p) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] ?? 0;
+          label.textContent = `${mode} · flip ${count} · gap p50 ${at(0.5).toFixed(1)} p95 ${at(0.95).toFixed(1)} ms`;
+        }
+      }
+
+      if (mode === "worker") {
+        const offscreen = canvas.transferControlToOffscreen();
+        const source = `
+          let canvas = null;
+          let ctx = null;
+          let on = false;
+          const loop = () => {
+            on = !on;
+            ctx.fillStyle = on ? "#fff" : "#000";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            postMessage(performance.now());
+            requestAnimationFrame(loop);
+          };
+          onmessage = (event) => {
+            canvas = event.data;
+            ctx = canvas.getContext("2d");
+            requestAnimationFrame(loop);
+          };
+        `;
+        const worker = new Worker(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+        worker.onmessage = (event) => noteFlip(event.data);
+        worker.postMessage(offscreen, [offscreen]);
+      } else if (mode === "vfc") {
+        // The picture is a video element playing a canvas captured from this page.
+        // Each video frame the browser presents calls back, and the callback flips
+        // the source for the next frame. The label counts those callbacks.
+        canvas.remove();
+        const source = document.createElement("canvas");
+        source.width = 16;
+        source.height = 16;
+        const sctx = source.getContext("2d");
+        const video = document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.srcObject = source.captureStream(60);
+        video.style.cssText =
+          "position:fixed;inset:0;width:100vw;height:100vh;background:#000;z-index:0";
+        label.style.zIndex = "1";
+        document.body.appendChild(video);
+        label.textContent = "vfc · starting";
+        const paint = () => {
+          on = !on;
+          sctx.fillStyle = on ? "#fff" : "#000";
+          sctx.fillRect(0, 0, source.width, source.height);
+        };
+        paint();
+        const onVideoFrame = () => {
+          noteFlip(performance.now());
+          video.requestVideoFrameCallback(onVideoFrame);
+        };
+        // The source changes on a timer, so the video always has a new frame to show.
+        setInterval(paint, 16);
+        const status = document.createElement("div");
+        status.style.cssText =
+          "position:fixed;left:12px;top:64px;padding:6px 10px;background:rgba(0,0,0,.7);color:#8f8;font:14px ui-monospace,monospace;z-index:1";
+        document.body.appendChild(status);
+        setInterval(() => {
+          status.textContent = `video t ${video.currentTime.toFixed(2)} · ready ${video.readyState} · paused ${video.paused}`;
+        }, 250);
+        // Autoplay can be refused: with Low Power Mode on when the page loads, it
+        // was. So playback starts on the first tap, which is always allowed.
+        label.textContent = "vfc · tap the screen to start";
+        // iOS counts a click as the user gesture that allows playback.
+        document.addEventListener(
+          "click",
+          () => {
+            video
+              .play()
+              .then(() => video.requestVideoFrameCallback(onVideoFrame))
+              .catch((error) => {
+                label.textContent = `vfc · play ${error.name}: ${error.message}`;
+              });
+          },
+          { once: true },
+        );
+      } else {
+        const ctx = canvas.getContext("2d");
+        const flip = () => {
+          on = !on;
+          ctx.fillStyle = on ? "#fff" : "#000";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          noteFlip(performance.now());
+        };
+        if (mode === "raf") {
+          const loop = () => {
+            flip();
+            requestAnimationFrame(loop);
+          };
+          requestAnimationFrame(loop);
+        } else if (mode === "raf2") {
+          let frame = 0;
+          const loop = () => {
+            if (frame % 2 === 0) {
+              flip();
+            }
+            frame += 1;
+            requestAnimationFrame(loop);
+          };
+          requestAnimationFrame(loop);
+        } else {
+          setInterval(flip, INTERVAL_MS[mode]);
+        }
+      }
+    }
+  </script>
+</body>
+</html>

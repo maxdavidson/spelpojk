@@ -160,6 +160,15 @@ export function App() {
     setRateOn(on);
     hostRef.current?.setRateControl(on);
   }, []);
+  // The video delay, toggled in the debug view. Off by default.
+  const [videoDelayOn, setVideoDelayOn] = useState(false);
+  const videoDelayRef = useRef(false);
+  const toggleVideoDelay = useCallback(() => {
+    const on = !videoDelayRef.current;
+    videoDelayRef.current = on;
+    setVideoDelayOn(on);
+    hostRef.current?.setVideoDelay(on);
+  }, []);
   const cycleBlend = useCallback(() => {
     const next = (blendRef.current + 1) % BLEND_MODES.length;
     blendRef.current = next;
@@ -267,6 +276,7 @@ export function App() {
           hostRef.current = host;
           host.setBlend(BLEND_MODES[blendRef.current]?.weights ?? [1]);
           host.setRateControl(rateRef.current);
+          host.setVideoDelay(videoDelayRef.current);
           host.setPacing(pacingRef.current);
           host.setOutputRate(audio.sampleRate);
           setAudioRing(endpoint.kind === "sab");
@@ -441,6 +451,7 @@ export function App() {
     },
     setTuning: (target, timerMs) => hostRef.current?.setTuning(target, timerMs),
     setPresenter: (fromWorker) => hostRef.current?.setPresenter(fromWorker),
+    setTimerFallback: (on) => hostRef.current?.setTimerFallback(on),
     stats: () => getStats(),
     framesPerSecond: () => hostRef.current?.framesPerSecond ?? 0,
     stateChanges: () => stateChangesRef.current,
@@ -607,6 +618,8 @@ export function App() {
               audioRing={audioRing}
               rateOn={rateOn}
               onToggleRate={toggleRate}
+              videoDelayOn={videoDelayOn}
+              onToggleVideoDelay={toggleVideoDelay}
               onOpenLab={() => setLabOpen(true)}
             />
           )}

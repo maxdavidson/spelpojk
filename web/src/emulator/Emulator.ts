@@ -76,16 +76,23 @@ export class Emulator {
   #frameRequest = 0;
   /** The timer that drives the ticks when the page's frames run slow, or 0. */
   #timer = 0;
+  /** Whether the timer may take over the ticks while the page's frames run slow. */
+  #timerFallback = true;
   /** Whether the page's frames are too slow to drive the ticks. */
   #slow = false;
   /** The pacing mode the page is set to. */
-  #pacing: PacingMode = "auto";
   readonly #frameGaps: number[] = [];
   #lastFrame = 0;
   /** Gaps between display callbacks and between timer callbacks, cumulative. */
   readonly #rafBins = emptyBins(MS_EDGES);
   readonly #timerBins = emptyBins(MS_EDGES);
   #lastTimer = 0;
+  /** The shared count of pictures presented, and what the page has seen of it. */
+  #shownCounter: Int32Array | null = null;
+  #shownLast = -1;
+  #shownRun = 0;
+  readonly #shownPending: Sample[] = [];
+  #presenterWorker = false;
   /** Points since the last report, for the time charts. */
   readonly #rafPending: Sample[] = [];
   readonly #timerPending: Sample[] = [];
@@ -127,7 +134,12 @@ export class Emulator {
     if (audio.kind === "port") {
       transfer.push(audio.port);
     }
-    emulator.#send({ type: "init", canvas: offscreen, audio }, transfer);
+    const shown =
+      typeof SharedArrayBuffer === "undefined"
+        ? null
+        : new SharedArrayBuffer(4);
+    emulator.#shownCounter = shown === null ? null : new Int32Array(shown);
+    emulator.#send({ type: "init", canvas: offscreen, audio, shown }, transfer);
     return emulator;
   }
 
@@ -200,6 +212,11 @@ export class Emulator {
     this.#send({ type: "rateControl", on });
   }
 
+  /** Hold the picture one frame further behind its sound, to check the sync. */
+  setVideoDelay(on: boolean): void {
+    this.#send({ type: "videoDelay", on });
+  }
+
   setBlend(weights: readonly number[]): void {
     this.#send({ type: "blend", weights: [...weights] });
   }
@@ -242,6 +259,7 @@ export class Emulator {
    */
   readonly #onFrame = (time: number): void => {
     this.#noteFrame(time);
+    this.#noteShown();
     if (!this.#timerDriven()) {
       this.#tick(time);
     }
@@ -290,10 +308,14 @@ export class Emulator {
     }
   }
 
-  /** Whether the timer sends the ticks, under the pacing mode. */
+  /** Whether the timer sends the ticks: while the page's frames run slow, if it may. */
   #timerDriven(): boolean {
-    const driver = PACING_SETTINGS[this.#pacing].driver;
-    return driver === "timer" || (driver === "auto" && this.#slow);
+    return this.#timerFallback && this.#slow;
+  }
+
+  /** Let the timer take over the ticks when the page's frames run slow, or not. */
+  setTimerFallback(on: boolean): void {
+    this.#timerFallback = on;
   }
 
   /** The rate the audio device runs at: the core makes its samples at this rate. */
@@ -306,14 +328,58 @@ export class Emulator {
     this.#send({ type: "tuning", audioTarget, timerMs });
   }
 
-  /** Set the pacing mode: the driver here, and the lock and audio pace in the worker. */
-  /** Who presents the frames: the page's display callbacks, or the worker's own. */
-  setPresenter(fromWorker: boolean): void {
+  /**
+   * Who presents the picture: the page's ticks (the default), or the worker's own
+   * animation frames.
+   */
+  setPresenter(choice: "page" | "worker"): void {
+    this.#sendPresenter(choice === "worker");
+  }
+
+  #sendPresenter(fromWorker: boolean): void {
+    if (fromWorker === this.#presenterWorker) {
+      return;
+    }
+    this.#presenterWorker = fromWorker;
     this.#send({ type: "presenter", fromWorker });
   }
 
+  /**
+   * At each display refresh, see whether the picture changed. The time a picture
+   * stayed on screen is counted in refreshes, so it reads as a multiple of the
+   * refresh period, the way frame pacing tools show it. Under Low Power Mode the
+   * page samples at its own, slower, rate.
+   */
+  #noteShown(): void {
+    const counter = this.#shownCounter;
+    if (counter === null) {
+      return;
+    }
+    const shown = Atomics.load(counter, 0);
+    this.#shownRun += 1;
+    if (shown === this.#shownLast) {
+      return;
+    }
+    if (this.#shownLast >= 0) {
+      this.#shownPending.push({
+        t: performance.now(),
+        v: this.#shownRun * this.#refreshPeriod(),
+      });
+    }
+    this.#shownLast = shown;
+    this.#shownRun = 0;
+  }
+
+  #refreshPeriod(): number {
+    if (this.#frameGaps.length === 0) {
+      return 16.67;
+    }
+    const sorted = [...this.#frameGaps].sort((a, b) => a - b);
+    return sorted[sorted.length >> 1] ?? 16.67;
+  }
+
+  /** Set the pacing mode: the lock and the audio pace, in the worker. */
   setPacing(mode: PacingMode): void {
-    this.#pacing = mode;
     const { lock, audio } = PACING_SETTINGS[mode];
     this.#send({ type: "pacing", lock, audio });
   }
@@ -404,6 +470,7 @@ export class Emulator {
             ...message.stats.points,
             raf: this.#rafPending.splice(0),
             timer: this.#timerPending.splice(0),
+            shown: this.#shownPending.splice(0),
           },
         });
         return;

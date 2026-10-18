@@ -44,11 +44,11 @@ interface RomPickerProps {
 
 /** A ROM as the library shows it. */
 interface Entry {
-  rom: StoredRom;
+  readonly rom: StoredRom;
   /** The automatic save's picture, as an object URL, or null without a save. */
-  picture: { url: string; savedAt: number } | null;
+  readonly picture: { readonly url: string; readonly savedAt: number } | null;
   /** When the ROM was last used: the later of its import and its last save. */
-  lastUsed: number;
+  readonly lastUsed: number;
 }
 
 function colorLabel(color: CartridgeInfo["color"]): string {
@@ -170,7 +170,7 @@ function RomRow({
 }
 
 export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
-  const [entries, setEntries] = useState<Entry[]>([]);
+  const [entries, setEntries] = useState<readonly Entry[]>([]);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   // The row whose Delete action is showing, after a swipe, if any.

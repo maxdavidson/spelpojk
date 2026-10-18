@@ -9,63 +9,68 @@ export const SERIES_LENGTH = 120;
 
 export interface DebugStats {
   /** What drives the ticks: the page's frames, or its timer when they run slow. */
-  driver: "frame" | "timer";
-  presenter: "page" | "worker";
+  readonly driver: "frame" | "timer";
+  readonly presenter: "page" | "worker";
   /** The measured display refresh rate, in Hz; 0 until it is measured. */
-  refreshHz: number;
+  readonly refreshHz: number;
   /** Display ticks per game frame while locked to 60 Hz; 0 when not locked. */
-  ticksPerFrame: number;
+  readonly ticksPerFrame: number;
   /** The T-cycles per second the game is due to run at. */
-  cyclesPerSecond: number;
+  readonly cyclesPerSecond: number;
   /** The clock the resampler was last given, in T-cycles per second. */
-  clockHz: number;
+  readonly clockHz: number;
   /** The rate control's trim on that clock, as a share (0.001 is 0.1%). */
-  trim: number;
-  rateControlOn: boolean;
+  readonly trim: number;
+  readonly rateControlOn: boolean;
   /** The audio ring's fill now, and its range over the report window. */
-  fill: number;
-  fillMin: number;
-  fillMax: number;
+  readonly fill: number;
+  readonly fillMin: number;
+  readonly fillMax: number;
   /** The median display tick interval, and the spread of the recent ticks. */
-  tickMs: number;
-  tickSpreadMs: number;
+  readonly tickMs: number;
+  readonly tickSpreadMs: number;
   /** The longest run of ticks without a new frame. */
-  longestHoldTicks: number;
+  readonly longestHoldTicks: number;
   /** The T-cycles the last tick was due, and what the core ran. */
-  owed: number;
-  advanced: number;
+  readonly owed: number;
+  readonly advanced: number;
   /** Counters the audio ring keeps: worklet underruns, silent frames, dropped frames. */
-  underrunBlocks: number;
-  silentFrames: number;
-  overflowFrames: number;
+  readonly underrunBlocks: number;
+  readonly silentFrames: number;
+  readonly overflowFrames: number;
   /** The rate the core makes its samples at, and whether the device has stopped reading. */
-  sampleRate: number;
-  stalled: boolean;
+  readonly sampleRate: number;
+  readonly stalled: boolean;
   /** The fill the ring is held at, in frames. */
-  target: number;
+  readonly target: number;
   /** The points since the last report. The page adds `raf` and `timer`. */
-  points: {
-    present: Sample[];
-    audioTimer: Sample[];
-    fill: Sample[];
-    raf: Sample[];
-    timer: Sample[];
+  readonly points: {
+    readonly present: readonly Sample[];
+    readonly audioTimer: readonly Sample[];
+    readonly fill: readonly Sample[];
+    readonly raf: readonly Sample[];
+    readonly timer: readonly Sample[];
+    readonly shown: readonly Sample[];
   };
   /** How many times the device stopped reading the ring. */
-  stallEvents: number;
+  readonly stallEvents: number;
   /** Counts of each timing since the worker started. The page adds `raf` and `timer`. */
-  hist: {
-    present: number[];
-    audioTimer: number[];
-    fill: number[];
-    raf: number[];
-    timer: number[];
+  readonly hist: {
+    readonly present: readonly number[];
+    readonly audioTimer: readonly number[];
+    readonly fill: readonly number[];
+    readonly raf: readonly number[];
+    readonly timer: readonly number[];
   };
   /** How long the ticks' messages took to arrive, median and worst, over the recent ticks. */
-  deliveryMs: number;
-  deliveryMaxMs: number;
+  readonly deliveryMs: number;
+  readonly deliveryMaxMs: number;
   /** The recent series, oldest first, for the graphs. */
-  series: { fill: number[]; trim: number[]; tick: number[] };
+  readonly series: {
+    fill: readonly number[];
+    trim: readonly number[];
+    tick: readonly number[];
+  };
 }
 
 export interface TickSample {
@@ -172,7 +177,7 @@ export class StatsCollector {
       advanced: last?.advanced ?? 0,
       ...audio,
       hist: { ...histograms, raf: [], timer: [] },
-      points: { ...points, raf: [], timer: [] },
+      points: { ...points, raf: [], timer: [], shown: [] },
       series: {
         fill: [...this.#fill],
         trim: [...this.#trim],

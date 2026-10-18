@@ -6,12 +6,18 @@
 
 /** One measurement: when it was taken, and its value. */
 export interface Sample {
-  t: number;
-  v: number;
+  readonly t: number;
+  readonly v: number;
 }
 
 /** The series kept: frame gaps, audio timer gaps, and the ring's fill. */
-export type SeriesKey = "present" | "audioTimer" | "fill" | "raf" | "timer";
+export type SeriesKey =
+  | "present"
+  | "audioTimer"
+  | "fill"
+  | "raf"
+  | "timer"
+  | "shown";
 
 export const SERIES_KEYS: readonly SeriesKey[] = [
   "present",
@@ -19,30 +25,24 @@ export const SERIES_KEYS: readonly SeriesKey[] = [
   "fill",
   "raf",
   "timer",
+  "shown",
 ];
 
 /** How much history is kept, in milliseconds. */
 export const HISTORY_MS = 40_000;
 
-/** Append points in time order, and drop what is older than the history window. */
+/**
+ * The history with `points` added in time order, and what is older than the history
+ * window dropped. Returns a new array: the one passed in is never changed.
+ */
 export function appendHistory(
-  history: Sample[],
+  history: readonly Sample[],
   points: readonly Sample[],
-): void {
-  for (const point of points) {
-    history.push(point);
-  }
-  const newest = history.at(-1)?.t ?? 0;
-  let drop = 0;
-  while (
-    drop < history.length &&
-    newest - (history[drop]?.t ?? newest) > HISTORY_MS
-  ) {
-    drop += 1;
-  }
-  if (drop > 0) {
-    history.splice(0, drop);
-  }
+): Sample[] {
+  const all = [...history, ...points];
+  const newest = all.at(-1)?.t ?? 0;
+  const first = all.findIndex((point) => newest - point.t <= HISTORY_MS);
+  return first > 0 ? all.slice(first) : all;
 }
 
 /**
@@ -74,4 +74,46 @@ export function recentBuckets(
       Math.round(bucket * bucketMs) / 1000,
       Math.round(value * 100) / 100,
     ]);
+}
+
+/** The values of a series over the last `seconds`, oldest first, none combined. */
+export function recentValues(
+  points: readonly Sample[],
+  seconds: number,
+): number[] {
+  const newest = points.at(-1)?.t ?? 0;
+  return points
+    .filter((point) => newest - point.t <= seconds * 1000)
+    .map((point) => point.v);
+}
+
+/** How evenly a run of holds or gaps is spaced. */
+export interface Evenness {
+  readonly count: number;
+  readonly medianMs: number;
+  readonly p95Ms: number;
+  readonly maxMs: number;
+  /** The share of values more than a quarter away from the median. */
+  readonly unevenShare: number;
+}
+
+/** The spread of the values, or null with fewer than two of them. */
+export function evenness(values: readonly number[]): Evenness | null {
+  if (values.length < 2) {
+    return null;
+  }
+  const sorted = [...values].sort((a, b) => a - b);
+  const at = (p: number) =>
+    sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] ?? 0;
+  const medianMs = at(0.5);
+  const off = values.filter(
+    (value) => Math.abs(value - medianMs) > 0.25 * medianMs,
+  ).length;
+  return {
+    count: values.length,
+    medianMs: Math.round(medianMs * 100) / 100,
+    p95Ms: Math.round(at(0.95) * 100) / 100,
+    maxMs: Math.round((sorted.at(-1) ?? 0) * 100) / 100,
+    unevenShare: Math.round((off / values.length) * 1000) / 1000,
+  };
 }

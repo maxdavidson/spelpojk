@@ -29,7 +29,12 @@ export type AudioEndpoint =
 
 /** Page to worker. */
 export type HostMessage =
-  | { type: "init"; canvas: OffscreenCanvas; audio: AudioEndpoint }
+  | {
+      type: "init";
+      canvas: OffscreenCanvas;
+      audio: AudioEndpoint;
+      shown: SharedArrayBuffer | null;
+    }
   | {
       type: "load";
       id: number;
@@ -43,6 +48,7 @@ export type HostMessage =
   | { type: "mask"; mask: ButtonMask }
   | { type: "blend"; weights: number[] }
   | { type: "rateControl"; on: boolean }
+  | { type: "videoDelay"; on: boolean }
   | { type: "pacing"; lock: boolean; audio: boolean }
   | { type: "presenter"; fromWorker: boolean }
   | { type: "tuning"; audioTarget: number; timerMs: number }

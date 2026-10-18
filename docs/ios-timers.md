@@ -1,219 +1,128 @@
-# Timers and frames on iOS: what we measured
+# Pacing and presentation: decision record
 
-Measurements for choosing how the emulator paces its frames and audio. Source:
-the timer suite (`web/public/timer-suite.html`, `npm run timer-suite`) and the
-audio lab (in the debug view, under "lab"). Numbers are medians unless stated.
-Two devices so far: an iPad Pro M1 11" (Safari, iPadOS 27.2, reported as a Mac
-user agent). **No iPhone numbers yet.** Everything below is the iPad until noted.
+Last updated 2026-10-18. This records what we decided, what the evidence is, and
+what is still open. Measurements are from one iPhone (iOS 27.0.1; the user agent's "OS 18_7" is pinned by Safari, so it does not show the version; unlocked rAF on) and one iPad (iPadOS 27.2 beta, unlocked rAF off). **No desktop or
+Android measurements yet.**
 
-## Safari's unlocked rAF setting
+## Decision so far
 
-Safari's experimental "unlocked requestAnimationFrame" feature removes the
-default 60 fps cap on animation frames.
+- **Master clock: audio mode.** The audio ring sets the game's speed from the device
+  clock. Under Low Power Mode (LPM) it was the only pacing with no underruns: 0 to 1
+  in 20 s, against 19 to 31 for auto and timer drivers.
+- **Presenter: the page, by default.** The worker presenter draws about 60 fps on the
+  iPhone, but 7.7% of its gaps are 33 ms (judder). The page presenter had 0 to 0.8%
+  of gaps off the median in every run, LPM on or off.
+- **Adaptive presenter: removed.** Under LPM in auto mode it switched to the worker
+  and had 31 underruns. The page presenter had 19 in the same setting.
+- **Default pacing: still `auto`.** Audio mode is the recommended default, but it
+  waits for the hybrid test below.
 
-- **iPad Pro (all results in this doc): setting off.** Page rAF was capped at
-  60 fps, so the 60 Hz figures are the cap, not the display's own rate.
-- **iPhone: setting on.** The first iPhone runs will be the first with frames
-  above 60 Hz. Record the state in the reports (`unlockedRaf`), which the page
-  cannot detect.
+## Code as it stands
 
-## Timers, Low Power Mode off
+- Pacing modes: `auto` (page ticks, timer when the page's frames run slow) and
+  `audio`. Frame, wall-clock and timer modes were removed.
+- Presenter: `page` (default) or `worker`, set from the lab or the debug view.
+- Lock: the pacer also locks to 30 Hz ticks, at two game frames a tick (0.5 ticks per
+  frame). It engages only when the ticks are 33.3 ms apart. The 30 ms timer grid under
+  Low Power Mode does not lock, so with the timer fallback on nothing changes. Checked
+  with synthetic ticks: 33.3 ms locks, 30 ms and 41.7 ms do not, 16.7 ms locks at 1.
+- Lab: three trials, `audio · 768 · 4 ms`, the same with the worker presenting, and
+  `auto · page frames` as the reference. Each trial stamps its own Low Power Mode and
+  unlocked-rAF settings.
+- Debug view: pacing, rate control, video delay (one extra frame of picture delay,
+  to compare with the sound), and the lab.
+- Tools: `web/public/cadence.html` flips the screen on a known schedule, and
+  `web/scripts/screen-holds.mjs` measures the holds in a screen recording
+  (`--levels` for black-and-white flips).
 
-| Request | Page | Worker |
-|---|---|---|
-| `setTimeout` 0 / 4 (chained) | 8 ms | 5 ms |
-| `setTimeout` 16 (chained) | 20 ms | 19 ms |
-| `setInterval` 4 | 8 ms | 5 ms |
-| `setInterval` 8 | 12 ms | 10 ms |
-| `setInterval` 16 | 20 ms | 20 ms |
-| `Atomics.wait` 4 ms (worker only) | — | 5 ms |
+## Evidence, iPhone lab runs (20 s trials, evenness metrics)
 
-- The page clamps its timers to about 8 ms, even for 0 or 4 ms requests.
-- Worker timers run about 3 ms finer than page timers at 4 ms.
-- Worker timers stay on their schedule while the page's main thread is busy for
-  30 ms in every 100 (p99 5.3 ms). Page timers do not (p95 30 ms).
+"Uneven" is the share of presented gaps more than 25% from the median.
 
-## Timers, Low Power Mode on
+| Trial | LPM | Presenter | Underruns | Presented p50 / p95 / max (ms) | Uneven |
+|---|---|---|---|---|---|
+| audio 768, 4 ms | off | page | 7 (895 silent) | 16.7 / 18.5 / 27.7 | 0.8% |
+| audio 768, 4 ms | off | worker | 0 | 15.4 / 30.7 / 33.0 | 7.8% |
+| auto, page frames | off | page | 0 | 16.7 / 17.7 / 21.8 | 0.2% |
+| audio 768, 4 ms | on | page | 1 | 29.9 / 32.4 / 33.6 | 0% |
+| audio 768, 4 ms | on | worker | 0 | 15.5 / 30.9 / 33.8 | 7.7% |
+| auto, page frames | on | page | 19 | 29.9 / 32.1 / 35.1 | 0.1% |
+| auto, adaptive (removed) | on | worker | 31 | 31.8 / 34.5 / 35.5 | 13.6% |
 
-| Request | Page | Worker |
-|---|---|---|
-| `setTimeout` 0 / 4 / 16 | 30 ms | 5 / 5 / 20 ms |
-| `setInterval` 4 / 8 / 16 | 30 ms | 5 / 10 / 20 ms |
+- The 7 underruns in the first LPM-off trial are unexplained. 895 silent frames is
+  about 7 × 128, so they may be one stall.
+- Under LPM the page's draws follow the 4 ms timer's 30 ms grid, not animation frames.
+- The lab's on-screen series cannot judge LPM: the page samples at about 24 Hz.
 
-- **Every page timer is held to a 30 ms grid.** Requests of 0, 4 or 16 ms all
-  arrive at 30 ms.
-- **Worker timers do not change.** The worker's audio timer is unaffected.
-- Under the page's 30 ms grid, a 100 ms request arrives at 120 ms (the suite's
-  own audio sampling loop shows this).
+## Evidence, screen recordings (iPhone, 60 fps capture)
 
-## Animation frames
+Brightness-based hold analysis of the recordings. Mode and LPM state come from the
+page label and the battery icon (yellow in LPM).
 
-| | LPM off | LPM on |
-|---|---|---|
-| Page `requestAnimationFrame` | 16.7 ms (60 Hz) | 33.3 ms (30 Hz) |
-| Worker `requestAnimationFrame` | 18.7 ms (≈53 Hz, range 15–19) | 18.7 ms |
-| Page rAF, main thread busy | p95 43 ms | p95 58 ms |
+- **Recorder check:** `flip2` (2 Hz) gives 500 ms holds, and `flip10` (10 Hz) gives
+  100 ms holds, both with 0% uneven. The recorder resolves slow flips.
+- **Page frames under LPM** (`raf`, 30 Hz): 90% of holds are two refreshes, 10% uneven.
+- **Worker** (about 53 Hz): 91% one-refresh holds, 9% uneven. This is the beat judder
+  from 53 Hz on a 60 Hz screen.
+- **Timer grid under LPM** (`timer4`, a fresh page): the page reported 30.0 ms gaps,
+  and 73% of on-screen holds were two refreshes, 27% uneven. About 10% of holds were
+  four refreshes, which look like a missed draw. About 26 picture changes were seen
+  a second, against about 33 draws, so some draws may be missed by the recorder.
+  The page-frame comparison lost changes too, so this comparison is provisional.
+- **Unexplained:** an 8 ms `timer4` gap in an LPM-on video (12:09). The battery icon
+  was yellow, which points to LPM on, but the timer ran at 8 ms, not 30 ms. It may be
+  the page's state, or LPM may not have applied when that page loaded.
 
-- **Page frames are capped at 30 Hz under Low Power Mode.** So the picture shows
-  30 fps while the game runs at 60.
-- **Worker frames are not capped by Low Power Mode**, but they are not vsync
-  aligned: about 53 Hz, with 15–19 ms gaps. Whether they can be shown without
-  judder is untested.
-- The iPad's page rAF ran at 60 Hz, not 120 Hz. The iPhone's may differ.
+## Low Power Mode rate drop (observed, iPhone, 2026-10-18)
 
-## Messaging
+- With Low Power Mode on, page frames start at 30 Hz, then drop to 24 Hz (40 ms gaps)
+  after a while. The first drop took about 400 frames, and later drops about 40.
+- A pinch or other touch restores 30 Hz. Screen recording also holds 30 Hz, so the
+  24 Hz state cannot be filmed on the iPhone.
+- The lab trial that read 41.7 ms ran with no touches, so it was in the 24 Hz state.
+- Likely Safari throttling of animation frames after a period without input. Not
+  confirmed from documentation.
+- To check: the debug view's "page … Hz" reading during play with the touch controls,
+  and again left untouched for 60 s.
 
-- `postMessage` and `MessageChannel` round trips take about 0.1 ms median (page
-  to worker, and back). The worst case seen is about 6 ms, once per 300.
-- `performance.now()` resolves to 20 µs on both page and worker.
-- `requestIdleCallback` is not available on the iPad's Safari (page or worker).
+## Platforms
 
-## Audio clock (`AudioContext.getOutputTimestamp`)
+- **iPhone:** audio mode with the page presenter is the best supported choice, with
+  and without LPM. Latency is not measured (output latency 12.4 to 15.3 ms).
+- **iPad:** page frames are capped at 60 fps (unlocked rAF off). Audio mode has not
+  been run on it.
+- **Desktop and Android:** no measurements. The literature suggests audio-driven
+  timing with dynamic rate control (RetroArch's approach), and that a 144 Hz display
+  without VRR gives 2-and-3-refresh holds for 60 fps content. Neither is tested here.
 
-- Context rate 48 kHz (not 44.1). Base latency 2.7 ms, output latency 5.5 ms.
-- Device clock drift measured +4 to +9 ppm; timestamps and `currentTime` within
-  ±20 ppm of the page clock, with and without Low Power Mode.
-- The earlier −106,800 ppm reading was a bug in our first/last-sample drift
-  calculation, not a device behaviour. A least-squares fit and a plausibility
-  check replaced it.
-- **Still open:** some lab trials show no drift value ("—") even though the
-  timestamp check passes. The lab report does not yet include the raw
-  timestamps, so the cause is not known.
+## Open questions and next tests
 
-## Corrections to earlier readings
+1. **Recorder check at 30 Hz without LPM: done.** `raf2` (page frames every second
+   frame, unlocked rAF off, LPM off, 15 s recording): 99% of holds were two refreshes,
+   0.7% uneven. The recorder is reliable at 30 Hz, so the LPM losses are real.
+2. **Hybrid test (built: lab trial `audio · 768 frames · page frames only`):** under LPM, audio mode with the page frames driving the ticks,
+   with the timer fallback off. Check underruns (the audio ring does not depend on
+   the ticks), and screen-record the result. If it stays at 0 to 1 underruns and the
+   screen shows 90% two-refresh holds, it becomes the default.
+3. **Timer grid replication:** repeat `timer4` on a fresh page with LPM on, to settle
+   the 8 ms result.
+4. **Latency:** the click-to-photon test (camera or screen recording) and the
+   iOS `baseLatency`, `outputLatency` and `expectedDisplayTime` readings.
+5. **Desktop and iPad:** the lab and the timer suite, at 60, 120 and 144 Hz.
+6. **Background recovery:** `resume()` after backgrounding (open iOS bugs).
+7. **Video frame callback path:** `cadence.html?mode=vfc` draws a canvas captured into a
+   playing video, and counts `requestVideoFrameCallback` calls. Untested on device. A gap
+   near 16.7 ms under Low Power Mode would be the first sign of a clock the cap does not
+   reach. Gaps near 33 or 42 ms mean the same cap applies.
+   **Result (user report, iPhone, LPM on):** autoplay is refused when the page loads with
+   Low Power Mode on, but a click starts playback. After that the callbacks lock to 30 Hz
+   and stay there. The video path is capped too. Gap figure not yet read from the label.
 
-- The lab's percentiles are **upper bin edges**. "p50 ≤8 ms" means 4–8 ms, not
-  8 ms. Earlier I read the bins as exact values, which overstated the coalescing.
-  The timer suite reports exact values.
-- Under Low Power Mode the display callback rate is 30 Hz, not 25 Hz.
+## Notes
 
-## What this means for the design
-
-1. **Audio production stays on a worker timer.** A 4 ms request arrives at about
-   5 ms, and the worker's timer ignores both the main-thread load and Low Power
-   Mode. Page timers are the wrong clock for audio.
-2. **The ring must cover the worker timer's worst gap.** Observed worst gaps
-   under Low Power Mode were 10–16 ms, so 768 frames (17 ms) is the minimum that
-   has been clean in tests. 512 frames is not safe.
-3. **The 30 fps picture cap is a page limit.** Only the page's frames and timers
-   are capped. Presenting from the worker is the one way to beat the cap, and it
-   must be tested for judder before we rely on it.
-4. **Don't pace the game from the page's timers under Low Power Mode.** Auto
-   mode still does, through the page's frames and timer. Its wall-clock path
-   survives, but its ticks arrive at 30 Hz.
-
-## iPhone (iOS 18.7, Safari 27.0.1, unlocked rAF on)
-
-Two timer suite runs and two audio lab runs (10 s trials), unlocked rAF on.
-
-**Timer suite, Low Power Mode off**
-- Page rAF 8.3 ms (120 Hz). Page timers still clamp to 8 ms (`setTimeout` 0 and 4,
-  `setInterval` 4), 12 ms (`setInterval` 8) and 20 ms (16 ms requests).
-- **Worker rAF is 18.8 ms (about 53 Hz), the same as the iPad.** Unlocked rAF
-  does not change the worker's frames.
-- Worker timers: 5 ms (4 ms requests), 10 ms (8 ms), 20 ms (16 ms). Unchanged
-  with a busy main thread.
-- Audio output latency 12.4 ms (the iPad's was 5.5 ms).
-
-**Timer suite, Low Power Mode on**
-- **Page rAF falls to 41.7 ms (about 24 Hz)**, with gaps up to 100 ms. Page
-  timers hold to a 30 ms grid, as on the iPad.
-- Worker rAF stays 18.8 ms, and worker timers stay unchanged.
-- Device clock drift +10 ppm, timestamp rate +17 ppm: plausible throughout.
-- So unlocked rAF lifts the page's frame rate only when Low Power Mode is off.
-
-**Audio lab, Low Power Mode off**
-- Display callbacks p50 8–12 ms. Frames are
-  presented at 60 Hz (p50 16–18 ms), with occasional two-vsync holds (p95 25–33 ms).
-- Worker audio timer: about 5 ms typical, worst gap about 12 ms.
-- Underruns: 768 frames 0; 1024 and 2048 frames 0; **512 frames 5** (640 silent
-  frames); 8 ms timer 180; 16 ms timer 1,095.
-- Device clock drift: −79 to +19 ppm, all plausible.
-
-**Audio lab, Low Power Mode on**
-- Page display callbacks fall to p50 40–50 ms, with gaps up to about 100 ms.
-  Presented frames run at 30 Hz (p50 25–33 ms).
-- **768 frames 0 underruns; 1024 and 2048 0; 512 frames 30 (3,828 silent
-  frames).** The 768 default holds under Low Power Mode on the iPhone too.
-- Page-driven auto mode: 13 underruns. Timer-driver mode: 4. Auto with the
-  worker presenting: 0.
-- **Worker presenting did not lift the 30 Hz cap** (presented p50 33 ms, the same
-  as the page). This conflicts with the timer suite, where the worker's rAF runs
-  at 53 Hz under Low Power Mode. Open question: the suite's worker has no canvas,
-  and the game's presenting worker does. Test a worker rAF that draws to an
-  OffscreenCanvas.
-- Device drift was unreadable in the first three trials. The page froze for up
-  to 8.6 s while the samples were taken, so the samples are unevenly spaced
-  (0.5 to 7.6 s apart), and the drift check correctly rejected them. The other
-  seven trials read −112 to +18 ppm.
-
-## Atomics.waitAsync and worker frames (iPhone, unlocked rAF on)
-
-**Worker frames are capped at about 53 Hz in both Low Power Mode states,** and
-drawing does not change that: plain worker rAF 18.8 ms, drawing to an
-OffscreenCanvas 18.8 ms, drawing to a transferred page canvas 17.9 ms (median).
-
-**`Atomics.waitAsync` escapes the Low Power Mode throttle:**
-
-| | LPM off | LPM on |
-|---|---|---|
-| Woken by a worker's notify (median) | 0.14 ms | 0.14 ms |
-| 4 ms timeout (median) | 4.6 ms | 4.6 ms |
-| Page `setTimeout` 4 ms (median) | 8 ms | 30 ms |
-
-So a page can wait on a worker signal, or wait out a short timeout, at accurate
-timing even when Low Power Mode holds its timers to 30 ms.
-
-**Worker presenting under Low Power Mode (lab, unlocked rAF on):**
-- Audio mode, worker presents: the worker was the presenter throughout. About
-  56 frames a second presented (p50 16 ms), with zero underruns and the ring
-  held at 768. About one in ten gaps was 33 ms, so some judder remains.
-- Auto mode, worker presents: only about 34 frames a second. Frames still wait
-  for the page's ticks, which Low Power Mode holds to about 30 Hz.
-- So worker presenting lifts the 30 Hz cap only when production runs on the
-  worker's own timer (audio mode). The earlier 30 Hz result from the worker
-  presenter cannot be explained from that report, because it did not record
-  which presenter ran.
-
-**Low Power Mode off, 20 s, worker presents (unlocked rAF on):**
-- Audio mode: 57 frames a second presented, zero underruns. About one frame in
-  twenty is held for 33 ms (judder). Worker frames at 53 Hz cannot show all 60
-  game frames, which explains some of the holds.
-- Auto mode: 60 frames a second, all at 18 ms (smooth), but 21 underruns
-  (1,462 silent frames) in 20 s. Production runs on the page's ticks, which
-  pass the underruns through.
-- Holds of 33 ms also appeared in audio mode with the page presenting, so the
-  presenter is not the only cause. Frames that complete just after their display
-  tick are held for a second tick.
-
-**Frame queue, Low Power Mode off, unlocked rAF on (120 Hz page frames), 20 s:**
-(The lab's "unlocked rAF" box was not ticked, so the report says `false`. The
-setting was on.)
-- Audio mode, page presenter: 60 frames a second, gaps 18 ms (median) and 20 ms
-  (95th percentile), worst 23 ms. The 33 ms holds seen before the queue are gone.
-- Audio mode, worker presenter: 60 frames a second, but about 3 gaps a second
-  are 33 ms (95th percentile 33 ms). The worker's frames don't line up with the
-  game's frames, so the worker presenter still holds.
-
-## Unknown, and needed from the iPhone
-
-- Does the iPhone clamp page and worker timers the same way? An iPhone may
-  differ in iOS version, power management, and display rate (ProMotion is 120 Hz
-  on recent Pro models).
-- Its page and worker rAF rates under Low Power Mode, and whether 120 Hz changes
-  the lock behaviour.
-- Its audio clock: the output latency and the drift (partly answered above).
-
-To collect them, run on the iPhone (the timer suite, then the audio lab):
-1. `npm run dev:https` on the Mac. Open `https://<mac-ip>:5173/timer-suite.html`
-   on the iPhone, on the same Wi-Fi, and accept the certificate.
-2. Run the timer suite with Low Power Mode off, then on. Copy each report.
-3. Load a game, open the lab, and run it with Low Power Mode off, then on.
-   Copy each report.
-
-The lab now has nine trials. Two of them present frames from the worker's own
-animation frames (`worker presents`), to test whether that beats the page's
-30 Hz cap under Low Power Mode. The report also carries the raw device timing
-rows (`device.samples`), which will show why some drift readings are "—".
-Headless Chrome runs the worker-presents trial at 60 Hz with no errors. Only a
-device run shows whether it helps.
+- The lab's percentiles are upper bin edges, not exact values.
+- The unlocked-rAF setting is WebKit's "Prefer Page Rendering Updates near 60fps"
+  flag. The page cannot read it; the lab report records it, and frame gaps show it
+  (8.3 ms on, 16.7 ms off at 60 Hz).
+- The Opus review of the iPhone runs (reasoning only) raised points still unverified:
+  WebKit may throttle canvas commits with rAF, and 895 silent frames may be one stall.

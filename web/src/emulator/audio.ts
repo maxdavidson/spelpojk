@@ -40,13 +40,13 @@ export type AudioState = AudioContextState | "none";
 /** What the device reports about its output, for the debug view. */
 export interface DeviceTiming {
   /** Base latency plus output latency, in milliseconds; null if the browser does not say. */
-  latencyMs: number | null;
+  readonly latencyMs: number | null;
   /** The device clock against the page clock, in parts per million; null until measured or when not believable. */
-  driftPpm: number | null;
+  readonly driftPpm: number | null;
   /** How fast the device's timestamps run against the page clock, in ppm; a check on the drift. */
-  timestampPpm: number | null;
+  readonly timestampPpm: number | null;
   /** The raw rows behind the drift: [page time, device timestamp, device sample time]. */
-  samples: Array<readonly [number, number, number]>;
+  readonly samples: Array<readonly [number, number, number]>;
 }
 
 /** A real device clock is within a few hundred ppm; more than this is a reading gone wrong. */

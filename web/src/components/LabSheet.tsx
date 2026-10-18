@@ -15,7 +15,7 @@ import {
 import type { PacingMode } from "../emulator/pacingModes";
 
 /** How long each trial measures, in seconds. */
-const DURATIONS = [10, 20, 30];
+const DURATIONS = [10, 20, 30, 60];
 
 export function LabSheet({
   api,
@@ -23,12 +23,12 @@ export function LabSheet({
   pacing,
   onClose,
 }: {
-  api: LabApi;
+  readonly api: LabApi;
   /** How the audio reaches the worker, for the report. */
-  route: string;
+  readonly route: string;
   /** The pacing mode to restore when the lab is done. */
-  pacing: PacingMode;
-  onClose: () => void;
+  readonly pacing: PacingMode;
+  readonly onClose: () => void;
 }) {
   const [running, setRunning] = useState(false);
   const [lowPower, setLowPower] = useState(false);
@@ -61,6 +61,7 @@ export function LabSheet({
           seconds,
           api,
           () => stopped.current,
+          { lowPowerMode: lowPower, unlockedRaf: unlocked },
         );
         if (result === null) {
           break;
@@ -69,8 +70,6 @@ export function LabSheet({
         setReport(
           buildReport(results.current, {
             route,
-            lowPowerMode: lowPower,
-            unlockedRaf: unlocked,
             seconds,
           }),
         );
@@ -82,7 +81,8 @@ export function LabSheet({
     // Put the game back as it was before the lab.
     api.setPacing(pacing);
     api.setTuning(LAB_DEFAULT_TARGET, LAB_DEFAULT_TIMER_MS);
-    api.setPresenter(false);
+    api.setPresenter("page");
+    api.setTimerFallback(true);
     setStatus(stopped.current ? "Stopped." : "Done. Copy the report below.");
     setRunning(false);
   }
@@ -95,6 +95,20 @@ export function LabSheet({
       reportText.current?.select();
       setStatus("Select the report and copy it.");
     }
+  }
+
+  // While a trial runs, the lab is a strip along the bottom, so the game shows behind it.
+  if (running) {
+    return (
+      <div className="overlay lab-running">
+        <div className="lab-bar">
+          <p className="status">{status}</p>
+          <button className="btn-row" onClick={() => (stopped.current = true)}>
+            Stop
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (

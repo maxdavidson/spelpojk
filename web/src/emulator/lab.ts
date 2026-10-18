@@ -7,22 +7,34 @@ import type { DebugStats } from "./debugStats";
 import type { Sample } from "./timeseries";
 import type { DeviceTiming } from "./audio";
 import { histogramDelta } from "./histogram";
-import { recentBuckets, type SeriesKey } from "./timeseries";
+import {
+  evenness,
+  recentBuckets,
+  recentValues,
+  type Evenness,
+  type SeriesKey,
+} from "./timeseries";
 import type { PacingMode } from "./pacingModes";
 
 /** One configuration to run. */
 export interface LabTrial {
-  name: string;
-  pacing: PacingMode;
+  readonly name: string;
+  readonly pacing: PacingMode;
   /** The fill the audio timer holds the ring at, in frames. */
-  audioTarget: number;
+  readonly audioTarget: number;
   /** The audio timer's period, in milliseconds. */
-  timerMs: number;
+  readonly timerMs: number;
   /** Who presents the frames; the page's display callbacks unless the trial says otherwise. */
   presenter?: "page" | "worker";
+  /** Whether the timer may take over the ticks when the page's frames run slow. On unless the trial says otherwise. */
+  timerFallback?: boolean;
 }
 
-/** The trials in the order they run. Each one changes one thing from the one before. */
+/**
+ * The trials in the order they run: the committed audio settings first, with each
+ * presenter, then auto as the reference. Earlier 512-frame and 8/16 ms timer trials
+ * were dropped: 768 frames at 4 ms is the committed setting.
+ */
 export const LAB_TRIALS: readonly LabTrial[] = [
   {
     name: "audio · 768 frames · 4 ms",
@@ -31,46 +43,11 @@ export const LAB_TRIALS: readonly LabTrial[] = [
     timerMs: 4,
   },
   {
-    name: "audio · 512 frames · 4 ms",
+    name: "audio · 768 frames · page frames only",
     pacing: "audio",
-    audioTarget: 512,
+    audioTarget: 768,
     timerMs: 4,
-  },
-  {
-    name: "audio · 1024 frames · 4 ms",
-    pacing: "audio",
-    audioTarget: 1024,
-    timerMs: 4,
-  },
-  {
-    name: "audio · 2048 frames · 4 ms",
-    pacing: "audio",
-    audioTarget: 2048,
-    timerMs: 4,
-  },
-  {
-    name: "audio · 512 frames · 8 ms",
-    pacing: "audio",
-    audioTarget: 512,
-    timerMs: 8,
-  },
-  {
-    name: "audio · 512 frames · 16 ms",
-    pacing: "audio",
-    audioTarget: 512,
-    timerMs: 16,
-  },
-  {
-    name: "auto · page frames, wall clock",
-    pacing: "auto",
-    audioTarget: 512,
-    timerMs: 4,
-  },
-  {
-    name: "timer driver · wall clock",
-    pacing: "timer",
-    audioTarget: 512,
-    timerMs: 4,
+    timerFallback: false,
   },
   {
     name: "audio · 768 frames · 4 ms · worker presents",
@@ -80,11 +57,10 @@ export const LAB_TRIALS: readonly LabTrial[] = [
     presenter: "worker",
   },
   {
-    name: "auto · worker presents",
+    name: "auto · page frames",
     pacing: "auto",
     audioTarget: 768,
     timerMs: 4,
-    presenter: "worker",
   },
 ];
 
@@ -100,7 +76,8 @@ const POLL_MS = 200;
 export interface LabApi {
   setPacing(mode: PacingMode): void;
   setTuning(audioTarget: number, timerMs: number): void;
-  setPresenter(fromWorker: boolean): void;
+  setPresenter(choice: "page" | "worker"): void;
+  setTimerFallback(on: boolean): void;
   /** The latest stats, or null before a game is running. */
   stats(): DebugStats | null;
   /** The emulated frame rate over the last few seconds. */
@@ -114,31 +91,52 @@ export interface LabApi {
 
 /** What one trial measured: counts over the trial, and histograms of its timing. */
 export interface TrialResult {
-  name: string;
-  pacing: PacingMode;
-  audioTarget: number;
-  timerMs: number;
-  seconds: number;
-  presenter: "page" | "worker";
+  readonly name: string;
+  readonly pacing: PacingMode;
+  readonly audioTarget: number;
+  readonly timerMs: number;
+  readonly seconds: number;
+  /** The settings the tester set for the trial. Stamped per trial, as results accumulate across runs. */
+  readonly lowPowerMode: boolean;
+  readonly unlockedRaf: boolean;
+  readonly presenter: "page" | "worker";
+  /** Whether the timer could take over the ticks, as the trial set it. */
+  readonly timerFallback: boolean;
   /** Who the worker reported presenting, at the end of the trial; "page" if it fell back. */
-  presenterActive: "page" | "worker";
-  sampleRate: number;
-  framesPerSecond: number;
-  underrunBlocks: number;
-  silentFrames: number;
-  overflowFrames: number;
-  stallEvents: number;
-  contextStateChanges: number;
+  readonly presenterActive: "page" | "worker";
+  readonly sampleRate: number;
+  readonly framesPerSecond: number;
+  readonly underrunBlocks: number;
+  readonly silentFrames: number;
+  readonly overflowFrames: number;
+  readonly stallEvents: number;
+  readonly contextStateChanges: number;
   /** The last `seconds` of each series, as [seconds before the end, largest value] per 100 ms. */
-  series: Record<SeriesKey, Array<[number, number]>>;
-  device: DeviceTiming | null;
-  hist: {
-    present: number[];
-    raf: number[];
-    timer: number[];
-    audioTimer: number[];
-    fill: number[];
+  readonly series: Readonly<
+    Record<SeriesKey, readonly (readonly [number, number])[]>
+  >;
+  /**
+   * How evenly the trial's pictures were spaced: `presented` is the gap between
+   * frames the worker or page drew; `onScreen` is how long each picture stayed up.
+   */
+  readonly evenness: {
+    readonly presented: Evenness | null;
+    readonly onScreen: Evenness | null;
   };
+  readonly device: DeviceTiming | null;
+  readonly hist: {
+    readonly present: readonly number[];
+    readonly raf: readonly number[];
+    readonly timer: readonly number[];
+    readonly audioTimer: readonly number[];
+    readonly fill: readonly number[];
+  };
+}
+
+/** The tester's settings for a run, recorded on each trial. */
+export interface Conditions {
+  readonly lowPowerMode: boolean;
+  readonly unlockedRaf: boolean;
 }
 
 interface Capture {
@@ -162,10 +160,12 @@ export async function runTrial(
   seconds: number,
   api: LabApi,
   cancelled: () => boolean,
+  conditions: Conditions,
 ): Promise<TrialResult | null> {
   api.setPacing(trial.pacing);
   api.setTuning(trial.audioTarget, trial.timerMs);
-  api.setPresenter((trial.presenter ?? "page") === "worker");
+  api.setPresenter(trial.presenter ?? "page");
+  api.setTimerFallback(trial.timerFallback ?? true);
   await sleep(WARMUP_MS);
   const before = capture(api);
   if (before === null) {
@@ -190,8 +190,11 @@ export async function runTrial(
     audioTarget: trial.audioTarget,
     timerMs: trial.timerMs,
     presenter: trial.presenter ?? "page",
+    timerFallback: trial.timerFallback ?? true,
     presenterActive: a.presenter,
     seconds,
+    lowPowerMode: conditions.lowPowerMode,
+    unlockedRaf: conditions.unlockedRaf,
     sampleRate: a.sampleRate,
     framesPerSecond: api.framesPerSecond(),
     underrunBlocks: Math.max(0, a.underrunBlocks - b.underrunBlocks),
@@ -205,6 +208,11 @@ export async function runTrial(
       timer: recentBuckets(api.history("timer"), seconds),
       audioTimer: recentBuckets(api.history("audioTimer"), seconds),
       fill: recentBuckets(api.history("fill"), seconds),
+      shown: recentBuckets(api.history("shown"), seconds),
+    },
+    evenness: {
+      presented: evenness(recentValues(api.history("present"), seconds)),
+      onScreen: evenness(recentValues(api.history("shown"), seconds)),
     },
     device: api.device(),
     hist: {
@@ -222,8 +230,6 @@ export function buildReport(
   trials: readonly TrialResult[],
   meta: {
     route: string;
-    lowPowerMode: boolean;
-    unlockedRaf: boolean;
     seconds: number;
   },
 ): string {
