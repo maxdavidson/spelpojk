@@ -6,8 +6,8 @@ A 77-second looping demo (48 bars of music), CGB only, in a 32 KB ROM.
 demo/build.sh        # needs RGBDS (brew install rgbds) and Python 3
 ```
 
-The build writes `roms-local/spelpojk-demo.gbc`, along with a `.sym` file for
-debuggers. `tools/gen.py` generates every asset at build time: tiles, maps,
+The build writes `demo/spelpojk-demo.gbc`, the committed ROM, and a `.sym` file
+for debuggers in `roms-local/`. `tools/gen.py` generates every asset at build time: tiles, maps,
 colour ramps, sine tables, the texts and the song. Nothing is drawn by hand
 except the 6x7 font.
 
