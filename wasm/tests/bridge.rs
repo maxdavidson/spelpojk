@@ -3,6 +3,7 @@
 #![cfg(target_arch = "wasm32")]
 
 use spelpojk_wasm::{Engine, inspect_rom};
+use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 /// dmg-acid2: a valid ROM with no battery, so its saves are empty.
@@ -10,9 +11,42 @@ const ROM: &[u8] = include_bytes!("../../core/tests/roms/dmg-acid2.gb");
 /// One frame of T-cycles.
 const FRAME_CYCLES: u32 = 154 * 456;
 
+/// The string property `key` of a thrown value.
+fn text(error: &JsValue, key: &str) -> String {
+  js_sys::Reflect::get(error, &key.into())
+    .unwrap()
+    .as_string()
+    .unwrap()
+}
+
 #[wasm_bindgen_test]
 fn rejects_bytes_that_are_not_a_rom() {
   assert!(Engine::new(&[0; 0x150]).is_err());
+}
+
+#[wasm_bindgen_test]
+fn a_bad_rom_throws_an_engine_error_with_a_code_and_a_stack() {
+  let error = JsValue::from(Engine::new(&[0; 0x150]).err().unwrap());
+  assert!(error.is_instance_of::<js_sys::Error>());
+  assert_eq!(text(&error, "name"), "EngineError");
+  assert_eq!(text(&error, "code"), "rom.bad-checksum");
+  assert_ne!(text(&error, "stack"), "");
+}
+
+#[wasm_bindgen_test]
+fn details_are_plain_properties() {
+  let error = JsValue::from(inspect_rom(&[0; 16]).err().unwrap());
+  assert_eq!(text(&error, "code"), "rom.too-short");
+  let details = js_sys::Reflect::get(&error, &"details".into()).unwrap();
+  let size = js_sys::Reflect::get(&details, &"size".into()).unwrap();
+  assert_eq!(size.as_f64(), Some(16.0));
+}
+
+#[wasm_bindgen_test]
+fn a_bad_state_throws_a_save_code() {
+  let mut engine = Engine::new(ROM).unwrap();
+  let error = JsValue::from(engine.load_state(&[0; 16]).err().unwrap());
+  assert_eq!(text(&error, "code"), "save.bad-magic");
 }
 
 #[wasm_bindgen_test]

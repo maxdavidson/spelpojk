@@ -38,8 +38,9 @@ mod test_support;
 mod tests;
 
 pub use cartridge::{
-  CartridgeError, CartridgeHeader, ColorGameBoy, Features, MapperState,
-  MapperType, RealTimeClock,
+  CartridgeError, CartridgeHeader, CartridgeTypeError, ColorGameBoy,
+  DestinationCodeError, Features, HeaderError, MapperError, MapperState,
+  MapperType, RamSizeError, RealTimeClock, RomSizeError, TitleError,
 };
 pub use cpu::CpuRegs;
 pub use engine::{Engine, EngineError, SaveState, SaveStateError, SystemMode};

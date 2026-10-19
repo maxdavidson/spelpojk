@@ -69,7 +69,7 @@ in `src/lib.rs`); the constructor is `new Engine(rom)`.
 
 | Method | Notes |
 |---|---|
-| `new(rom)` | Validates the header; throws an `Error` instead of panicking. |
+| `new(rom)` | Validates the header; throws an `EngineError` instead of panicking. |
 | `tickCycles`, `framesCompleted` | Running the machine. `tickCycles` returns the cycles run. |
 | `copyCompletedFrameBgr555(out)` | Copies the last complete frame into a `Uint16Array` (160x144). Returns 0 when `out` is too short. |
 | `setButtonMask(mask)` | Sets every button at once: bit `1 << button` is held while set. A button left out is released. The page sends its whole mask each change. |
@@ -84,3 +84,41 @@ The MBC3 real-time clock reads the browser's `Date.now()`, so RTC games
 keep real time without help from the page.
 
 Panics go to `console.error` (the panic hook is installed on instantiation).
+
+## Errors
+
+A failed call throws an `EngineError` (`src/js/errors.js`), which is an
+`Error` with two more fields:
+
+- `code`: a stable name to branch on. Codes do not change when the wording does.
+- `details`: the values the message is built from, such as `{ size: 16 }`.
+  Numbers are JS numbers, and names are strings.
+
+`message` and `stack` are as for any `Error`. The stack is taken where the
+bridge throws, so it points into the failed call.
+
+| Code | Thrown by | `details` |
+|---|---|---|
+| `rom.too-short` | `new`, `inspectRom`: under 0x150 bytes | `size` |
+| `rom.bad-checksum` | `new`, `inspectRom`: header checksum | |
+| `rom.size-mismatch` | `new`, `inspectRom`: file size vs header | `actual`, `expected`, `banks` |
+| `rom.unknown-rom-size` | header ROM-size byte | `byte` |
+| `rom.unknown-ram-size` | header RAM-size byte | `byte` |
+| `rom.unknown-cartridge-type` | header cartridge-type byte | `byte` |
+| `rom.unknown-destination` | header destination byte | `byte` |
+| `rom.unsupported-mapper` | `new`: a mapper the core does not implement | `mapper` |
+| `rom.invalid-title` | title is not UTF-8 (not reached through the API) | `validUpTo` |
+| `save.too-short` | `loadState`: shorter than the envelope | `len`, `needed` |
+| `save.bad-magic` | `loadState`: not a save state | `magic`, `expected` |
+| `save.unsupported-version` | `loadState`: written by another build | `found`, `expected` |
+| `save.length-mismatch` | `loadState`: length field vs buffer | `declared`, `len` |
+| `save.corrupt` | `loadState`: body does not decode | |
+| `save.trailing-bytes` | `loadState`: bytes after the body | `extra` |
+| `save.rom-mismatch` | `loadState`: taken from another ROM | `found`, `expected` |
+| `save.mapper-mismatch` | `loadState`: another mapper | |
+| `save.mode-mismatch` | `loadState`: another hardware mode | `found`, `expected` (`dmg` or `cgb`) |
+| `save.invalid-field` | `loadState`: a field holds an impossible value | `field` |
+| `save.encode-failed` | `saveState`: the state cannot be encoded | |
+| `save.too-large` | `saveState`: body exceeds the envelope's length field | `len` |
+
+The mapping is in `src/error.rs`, one `From` impl per core error type.

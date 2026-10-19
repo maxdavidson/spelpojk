@@ -2,9 +2,9 @@
 //!
 //! Design notes for the JS side:
 //! - The core is panic-free across this API: construction validates the
-//!   ROM header and throws an `Error` (carrying the core's
-//!   [`spelpojk::EngineError`] message) instead of panicking. A panic that
-//!   does happen is logged to `console.error` (see [`start`]).
+//!   ROM header and throws an `EngineError` (an `Error` with a stable `code`,
+//!   see `error.rs`) instead of panicking. A panic that does happen is logged
+//!   to `console.error` (see [`start`]).
 //! - Video is BGR555 words. [`Engine::copy_completed_frame_bgr555`] copies the
 //!   frame into a `Uint16Array`; wasm-bindgen copies that array into wasm
 //!   memory and back on each call.
@@ -24,6 +24,10 @@ use spelpojk::{
   Button as CoreButton, CartridgeHeader, ColorGameBoy, Features, MapperType,
 };
 use wasm_bindgen::prelude::*;
+
+mod error;
+
+use error::BridgeError;
 
 /// A Game Boy button. Its value, counted from `Right` = 0 in declaration order,
 /// is the bit a button mask uses for it, so the page sets bit `button` to hold
@@ -109,12 +113,11 @@ impl Engine {
   ///
   /// # Errors
   ///
-  /// Throws an `Error` carrying the core's [`spelpojk::EngineError`] message
-  /// when the ROM is not a bootable Game Boy image.
+  /// Throws an `EngineError` with a `rom.*` code when the ROM is not a bootable
+  /// Game Boy image.
   #[wasm_bindgen(constructor)]
-  pub fn new(rom: &[u8]) -> Result<Engine, JsError> {
-    let mut inner = spelpojk::Engine::new(rom.to_vec())
-      .map_err(|e| JsError::new(&e.to_string()))?;
+  pub fn new(rom: &[u8]) -> Result<Engine, BridgeError> {
+    let mut inner = spelpojk::Engine::new(rom.to_vec())?;
     inner.set_clock(Box::new(JsClock));
     Ok(Self { inner })
   }
@@ -279,15 +282,12 @@ impl Engine {
   ///
   /// # Errors
   ///
-  /// Throws an `Error` when the state cannot be encoded.
+  /// Throws an `EngineError` with a `save.*` code when the state cannot be
+  /// encoded.
   #[wasm_bindgen(js_name = saveState)]
-  pub fn save_state(&self) -> Result<Box<[u8]>, JsError> {
+  pub fn save_state(&self) -> Result<Box<[u8]>, BridgeError> {
     let mut out = Vec::new();
-    self
-      .inner
-      .save_state()
-      .save_into(&mut out)
-      .map_err(|e| JsError::new(&e.to_string()))?;
+    self.inner.save_state().save_into(&mut out)?;
     Ok(out.into_boxed_slice())
   }
 
@@ -295,16 +295,13 @@ impl Engine {
   ///
   /// # Errors
   ///
-  /// Throws an `Error` when the bytes are not a save state, were written by an
-  /// incompatible build, or were taken from another game.
+  /// Throws an `EngineError` with a `save.*` code when the bytes are not a save
+  /// state, were written by an incompatible build, or were taken from another
+  /// game.
   #[wasm_bindgen(js_name = loadState)]
-  pub fn load_state(&mut self, data: &[u8]) -> Result<(), JsError> {
-    let state = spelpojk::SaveState::load_from_bytes(data)
-      .map_err(|e| JsError::new(&e.to_string()))?;
-    self
-      .inner
-      .load_state(state)
-      .map_err(|e| JsError::new(&e.to_string()))
+  pub fn load_state(&mut self, data: &[u8]) -> Result<(), BridgeError> {
+    let state = spelpojk::SaveState::load_from_bytes(data)?;
+    self.inner.load_state(state).map_err(BridgeError::from)
   }
 }
 
@@ -375,19 +372,15 @@ impl CartridgeInfo {
 ///
 /// # Errors
 ///
-/// Throws an `Error` when the bytes are not a ROM the engine would boot: too
-/// short, a bad header checksum, or a size that does not match the header.
+/// Throws an `EngineError` with a `rom.*` code when the bytes are not a ROM the
+/// engine would boot: too short, a bad header checksum, or a size that does not
+/// match the header.
 #[wasm_bindgen(js_name = inspectRom)]
-pub fn inspect_rom(rom: &[u8]) -> Result<CartridgeInfo, JsError> {
+pub fn inspect_rom(rom: &[u8]) -> Result<CartridgeInfo, BridgeError> {
   const RAM_BANK_SIZE: u32 = 8 * 1024;
-  let header =
-    CartridgeHeader::new(rom).map_err(|e| JsError::new(&e.to_string()))?;
-  let (mapper, features) = header
-    .cartridge_type()
-    .map_err(|e| JsError::new(&e.to_string()))?;
-  let ram_banks = header
-    .ram_banks()
-    .map_err(|e| JsError::new(&e.to_string()))?;
+  let header = CartridgeHeader::new(rom)?;
+  let (mapper, features) = header.cartridge_type()?;
+  let ram_banks = header.ram_banks()?;
   let color = match header.cgb() {
     ColorGameBoy::NotSupported => "dmg",
     ColorGameBoy::Supported => "cgb",
