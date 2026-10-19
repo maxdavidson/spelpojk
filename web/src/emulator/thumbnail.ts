@@ -1,18 +1,17 @@
 /**
  * A small picture of a frame, for the save-state list.
  *
- * The frame is the core's BGR555 words. Each 5-bit channel widens to 8 bits the
- * same way the WebGL shader does it, so the thumbnail matches the screen.
+ * The frame is the core's BGR555 words, and each one takes the same colour the
+ * WebGL shader gives it (see `colour.ts`), so the thumbnail matches the screen.
  */
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
-
-/** A 5-bit channel as 8 bits: 31 maps to 255. */
-function widen(value: number): number {
-  return (value << 3) | (value >> 2);
-}
+import { screenColour } from "./colour";
 
 /** Encode a frame as a PNG. The picture is pixel art, so PNG loses nothing. */
-export function frameThumbnail(frame: Uint16Array): Promise<Blob> {
+export function frameThumbnail(
+  frame: Uint16Array,
+  accurate: boolean,
+): Promise<Blob> {
   const canvas = document.createElement("canvas");
   canvas.width = SCREEN_WIDTH;
   canvas.height = SCREEN_HEIGHT;
@@ -23,11 +22,11 @@ export function frameThumbnail(frame: Uint16Array): Promise<Blob> {
   const image = context.createImageData(SCREEN_WIDTH, SCREEN_HEIGHT);
   const data = image.data;
   for (let i = 0; i < frame.length; i += 1) {
-    const pixel = frame[i] ?? 0;
+    const [r, g, b] = screenColour(frame[i] ?? 0, accurate);
     const at = i * 4;
-    data[at] = widen(pixel & 31);
-    data[at + 1] = widen((pixel >> 5) & 31);
-    data[at + 2] = widen((pixel >> 10) & 31);
+    data[at] = r;
+    data[at + 1] = g;
+    data[at + 2] = b;
     data[at + 3] = 255;
   }
   context.putImageData(image, 0, 0);

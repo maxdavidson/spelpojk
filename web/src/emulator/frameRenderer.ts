@@ -5,8 +5,9 @@
  * A 2D canvas would need a per-pixel conversion on the CPU and a fresh
  * `ImageData` handed to `putImageData` every frame, which Safari copies on the
  * main thread. Instead, the raw 16-bit BGR555 frame is uploaded unchanged into
- * an integer texture, and a fragment shader does the colour widening and the
- * nearest-neighbour sampling. Each frame is one texture upload and two draws.
+ * an integer texture, and a fragment shader looks each colour up in a table (see
+ * `colour.ts`) and does the nearest-neighbour sampling. Each frame is one texture
+ * upload and two draws.
  *
  * The optional frame blend mixes the frames of the last few emulated frames,
  * weighted, in linear light, to imitate the slow response of the Game Boy's LCD.
@@ -25,6 +26,7 @@
  * blocks, and the samplers are sampler objects.
  */
 import { BLEND_HISTORY } from "./blend";
+import { COLOUR_TABLE_HEIGHT, COLOUR_TABLE_WIDTH, colourTable } from "./colour";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
 
 /** The blend's uniform block holds the weights four to a vec4, so this many vec4s. */
@@ -67,6 +69,8 @@ precision highp float;
 precision highp int;
 precision highp usampler2DArray;
 uniform usampler2DArray u_history;
+// The sRGB colour of every BGR555 word: word w is at column w & 255, row w >> 8.
+uniform sampler2D u_colours;
 layout(std140) uniform Blend {
   // The weight of each frame, index 0 the newest, four to a vec4. Normalised on the
   // CPU, and zero beyond the frames there are.
@@ -78,13 +82,10 @@ in vec2 v_uv;
 out vec4 o_color;
 ${SRGB_FUNCTIONS}
 
-// One BGR555 pixel of one layer as an sRGB colour. Each 5-bit channel is widened
-// to 8 bits: (v << 3) | (v >> 2), so 31 -> 255.
+// One BGR555 pixel of one layer as an sRGB colour, looked up in the colour table.
 vec3 colour(ivec2 texel, int layer) {
   uint pixel = texelFetch(u_history, ivec3(texel, layer), 0).r;
-  // BGR555: red in bits 0-4, green in 5-9, blue in 10-14.
-  vec3 level = vec3(uvec3(pixel, pixel >> 5u, pixel >> 10u) & 31u);
-  return (level * 8.0 + floor(level / 4.0)) / 255.0;
+  return texelFetch(u_colours, ivec2(pixel & 255u, pixel >> 8u), 0).rgb;
 }
 
 void main() {
@@ -249,6 +250,10 @@ export class FrameRenderer {
   /** The blended picture at the screen's size, and the framebuffer that draws it. */
   #picture: WebGLTexture | null = null;
   #framebuffer: WebGLFramebuffer | null = null;
+  /** The colour table, one texel per BGR555 word (see `colour.ts`). */
+  #colours: WebGLTexture | null = null;
+  /** Whether the colours are the accurate ones, or plainly widened. */
+  #accurate = false;
   #blendBlock: WebGLBuffer | null = null;
   #gridBlock: WebGLBuffer | null = null;
   /**
@@ -294,6 +299,19 @@ export class FrameRenderer {
   setGrid(gap: number, level: number): void {
     this.#gap = gap;
     this.#level = level;
+    this.#paint();
+  }
+
+  /**
+   * Show the colours as SameBoy's Modern - Accurate mode does, for a Game Boy Color
+   * game, or plainly widened, as the original Game Boy's greys are. See `colour.ts`.
+   */
+  setColourCorrection(accurate: boolean): void {
+    if (accurate === this.#accurate) {
+      return;
+    }
+    this.#accurate = accurate;
+    this.#uploadColours();
     this.#paint();
   }
 
@@ -353,6 +371,7 @@ export class FrameRenderer {
     const framebuffer = this.#framebuffer;
     const blendBlock = this.#blendBlock;
     const gridBlock = this.#gridBlock;
+    const colours = this.#colours;
     if (
       !gl ||
       gl.isContextLost() ||
@@ -361,7 +380,8 @@ export class FrameRenderer {
       !picture ||
       !framebuffer ||
       !blendBlock ||
-      !gridBlock
+      !gridBlock ||
+      !colours
     ) {
       return;
     }
@@ -389,6 +409,8 @@ export class FrameRenderer {
     gl.useProgram(this.#program);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, colours);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // Pass 2: show the picture on the canvas, at the canvas's size, with the grid.
@@ -443,6 +465,7 @@ export class FrameRenderer {
     if (gl) {
       gl.deleteTexture(this.#texture);
       gl.deleteTexture(this.#picture);
+      gl.deleteTexture(this.#colours);
       gl.deleteFramebuffer(this.#framebuffer);
       gl.deleteBuffer(this.#blendBlock);
       gl.deleteBuffer(this.#gridBlock);
@@ -458,6 +481,7 @@ export class FrameRenderer {
     this.#sampler = null;
     this.#texture = null;
     this.#picture = null;
+    this.#colours = null;
     this.#framebuffer = null;
     this.#blendBlock = null;
     this.#gridBlock = null;
@@ -482,6 +506,7 @@ export class FrameRenderer {
     const blend = link(gl, BLEND_SOURCE);
     gl.useProgram(blend);
     gl.uniform1i(gl.getUniformLocation(blend, "u_history"), 0);
+    gl.uniform1i(gl.getUniformLocation(blend, "u_colours"), 2);
     gl.uniformBlockBinding(
       blend,
       gl.getUniformBlockIndex(blend, "Blend"),
@@ -513,6 +538,7 @@ export class FrameRenderer {
     gl.samplerParameteri(this.#sampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.bindSampler(0, this.#sampler);
     gl.bindSampler(1, this.#sampler);
+    gl.bindSampler(2, this.#sampler);
 
     this.#blendBlock = this.#block(gl, BLEND_POINT, BLEND_BYTES);
     this.#gridBlock = this.#block(gl, GRID_POINT, this.#gridData.byteLength);
@@ -531,6 +557,18 @@ export class FrameRenderer {
       BLEND_HISTORY,
     );
     this.#texture = texture;
+
+    const colours = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, colours);
+    gl.texStorage2D(
+      gl.TEXTURE_2D,
+      1,
+      gl.RGBA8,
+      COLOUR_TABLE_WIDTH,
+      COLOUR_TABLE_HEIGHT,
+    );
+    this.#colours = colours;
+    this.#uploadColours();
 
     // The blended picture, in sRGB and eight bits a channel, as the canvas takes
     // it: the same bytes a direct draw would have given it.
@@ -556,6 +594,28 @@ export class FrameRenderer {
     this.#framebuffer = framebuffer;
 
     this.#frames = 0;
+  }
+
+  /** Upload the colour table for the correction the renderer is set to. */
+  #uploadColours(): void {
+    const gl = this.#gl;
+    const colours = this.#colours;
+    if (!gl || !colours) {
+      return;
+    }
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, colours);
+    gl.texSubImage2D(
+      gl.TEXTURE_2D,
+      0,
+      0,
+      0,
+      COLOUR_TABLE_WIDTH,
+      COLOUR_TABLE_HEIGHT,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      colourTable(this.#accurate),
+    );
   }
 
   /** A uniform block's buffer, sized for the block and bound to its point. */

@@ -71,6 +71,8 @@ export type WorkerMessage =
       battery: Uint8Array;
       state: Uint8Array;
       frame: Uint16Array;
+      /** Whether the picture is in SameBoy's accurate colours, or plainly widened. */
+      accurate: boolean;
     }
   | { type: "restored"; id: number }
   /** A reply to a request (`id` set), or a failure with no request behind it. */

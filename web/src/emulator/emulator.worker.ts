@@ -10,7 +10,7 @@
  * are presented once per tick. The page's animation frames send the ticks, since
  * a dedicated worker's own frames ran slow on iOS.
  */
-import initWasm, { Engine } from "spelpojk-wasm";
+import initWasm, { Engine, inspectRom } from "spelpojk-wasm";
 import { AudioRing } from "../audio/ring";
 import {
   AUDIO_FILL_TARGET_FRAMES,
@@ -82,6 +82,8 @@ let blendWeights: number[] = [1];
 /** The pixel grid's gap and light, kept for a renderer made later. */
 let gridGap = 0;
 let gridLevel = 1;
+/** Whether the picture is in SameBoy's accurate colours: the game is for a Game Boy Color. */
+let accurateColours = false;
 let ring: AudioRing | null = null;
 let port: MessagePort | null = null;
 /** No worklet on the page: samples are posted to it instead. */
@@ -814,6 +816,11 @@ function setMask(mask: ButtonMask): void {
 function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   pause();
   const next = new Engine(rom);
+  // SameBoy corrects only Game Boy Color palettes; the original's greys stay plain.
+  const info = inspectRom(rom);
+  accurateColours = info.color !== "dmg";
+  info.free();
+  renderer?.setColourCorrection(accurateColours);
   if (battery) {
     next.loadBattery(battery);
   }
@@ -864,11 +871,10 @@ function snapshot(id: number): void {
   const battery = engine.saveBattery();
   const state = engine.saveState();
   const frame = pixels.slice();
-  post({ type: "snapshot", id, battery, state, frame }, [
-    battery.buffer,
-    state.buffer,
-    frame.buffer,
-  ]);
+  post(
+    { type: "snapshot", id, battery, state, frame, accurate: accurateColours },
+    [battery.buffer, state.buffer, frame.buffer],
+  );
 }
 
 function init(
@@ -880,6 +886,7 @@ function init(
   renderer = new FrameRenderer(canvas);
   renderer.setBlend(blendWeights);
   renderer.setGrid(gridGap, gridLevel);
+  renderer.setColourCorrection(accurateColours);
   if (audio.kind === "sab") {
     ring = new AudioRing(audio.ring);
   } else if (audio.kind === "port") {

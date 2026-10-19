@@ -32,6 +32,8 @@ export interface Snapshot {
   state: Uint8Array;
   /** The last completed picture, as BGR555 words. */
   frame: Uint16Array;
+  /** Whether the picture is in SameBoy's accurate colours, or plainly widened. */
+  accurate: boolean;
 }
 
 /** What the page does with messages from the worker. */
@@ -162,7 +164,12 @@ export class Emulator {
     if (reply.type !== "snapshot") {
       throw new Error("the emulator sent an unexpected reply");
     }
-    return { battery: reply.battery, state: reply.state, frame: reply.frame };
+    return {
+      battery: reply.battery,
+      state: reply.state,
+      frame: reply.frame,
+      accurate: reply.accurate,
+    };
   }
 
   /** Resume the loaded game from a save state. It stays paused until `start`. */

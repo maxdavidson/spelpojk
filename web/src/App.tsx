@@ -244,7 +244,7 @@ export function App() {
     }
     try {
       const snap = await host.snapshot();
-      const thumb = await frameThumbnail(snap.frame);
+      const thumb = await frameThumbnail(snap.frame, snap.accurate);
       await saveProgress(key, snap.battery, { state: snap.state, thumb });
     } catch (cause) {
       setError(`Could not save your progress: ${errorText(cause)}`);
