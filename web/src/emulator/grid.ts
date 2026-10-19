@@ -1,7 +1,8 @@
 /**
- * The pixel grid: the dark gap between a Game Boy's pixels. The renderer draws it
- * on a canvas with more pixels than the screen, so the gaps stay sharp at any
- * size. Off is the plain picture, at the screen's own size.
+ * The pixel grid: the dark edges between a Game Boy's pixels, with a faint shadow,
+ * as SameBoy's LCD filter draws them. The colours are kept. The renderer
+ * draws it on a canvas with more pixels than the screen, so the edges keep their
+ * width at any size. Off is the plain picture, at the screen's own size.
  */
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
 
@@ -17,7 +18,8 @@ export interface GridMode {
 /** The modes, in the order the pause sheet cycles through them. */
 export const GRID_MODES: readonly GridMode[] = [
   { label: "off", gap: 0, level: 1 },
-  { label: "on", gap: 0.2, level: 0.55 },
+  // SameBoy's LCD filter: the outer sixth of each edge darkens to three quarters.
+  { label: "on", gap: 1 / 3, level: 0.75 },
 ];
 
 /** The widest canvas the grid is drawn on, in device pixels. */
