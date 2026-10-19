@@ -267,7 +267,7 @@ impl Memory {
     // request for bank 1 — bank-1 attribute data, say — silently lands
     // on bank 0's bytes instead of failing loudly.
     let bank = usize::from(bank & 0x01) & self.cgb_bank_mask();
-    self.vram[bank][offset]
+    self.vram[bank][offset & 0x1FFF]
   }
 
   /// OAM entry `i` (0-39) as `(y, x, tile, attributes)`.
@@ -746,7 +746,7 @@ impl Memory {
   /// modelled as bank 1.
   fn wram_index(&self) -> usize {
     if self.mode == SystemMode::Cgb && self.svbk != 0 {
-      usize::from(self.svbk)
+      usize::from(self.svbk & 0x07)
     } else {
       1
     }

@@ -20,6 +20,8 @@ pub struct Mbc1 {
   /// An MBC1M multicart: BANK2 is wired one bit lower, and BANK1's bit 4
   /// is not connected, so each 256 KiB game sees banks $00-$0F.
   multicart: bool,
+  /// `bank_mask` of the ROM this mapper was built from (see `new`).
+  bank_mask: u32,
 }
 
 impl Mbc1 {
@@ -33,6 +35,7 @@ impl Mbc1 {
       && rom.get(second + LOGO.start..second + LOGO.end) == rom.get(LOGO);
     Self {
       multicart,
+      bank_mask: Self::bank_mask(rom),
       ..Self::default()
     }
   }
@@ -108,7 +111,7 @@ impl Mapper for Mbc1 {
     // MBC1 memory map (16 KiB banks):
     //   0x0000-0x3FFF -> lower bank (fixed 0, or bank2 << 5 in RAM mode)
     //   0x4000-0x7FFF -> upper bank (switchable)
-    let mask = Self::bank_mask(rom);
+    let mask = self.bank_mask;
     let index = if addr < 0x4000 {
       ((self.lower_bank() & mask) << 14) + addr
     } else {
@@ -224,7 +227,7 @@ mod tests {
   #[test]
   fn lower_window_is_always_bank0() {
     let rom = test_rom();
-    let m = Mbc1::default();
+    let m = Mbc1::new(&rom);
     for addr in [0x0000u16, 0x0100, 0x0430, 0x1234, 0x3FFF] {
       assert_eq!(
         m.read_rom(&rom, addr),
@@ -237,7 +240,7 @@ mod tests {
   #[test]
   fn upper_window_follows_selected_bank() {
     let rom = test_rom();
-    let mut m = Mbc1::default();
+    let mut m = Mbc1::new(&rom);
     m.write_rom(0x2000, 0x01); // select bank 1
     for addr in [0x4000u16, 0x4220, 0x7FFE, 0x7FFF] {
       let file = (1u32 << 14) + u32::from(addr - 0x4000);
@@ -253,7 +256,7 @@ mod tests {
   fn writing_zero_selects_bank1() {
     // MBC1 quirk: bank 0 is unreachable via the low-bits register alone.
     let rom = test_rom();
-    let mut m = Mbc1::default();
+    let mut m = Mbc1::new(&rom);
     m.write_rom(0x2000, 0x00);
     assert_eq!(
       m.read_rom(&rom, 0x4000),
@@ -271,7 +274,7 @@ mod tests {
     let rom: Vec<u8> = (0..0x88000u32)
       .map(|i| (i.wrapping_mul(7) >> 3) as u8)
       .collect();
-    let mut m = Mbc1::default();
+    let mut m = Mbc1::new(&rom);
     m.write_rom(0x4000, 0x01); // high = 1 (ROM mode)
     m.write_rom(0x2000, 0x00); // low = 0 -> behaves as 1
     let file = (0x21u32 << 14) as usize;
@@ -286,7 +289,7 @@ mod tests {
   fn debug_bank_matches_the_bank_reads_use() {
     // Bank 4 on a 64 KiB cart reads bank 0, so the readout must say 0 too.
     let rom = test_rom();
-    let mut m = Mbc1::default();
+    let mut m = Mbc1::new(&rom);
     m.write_rom(0x2000, 0x04);
     assert_eq!(m.debug_state(&rom).rom_bank(), 0);
   }
@@ -299,7 +302,7 @@ mod tests {
     // so bank 4 selects bank 0 — not $FF. (The quirk compares the full
     // 5-bit register: 4 != 0, so no bump to 1 either.)
     let rom = test_rom();
-    let mut m = Mbc1::default();
+    let mut m = Mbc1::new(&rom);
     m.write_rom(0x2000, 0x04); // bank 4: beyond 64 KiB
     assert_eq!(
       m.read_rom(&rom, 0x4000),
@@ -320,7 +323,7 @@ mod tests {
       .map(|i| (i.wrapping_mul(7) >> 3) as u8)
       .collect();
     let mut ram = vec![0u8; 0x8000];
-    let mut m = Mbc1::default();
+    let mut m = Mbc1::new(&rom);
     m.write_rom(0x2000, 0x01); // low = 1
     m.write_rom(0x4000, 0x01); // bank2 = 1, written in ROM mode
     // ROM mode: the switchable window sees the high bits.

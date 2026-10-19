@@ -129,6 +129,9 @@ let ringReadAt = 0;
 let audioStalled = false;
 /** The clock the resampler was last given, for the debug view. */
 let clockHz = 0;
+/** The rate and clock the core was last given. -1 until one is, and again after a new game. */
+let appliedOutputRate = -1;
+let appliedClockHz = -1;
 /** The worker's timer that makes the audio in the audio-paced mode, if running. */
 let audioTimer: ReturnType<typeof setInterval> | null = null;
 /** The game's speed as a multiple of hardware speed: Infinity for as fast as possible. */
@@ -406,6 +409,24 @@ function pumpAudio(): void {
   engine.consumeAudio(written);
 }
 
+/** Give the core the output rate, unless it already has it. */
+function applyOutputRate(): void {
+  if (!engine || outputRate === appliedOutputRate) {
+    return;
+  }
+  engine.setOutputRate(outputRate);
+  appliedOutputRate = outputRate;
+}
+
+/** Give the core the clock in `clockHz`, unless it already has it. */
+function applyAudioClock(): void {
+  if (!engine || clockHz === appliedClockHz) {
+    return;
+  }
+  engine.setAudioClock(clockHz);
+  appliedClockHz = clockHz;
+}
+
 /**
  * Whether the audio timer makes the audio: the audio sets the pace, and the ring
  * has not stopped. The core then runs on the timer, and a tick only presents.
@@ -436,9 +457,9 @@ function produceAudio(): void {
   if (audioStalled) {
     return;
   }
-  engine.setOutputRate(outputRate);
+  applyOutputRate();
   clockHz = pacer.cyclesPerSecond;
-  engine.setAudioClock(clockHz);
+  applyAudioClock();
   const missing = Math.max(0, audioTargetFrames - fill);
   const owed = Math.round((missing * clockHz) / outputRate);
   // Run to each frame boundary in turn and capture it: a late timer owes several
@@ -507,7 +528,7 @@ function tick(time: number, delivery: number): void {
   if (!timerMakesAudio()) {
     setStalled(ring !== null && audioStopped(performance.now(), fill));
   }
-  engine.setOutputRate(outputRate);
+  applyOutputRate();
   let owed = 0;
   let advanced = 0;
   // Above 1x, and below max, the owed cycles run in chunks between messages, as max does.
@@ -523,7 +544,7 @@ function tick(time: number, delivery: number): void {
   let handled = chunked;
   if (!timerMakesAudio() && pacer.lockedTick) {
     clockHz = pacer.cyclesPerSecond;
-    engine.setAudioClock(clockHz);
+    applyAudioClock();
     const ran = runLockedFrames();
     if (ran !== null) {
       handled = true;
@@ -535,7 +556,7 @@ function tick(time: number, delivery: number): void {
   if (!handled && !timerMakesAudio() && wallOwed > 0) {
     owed = wallOwed;
     clockHz = pacer.cyclesPerSecond;
-    engine.setAudioClock(clockHz);
+    applyAudioClock();
     advanced = engine.tickCycles(wallOwed);
     pacer.ran(wallOwed, advanced);
     pumpAudio();
@@ -832,6 +853,9 @@ function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   }
   engine?.free();
   engine = next;
+  // A new core starts at the default rate and clock, so both are given again.
+  appliedOutputRate = -1;
+  appliedClockHz = -1;
   next.setAudioEnabled(audioOn());
   syncMaxLoop();
   capturedFrames = next.framesCompleted();

@@ -294,8 +294,9 @@ impl APU {
     u32::from(2048 - self.square_freq(ch).min(2047)) * 4
   }
 
-  /// Advance square duty positions by one T-cycle. Returns whether a duty
-  /// position moved, the only square state the DAC reads.
+  /// Advance square duty positions by one T-cycle. Returns whether a square's
+  /// DAC output changed: the DAC reads only the duty bit at the position, so
+  /// a step onto a position with the same bit changes nothing.
   pub(super) fn step_squares(&mut self) -> bool {
     let mut stepped = false;
     for ch in 0..2 {
@@ -307,12 +308,20 @@ impl APU {
       }
       self.sq_timer[ch] -= 1;
       if self.sq_timer[ch] == 0 {
+        let was = self.duty_bit(ch, self.sq_step[ch]);
         self.sq_step[ch] = (self.sq_step[ch] + 1) & 7;
         self.sq_timer[ch] = self.square_period(ch);
-        stepped = true;
+        stepped |= self.duty_bit(ch, self.sq_step[ch]) != was;
       }
     }
     stepped
+  }
+
+  /// The duty bit the DAC reads for square `ch` at duty position `step`.
+  fn duty_bit(&self, ch: usize, step: u8) -> bool {
+    let nrx1 = if ch == 0 { 0xFF11 } else { 0xFF16 };
+    let duty = usize::from((self.regs[Self::idx(nrx1)] >> 6) & 3);
+    (Self::DUTY[duty] >> (7 - step)) & 1 == 1
   }
 
   /// Master clocks per noise LFSR shift, from NR43.

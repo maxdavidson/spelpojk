@@ -66,6 +66,8 @@ impl Mapper for Mbc5 {
     // past the end mirrors onto the image (Pan Docs "MBC5").
     match rom.len() {
       0 => 0xFF,
+      // A power-of-two image: the modulo is a mask.
+      len if len.is_power_of_two() => rom[index as usize & (len - 1)],
       len => rom[index as usize % len],
     }
   }
