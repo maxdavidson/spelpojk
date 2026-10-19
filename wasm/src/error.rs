@@ -82,12 +82,15 @@ impl From<&'static str> for Detail {
 
 impl From<BridgeError> for JsValue {
   fn from(error: BridgeError) -> Self {
-    let entries = js_sys::Array::new();
+    let entries = js_sys::Array::new_typed();
     for (key, value) in error.details {
-      let pair = js_sys::Array::of2(&JsValue::from_str(key), &value.into());
+      let pair = js_sys::ArrayTuple::new2(
+        &js_sys::JsString::from(key),
+        &JsValue::from(value),
+      );
       entries.push(&pair);
     }
-    EngineError::new(error.code, &error.message, entries).into()
+    EngineError::new(error.code, &error.message, &entries).into()
   }
 }
 
@@ -275,7 +278,11 @@ extern "C" {
   type EngineError;
 
   #[wasm_bindgen(constructor)]
-  fn new(code: &str, message: &str, entries: js_sys::Array) -> EngineError;
+  fn new(
+    code: &str,
+    message: &str,
+    entries: &js_sys::Array<js_sys::ArrayTuple<(js_sys::JsString, JsValue)>>,
+  ) -> EngineError;
 }
 
 #[cfg(test)]

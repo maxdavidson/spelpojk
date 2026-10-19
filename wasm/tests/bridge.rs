@@ -43,6 +43,22 @@ fn details_are_plain_properties() {
 }
 
 #[wasm_bindgen_test]
+fn a_name_in_details_arrives_as_a_string() {
+  // A 32 KiB ROM whose header declares MBC6, which the core does not implement.
+  let mut rom = vec![0_u8; 0x8000];
+  rom[0x0147] = 0x20;
+  let mut checksum: u8 = 0;
+  for &byte in &rom[0x0134..=0x014C] {
+    checksum = checksum.wrapping_sub(byte).wrapping_sub(1);
+  }
+  rom[0x014D] = checksum;
+  let error = JsValue::from(Engine::new(&rom).err().unwrap());
+  assert_eq!(text(&error, "code"), "rom.unsupported-mapper");
+  let details = js_sys::Reflect::get(&error, &"details".into()).unwrap();
+  assert_eq!(text(&details, "mapper"), "MBC6");
+}
+
+#[wasm_bindgen_test]
 fn a_bad_state_throws_a_save_code() {
   let mut engine = Engine::new(ROM).unwrap();
   let error = JsValue::from(engine.load_state(&[0; 16]).err().unwrap());
