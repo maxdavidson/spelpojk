@@ -57,14 +57,17 @@
 
   --ab: calc(var(--key) * 1.25);
 
-  /* The pads' look: a dark, translucent fill and a light outline, so a pad reads
-     over the black around the picture and over the picture itself. */
-  --pad-fill: rgba(16, 18, 22, 0.55);
-  --pad-line: rgba(255, 255, 255, 0.45);
-  --pad-ink: rgba(255, 255, 255, 0.9);
-  /* How solid the controls are while showing: a third of the way to opaque, so
-     the picture reads through them. */
-  --controls-opacity: 0.4;
+  /* The pads' look: the panel color of the other buttons, a light outline, and a
+     dark hairline outside it, so a pad reads over the black around the picture,
+     and its edge still shows over a bright part of the picture. */
+  --pad-fill: color-mix(in srgb, var(--panel) 82%, transparent);
+  --pad-line: rgba(255, 255, 255, 0.3);
+  --pad-ring: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  --pad-ink: rgba(255, 255, 255, 0.92);
+  /* How solid the controls are while showing. Fully, in portrait, where they sit
+     on the black under the picture. Landscape lowers it (below), where they lie
+     over the picture. */
+  --controls-opacity: 1;
 
   --ctrl-bg: color-mix(in srgb, var(--panel) 58%, transparent);
   --ctrl-line: color-mix(in srgb, var(--line) 72%, transparent);
@@ -311,6 +314,11 @@ button {
    only leave an empty space. Faded, nothing is pressable, so a touch on the
    screen only brings the controls back and presses nothing. */
 @media (orientation: landscape) {
+  /* Over the picture, so the picture reads through them. */
+  :root {
+    --controls-opacity: 0.7;
+  }
+
   .controls[data-faded="true"] {
     opacity: 0;
   }
@@ -324,6 +332,14 @@ button {
 /* Portrait: Select and Start along the bottom, centred, with the D-pad and the
    A/B pair above them. Landscape: the D-pad and A/B along the bottom corners, and
    Select and Start centred along the bottom between them. */
+.controls {
+  /* The D-pad is three keys and two gaps tall, the A/B pair one and a half
+     buttons and a gap. Both sit on the same line at the bottom. */
+  --dpad-h: calc(var(--key) * 3 + 8px);
+  --face-h: calc(var(--ab) * 1.5 + 4px);
+  --pads-bottom: calc(var(--edge-bottom) + var(--edge) + 32px);
+}
+
 .dpad,
 .face,
 .system {
@@ -333,7 +349,7 @@ button {
 
 .dpad {
   left: var(--edge-left);
-  bottom: calc(var(--edge-bottom) + var(--edge) + 32px);
+  bottom: var(--pads-bottom);
   display: grid;
   grid-template-columns: repeat(3, var(--key));
   grid-template-rows: repeat(3, var(--key));
@@ -342,9 +358,10 @@ button {
 
 .face {
   right: var(--edge-right);
-  bottom: calc(var(--edge-bottom) + var(--edge) + 32px);
+  /* Centered on the D-pad's height, so the two groups share a midpoint. */
+  bottom: calc(var(--pads-bottom) + (var(--dpad-h) - var(--face-h)) / 2);
   width: calc(var(--ab) * 2 + 8px);
-  height: calc(var(--ab) * 1.5 + 4px);
+  height: var(--face-h);
 }
 
 .system {
@@ -356,9 +373,8 @@ button {
 }
 
 @media (orientation: landscape) {
-  .dpad,
-  .face {
-    bottom: var(--edge-bottom);
+  .controls {
+    --pads-bottom: var(--edge-bottom);
   }
 }
 
@@ -383,6 +399,7 @@ button {
   color: var(--pad-ink);
   background: var(--pad-fill);
   border: 1px solid var(--pad-line);
+  box-shadow: var(--pad-ring);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -456,6 +473,7 @@ button {
   transform: scale(0.94);
   filter: brightness(1.4);
   box-shadow:
+    var(--pad-ring),
     inset 0 0 0 2px color-mix(in srgb, var(--accent) 80%, transparent),
     0 0 12px color-mix(in srgb, var(--accent) 30%, transparent);
 }
