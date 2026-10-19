@@ -26,13 +26,20 @@ version `Cargo.lock` pins. Install both with the command the check prints.
 
 ## Wasm features
 
-`.cargo/config.toml` enables `simd128` and `tail-call`. The shipped module
-contains both kinds of instruction (`wasm-tools validate` fails without them),
-so it will not compile on a browser that lacks them. Safari 27.0 on macOS
-compiles the shipped module; iOS and other browsers have not been tested.
+`.cargo/config.toml` enables `simd128`. The shipped module contains SIMD
+instructions (`wasm-tools validate` fails without it), so it will not compile on
+a browser that lacks it. Safari 27.0 on macOS compiles the shipped module.
 `extended-const` is not enabled because the module does not use it.
 
 Left out, with reasons:
+
+- `tail-call`: turned off with `-tail-call`, because rustc turns it on by
+  default. Safari on iOS 27.2 crashes the page, with no error and nothing in Web
+  Inspector, when wasm runs a `return_call` into a JS import. js-sys's
+  `Date::now` wrapper compiles to exactly that, and only MBC3 clock games
+  (Pokémon Silver, Crystal and its hacks, for example) reach it. The `wasm-opt` step does not
+  pass `--enable-tail-call` either, so it cannot add tail calls back, and it
+  fails if one appears.
 
 - `atomics` (threads): needs a nightly toolchain and a shared-memory build;
   stable Rust produces a non-shared memory.
@@ -56,7 +63,7 @@ been measured. See `docs/benchmarking.md` for how to measure.
 
 Things measured and left alone (no speed change within about 1%, or a bad
 size trade): `simd128` and `tail-call` (the module is 2% smaller and runs the
-same without them, so they could be dropped to widen browser support), fat or
+same without them; `tail-call` has since been dropped, see above), fat or
 thin LTO, `-C llvm-args=-inline-threshold=` below 1000, `panic = "abort"`
 (already the behaviour), the wasm stack size (the 1 MiB default; the engine
 needs more than 64 KiB and works with 256 KiB), `-C relocation-model`,

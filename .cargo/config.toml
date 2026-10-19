@@ -1,8 +1,11 @@
-# Wasm features the shipped module needs. LLVM emits simd128 and tail calls
-# (`return_call`) into it, so it fails to validate without them; the browser
-# support is in wasm/README.md. Threads (atomics), exception handling (needed
-# for panic=unwind), gc and wide-arithmetic are left out too.
+# Wasm features the shipped module needs. LLVM emits simd128 into it, so it fails
+# to validate without it; the browser support is in wasm/README.md.
+#
+# Tail calls are turned off, not just left out: they are on by default, and
+# Safari on iOS 27.2 crashes the page on a `return_call` into a JS import (js-sys
+# `Date::now`, reached only by MBC3 clock games). Threads (atomics), exception
+# handling (needed for panic=unwind), gc and wide-arithmetic are left out too.
 [target.wasm32-unknown-unknown]
-rustflags = ["-C", "target-feature=+simd128,+tail-call"]
+rustflags = ["-C", "target-feature=+simd128,-tail-call"]
 # `cargo test --target wasm32-unknown-unknown` runs the test binary in Node.
 runner = "wasm-bindgen-test-runner"
