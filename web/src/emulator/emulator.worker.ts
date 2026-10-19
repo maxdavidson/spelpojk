@@ -82,8 +82,14 @@ let blendWeights: number[] = [1];
 /** The pixel grid's gap and light, kept for a renderer made later. */
 let gridGap = 0;
 let gridLevel = 1;
-/** Whether the picture is in SameBoy's accurate colours: the game is for a Game Boy Color. */
-let accurateColours = false;
+/** Whether the player wants color correction; on unless the pause sheet turns it off. */
+let colorCorrection = true;
+/** Whether the loaded game is for a Game Boy Color: SameBoy corrects only those. */
+let colorGame = false;
+/** Tell the renderer the colors: SameBoy's accurate ones if wanted and a color game. */
+function syncColors(): void {
+  renderer?.setColorCorrection(colorCorrection && colorGame);
+}
 let ring: AudioRing | null = null;
 let port: MessagePort | null = null;
 /** No worklet on the page: samples are posted to it instead. */
@@ -818,9 +824,9 @@ function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   const next = new Engine(rom);
   // SameBoy corrects only Game Boy Color palettes; the original's greys stay plain.
   const info = inspectRom(rom);
-  accurateColours = info.color !== "dmg";
+  colorGame = info.color !== "dmg";
   info.free();
-  renderer?.setColourCorrection(accurateColours);
+  syncColors();
   if (battery) {
     next.loadBattery(battery);
   }
@@ -871,10 +877,13 @@ function snapshot(id: number): void {
   const battery = engine.saveBattery();
   const state = engine.saveState();
   const frame = pixels.slice();
-  post(
-    { type: "snapshot", id, battery, state, frame, accurate: accurateColours },
-    [battery.buffer, state.buffer, frame.buffer],
-  );
+  // The picture as the renderer drew it, in the colors on screen, for the thumbnail.
+  const picture = renderer?.readPicture() ?? null;
+  const transfer: ArrayBuffer[] = [battery.buffer, state.buffer, frame.buffer];
+  if (picture) {
+    transfer.push(picture.buffer);
+  }
+  post({ type: "snapshot", id, battery, state, frame, picture }, transfer);
 }
 
 function init(
@@ -886,7 +895,7 @@ function init(
   renderer = new FrameRenderer(canvas);
   renderer.setBlend(blendWeights);
   renderer.setGrid(gridGap, gridLevel);
-  renderer.setColourCorrection(accurateColours);
+  syncColors();
   if (audio.kind === "sab") {
     ring = new AudioRing(audio.ring);
   } else if (audio.kind === "port") {
@@ -950,6 +959,10 @@ scope.onmessage = (event: MessageEvent<HostMessage>) => {
     case "blend":
       blendWeights = message.weights;
       renderer?.setBlend(blendWeights);
+      break;
+    case "color":
+      colorCorrection = message.accurate;
+      syncColors();
       break;
     case "grid":
       gridGap = message.gap;

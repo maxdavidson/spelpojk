@@ -1,5 +1,5 @@
 /**
- * The icons, as inline SVG. They take the button's colour through
+ * The icons, as inline SVG. They take the button's color through
  * `currentColor`, so they need no icon font or image, and the styling lives in
  * styles.css (`.icon`).
  */

@@ -48,6 +48,8 @@ export type HostMessage =
   | { type: "mask"; mask: ButtonMask }
   | { type: "blend"; weights: number[] }
   | { type: "grid"; gap: number; level: number }
+  /** Color correction on (for Game Boy Color games) or off. */
+  | { type: "color"; accurate: boolean }
   | { type: "screen"; width: number; height: number }
   | { type: "clock"; sound: boolean; speed: number }
   | { type: "presenter"; fromWorker: boolean }
@@ -71,8 +73,8 @@ export type WorkerMessage =
       battery: Uint8Array;
       state: Uint8Array;
       frame: Uint16Array;
-      /** Whether the picture is in SameBoy's accurate colours, or plainly widened. */
-      accurate: boolean;
+      /** The picture as drawn, RGBA top row first, or null with no renderer. */
+      picture: Uint8Array | null;
     }
   | { type: "restored"; id: number }
   /** A reply to a request (`id` set), or a failure with no request behind it. */

@@ -32,8 +32,11 @@ export interface Snapshot {
   state: Uint8Array;
   /** The last completed picture, as BGR555 words. */
   frame: Uint16Array;
-  /** Whether the picture is in SameBoy's accurate colours, or plainly widened. */
-  accurate: boolean;
+  /**
+   * The picture as the renderer drew it, in the colors on screen: RGBA bytes,
+   * top row first. Null when there is no renderer to read it from.
+   */
+  picture: Uint8Array | null;
 }
 
 /** What the page does with messages from the worker. */
@@ -168,7 +171,7 @@ export class Emulator {
       battery: reply.battery,
       state: reply.state,
       frame: reply.frame,
-      accurate: reply.accurate,
+      picture: reply.picture,
     };
   }
 
@@ -208,6 +211,14 @@ export class Emulator {
   /** Mix each frame with the ones before it by these weights, newest first. */
   setBlend(weights: readonly number[]): void {
     this.#send({ type: "blend", weights: [...weights] });
+  }
+
+  /**
+   * Show Game Boy Color games in SameBoy's accurate colors, or plainly. Original
+   * Game Boy games are plain either way.
+   */
+  setColorCorrection(accurate: boolean): void {
+    this.#send({ type: "color", accurate });
   }
 
   /** The pixel grid: the gap across each pixel, and how bright it is. 0 is none. */

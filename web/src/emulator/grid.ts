@@ -1,6 +1,6 @@
 /**
  * The pixel grid: the dark edges between a Game Boy's pixels, with a faint shadow,
- * as SameBoy's LCD filter draws them. The colours are kept. The renderer
+ * as SameBoy's LCD filter draws them. The colors are kept. The renderer
  * draws it on a canvas with more pixels than the screen, so the edges keep their
  * width at any size. Off is the plain picture, at the screen's own size.
  */

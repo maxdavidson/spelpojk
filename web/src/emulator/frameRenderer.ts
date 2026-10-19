@@ -5,9 +5,14 @@
  * A 2D canvas would need a per-pixel conversion on the CPU and a fresh
  * `ImageData` handed to `putImageData` every frame, which Safari copies on the
  * main thread. Instead, the raw 16-bit BGR555 frame is uploaded unchanged into
- * an integer texture, and a fragment shader looks each colour up in a table (see
- * `colour.ts`) and does the nearest-neighbour sampling. Each frame is one texture
- * upload and two draws.
+ * an integer texture, and a fragment shader does the color conversion and the
+ * nearest-neighbour sampling. Each frame is one texture upload and two draws.
+ *
+ * The color conversion either widens each 5-bit channel plainly, or, for Game Boy
+ * Color games, follows SameBoy's Modern - Accurate mode (Core/display.c,
+ * `GB_convert_rgb15`): each channel goes through SameBoy's CGB curve, then green is
+ * mixed with blue in gamma 2.2. The LCD does not respond like sRGB, and this is
+ * SameBoy's model of how it does.
  *
  * The optional frame blend mixes the frames of the last few emulated frames,
  * weighted, in linear light, to imitate the slow response of the Game Boy's LCD.
@@ -26,7 +31,6 @@
  * blocks, and the samplers are sampler objects.
  */
 import { BLEND_HISTORY } from "./blend";
-import { COLOUR_TABLE_HEIGHT, COLOUR_TABLE_WIDTH, colourTable } from "./colour";
 import { SCREEN_HEIGHT, SCREEN_WIDTH } from "./geometry";
 
 /** The blend's uniform block holds the weights four to a vec4, so this many vec4s. */
@@ -69,23 +73,43 @@ precision highp float;
 precision highp int;
 precision highp usampler2DArray;
 uniform usampler2DArray u_history;
-// The sRGB colour of every BGR555 word: word w is at column w & 255, row w >> 8.
-uniform sampler2D u_colours;
 layout(std140) uniform Blend {
   // The weight of each frame, index 0 the newest, four to a vec4. Normalised on the
   // CPU, and zero beyond the frames there are.
   vec4 u_weights[${BLEND_VECS}];
   // x: how many weights count, from the newest. y: the layer of the newest frame.
+  // z: 1 for SameBoy's accurate colors, 0 for the plain widening.
   ivec4 u_params;
 };
 in vec2 v_uv;
 out vec4 o_color;
 ${SRGB_FUNCTIONS}
 
-// One BGR555 pixel of one layer as an sRGB colour, looked up in the colour table.
-vec3 colour(ivec2 texel, int layer) {
+// SameBoy's CGB curve: a 5-bit channel's 8-bit level.
+const float CGB_CURVE[32] = float[32](
+  0.0, 6.0, 12.0, 20.0, 28.0, 36.0, 45.0, 56.0, 66.0, 76.0, 88.0, 100.0, 113.0,
+  125.0, 137.0, 149.0, 161.0, 172.0, 182.0, 192.0, 202.0, 210.0, 218.0, 225.0,
+  232.0, 238.0, 243.0, 247.0, 250.0, 252.0, 254.0, 255.0
+);
+
+// One BGR555 pixel of one layer as an sRGB color.
+vec3 color(ivec2 texel, int layer) {
   uint pixel = texelFetch(u_history, ivec3(texel, layer), 0).r;
-  return texelFetch(u_colours, ivec2(pixel & 255u, pixel >> 8u), 0).rgb;
+  // BGR555: red in bits 0-4, green in 5-9, blue in 10-14.
+  ivec3 level = ivec3(uvec3(pixel, pixel >> 5u, pixel >> 10u) & 31u);
+  if (u_params.z == 0) {
+    // Plain: each channel widened to 8 bits, (v << 3) | (v >> 2), so 31 -> 255.
+    vec3 v = vec3(level);
+    return (v * 8.0 + floor(v / 4.0)) / 255.0;
+  }
+  vec3 c = vec3(CGB_CURVE[level.r], CGB_CURVE[level.g], CGB_CURVE[level.b]) / 255.0;
+  if (level.g != level.b) {
+    // Green mixed with blue, three to one, in gamma 2.2, rounded to 8 bits as
+    // SameBoy does.
+    float g = pow((pow(c.g, 2.2) * 3.0 + pow(c.b, 2.2)) / 4.0, 1.0 / 2.2);
+    c.g = floor(g * 255.0 + 0.5) / 255.0;
+  }
+  return c;
 }
 
 void main() {
@@ -99,7 +123,7 @@ void main() {
       break;
     }
     int layer = (u_params.y - k + ${BLEND_HISTORY}) % ${BLEND_HISTORY};
-    mixed += u_weights[k >> 2][k & 3] * toLinear(colour(texel, layer));
+    mixed += u_weights[k >> 2][k & 3] * toLinear(color(texel, layer));
   }
   o_color = vec4(toSRGB(mixed), 1.0);
 }`;
@@ -107,7 +131,7 @@ void main() {
 /**
  * Pass 2: show the picture at the canvas's size. Plain, each screen pixel takes one
  * picture pixel. With the LCD look on, the picture is drawn after SameBoy's MonoLCD
- * filter, which despite its name keeps the colours: each pixel's edges darken, the
+ * filter, which despite its name keeps the colors: each pixel's edges darken, the
  * pixels bleed softly into one another, and each lit point casts a faint shadow.
  */
 const PRESENT_SOURCE = `#version 300 es
@@ -250,9 +274,7 @@ export class FrameRenderer {
   /** The blended picture at the screen's size, and the framebuffer that draws it. */
   #picture: WebGLTexture | null = null;
   #framebuffer: WebGLFramebuffer | null = null;
-  /** The colour table, one texel per BGR555 word (see `colour.ts`). */
-  #colours: WebGLTexture | null = null;
-  /** Whether the colours are the accurate ones, or plainly widened. */
+  /** Whether the colors are SameBoy's accurate ones, or plainly widened. */
   #accurate = false;
   #blendBlock: WebGLBuffer | null = null;
   #gridBlock: WebGLBuffer | null = null;
@@ -303,15 +325,14 @@ export class FrameRenderer {
   }
 
   /**
-   * Show the colours as SameBoy's Modern - Accurate mode does, for a Game Boy Color
-   * game, or plainly widened, as the original Game Boy's greys are. See `colour.ts`.
+   * Show the colors as SameBoy's Modern - Accurate mode does, for a Game Boy Color
+   * game, or plainly widened, as the original Game Boy's greys are.
    */
-  setColourCorrection(accurate: boolean): void {
+  setColorCorrection(accurate: boolean): void {
     if (accurate === this.#accurate) {
       return;
     }
     this.#accurate = accurate;
-    this.#uploadColours();
     this.#paint();
   }
 
@@ -371,7 +392,6 @@ export class FrameRenderer {
     const framebuffer = this.#framebuffer;
     const blendBlock = this.#blendBlock;
     const gridBlock = this.#gridBlock;
-    const colours = this.#colours;
     if (
       !gl ||
       gl.isContextLost() ||
@@ -380,8 +400,7 @@ export class FrameRenderer {
       !picture ||
       !framebuffer ||
       !blendBlock ||
-      !gridBlock ||
-      !colours
+      !gridBlock
     ) {
       return;
     }
@@ -394,6 +413,7 @@ export class FrameRenderer {
     this.#blendData.set(weights);
     this.#blendInts[BLEND_VECS * 4] = taps;
     this.#blendInts[BLEND_VECS * 4 + 1] = newest;
+    this.#blendInts[BLEND_VECS * 4 + 2] = this.#accurate ? 1 : 0;
     gl.bindBuffer(gl.UNIFORM_BUFFER, blendBlock);
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, this.#blendData);
     this.#gridData[0] = this.#gap;
@@ -409,8 +429,6 @@ export class FrameRenderer {
     gl.useProgram(this.#program);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, texture);
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, colours);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     // Pass 2: show the picture on the canvas, at the canvas's size, with the grid.
@@ -465,7 +483,6 @@ export class FrameRenderer {
     if (gl) {
       gl.deleteTexture(this.#texture);
       gl.deleteTexture(this.#picture);
-      gl.deleteTexture(this.#colours);
       gl.deleteFramebuffer(this.#framebuffer);
       gl.deleteBuffer(this.#blendBlock);
       gl.deleteBuffer(this.#gridBlock);
@@ -481,7 +498,6 @@ export class FrameRenderer {
     this.#sampler = null;
     this.#texture = null;
     this.#picture = null;
-    this.#colours = null;
     this.#framebuffer = null;
     this.#blendBlock = null;
     this.#gridBlock = null;
@@ -506,7 +522,6 @@ export class FrameRenderer {
     const blend = link(gl, BLEND_SOURCE);
     gl.useProgram(blend);
     gl.uniform1i(gl.getUniformLocation(blend, "u_history"), 0);
-    gl.uniform1i(gl.getUniformLocation(blend, "u_colours"), 2);
     gl.uniformBlockBinding(
       blend,
       gl.getUniformBlockIndex(blend, "Blend"),
@@ -538,7 +553,6 @@ export class FrameRenderer {
     gl.samplerParameteri(this.#sampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.bindSampler(0, this.#sampler);
     gl.bindSampler(1, this.#sampler);
-    gl.bindSampler(2, this.#sampler);
 
     this.#blendBlock = this.#block(gl, BLEND_POINT, BLEND_BYTES);
     this.#gridBlock = this.#block(gl, GRID_POINT, this.#gridData.byteLength);
@@ -557,18 +571,6 @@ export class FrameRenderer {
       BLEND_HISTORY,
     );
     this.#texture = texture;
-
-    const colours = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, colours);
-    gl.texStorage2D(
-      gl.TEXTURE_2D,
-      1,
-      gl.RGBA8,
-      COLOUR_TABLE_WIDTH,
-      COLOUR_TABLE_HEIGHT,
-    );
-    this.#colours = colours;
-    this.#uploadColours();
 
     // The blended picture, in sRGB and eight bits a channel, as the canvas takes
     // it: the same bytes a direct draw would have given it.
@@ -596,26 +598,36 @@ export class FrameRenderer {
     this.#frames = 0;
   }
 
-  /** Upload the colour table for the correction the renderer is set to. */
-  #uploadColours(): void {
+  /**
+   * The picture as last drawn, before the grid: the blended frames in the colors
+   * the renderer is set to, as RGBA bytes, top row first. Null without a picture.
+   */
+  readPicture(): Uint8Array<ArrayBuffer> | null {
     const gl = this.#gl;
-    const colours = this.#colours;
-    if (!gl || !colours) {
-      return;
+    const framebuffer = this.#framebuffer;
+    if (!gl || gl.isContextLost() || !framebuffer || this.#frames === 0) {
+      return null;
     }
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, colours);
-    gl.texSubImage2D(
-      gl.TEXTURE_2D,
+    const row = SCREEN_WIDTH * 4;
+    const bottomUp = new Uint8Array(row * SCREEN_HEIGHT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.readPixels(
       0,
       0,
-      0,
-      COLOUR_TABLE_WIDTH,
-      COLOUR_TABLE_HEIGHT,
+      SCREEN_WIDTH,
+      SCREEN_HEIGHT,
       gl.RGBA,
       gl.UNSIGNED_BYTE,
-      colourTable(this.#accurate),
+      bottomUp,
     );
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    // The framebuffer's row 0 is the picture's bottom row.
+    const picture = new Uint8Array(bottomUp.length);
+    for (let y = 0; y < SCREEN_HEIGHT; y++) {
+      const from = (SCREEN_HEIGHT - 1 - y) * row;
+      picture.set(bottomUp.subarray(from, from + row), y * row);
+    }
+    return picture;
   }
 
   /** A uniform block's buffer, sized for the block and bound to its point. */

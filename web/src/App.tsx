@@ -186,6 +186,16 @@ export function App() {
     const grid = GRID_MODES[next];
     hostRef.current?.setGrid(grid?.gap ?? 0, grid?.level ?? 1);
   }, []);
+  // Color correction, as the pause sheet's row sets it: on by default. A ref
+  // too, since a new emulator reads it.
+  const [colorOn, setColorOn] = useState(true);
+  const colorRef = useRef(true);
+  const toggleColor = useCallback(() => {
+    const next = !colorRef.current;
+    colorRef.current = next;
+    setColorOn(next);
+    hostRef.current?.setColorCorrection(next);
+  }, []);
   // V cycles the speed, B the frame blend and G the pixel grid. The chip shows
   // only while the game runs, so V waits for that; the blend and grid rows are in
   // the sheet, so B and G wait for a game to be loaded. Matched on `key`, so it is
@@ -244,7 +254,7 @@ export function App() {
     }
     try {
       const snap = await host.snapshot();
-      const thumb = await frameThumbnail(snap.frame, snap.accurate);
+      const thumb = await frameThumbnail(snap.frame, snap.picture);
       await saveProgress(key, snap.battery, { state: snap.state, thumb });
     } catch (cause) {
       setError(`Could not save your progress: ${errorText(cause)}`);
@@ -328,6 +338,7 @@ export function App() {
           host.setBlend(BLEND_MODES[blendRef.current]?.weights ?? [1]);
           const grid = GRID_MODES[gridRef.current];
           host.setGrid(grid?.gap ?? 0, grid?.level ?? 1);
+          host.setColorCorrection(colorRef.current);
           host.setClock(!mutedRef.current, speedFactor(speedRef.current));
           host.setOutputRate(audio.sampleRate);
           setAudioRing(endpoint.kind === "sab");
@@ -750,6 +761,9 @@ export function App() {
               </button>
               <button className="btn-row" onClick={cycleGrid}>
                 Pixel grid: {GRID_MODES[gridMode]?.label}
+              </button>
+              <button className="btn-row" onClick={toggleColor}>
+                Color correction: {colorOn ? "on" : "off"}
               </button>
               {fullscreen.supported && (
                 <button className="btn-row" onClick={fullscreen.toggle}>
