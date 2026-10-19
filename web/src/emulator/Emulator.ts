@@ -90,6 +90,8 @@ export class Emulator {
   /** The core's frame count, with the time each count arrived, over the window. */
   #frameSamples: Array<[number, number]> = [];
   #statusValue: EmulatorStatus = "idle";
+  /** Why the worker stopped, once it has. */
+  #failure: string | null = null;
   /** The canvas the picture is drawn to, watched for its size on the page. */
   #element: HTMLCanvasElement | null = null;
   #sizer: ResizeObserver | null = null;
@@ -185,6 +187,10 @@ export class Emulator {
   }
 
   start(): void {
+    // A stopped worker runs nothing, and the error stays on screen.
+    if (this.#statusValue === "error") {
+      return;
+    }
     this.#statusValue = "running";
     this.#send({ type: "start" });
     this.#frameGaps.length = 0;
@@ -430,6 +436,13 @@ export class Emulator {
     build: (id: number) => HostMessage,
     transfer: Transferable[],
   ): Promise<WorkerMessage> {
+    // A stopped worker never replies, so a request to it fails here instead of
+    // waiting forever.
+    if (this.#statusValue === "error") {
+      return Promise.reject(
+        new Error(this.#failure ?? "the emulator worker stopped"),
+      );
+    }
     const id = this.#nextId;
     this.#nextId += 1;
     return new Promise((resolve, reject) => {
@@ -504,6 +517,7 @@ export class Emulator {
 
   #fail(message: string): void {
     this.#statusValue = "error";
+    this.#failure = message;
     for (const request of this.#pending.values()) {
       request.reject(new Error(message));
     }

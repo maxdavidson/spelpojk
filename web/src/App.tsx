@@ -109,6 +109,8 @@ export function App() {
 
   const [status, setStatus] = useState<EmulatorStatus>("idle");
   const [error, setError] = useState<string | null>(null);
+  // A problem that does not stop the game, shown on the bar until it is tapped.
+  const [notice, setNotice] = useState<string | null>(null);
   const [title, setTitle] = useState<string | null>(null);
   const [romKey, setRomKey] = useState<string | null>(null);
   // When the automatic save was taken, while the pause sheet is open.
@@ -254,7 +256,13 @@ export function App() {
     }
     try {
       const snap = await host.snapshot();
-      const thumb = await frameThumbnail(snap.frame, snap.picture);
+      // The library picture is optional: without it the save still goes ahead.
+      const thumb = await frameThumbnail(snap.frame, snap.picture).catch(
+        (cause: unknown) => {
+          console.warn("picture not made for the library:", cause);
+          return null;
+        },
+      );
       await saveProgress(key, snap.battery, { state: snap.state, thumb });
     } catch (cause) {
       setError(`Could not save your progress: ${errorText(cause)}`);
@@ -291,6 +299,7 @@ export function App() {
       const isCurrent = () => ticket === romTicketRef.current;
 
       setError(null);
+      setNotice(null);
       setTitle(name);
       try {
         // The graph is built here; the context was unlocked by the tap that
@@ -358,7 +367,12 @@ export function App() {
           try {
             await host.restore(new Uint8Array(progress.slot0.state));
           } catch (cause) {
+            // A stopped worker cannot run the game, so the start fails with it.
+            if (host.status === "error") {
+              throw cause;
+            }
             console.warn("save state not restored, starting fresh:", cause);
+            setNotice("Save state not restored");
           }
           if (!isCurrent()) {
             return;
@@ -663,6 +677,11 @@ export function App() {
               <MenuIcon />
             </button>
             <div className="bar-status">
+              {status === "running" && notice && (
+                <button className="chip" onClick={() => setNotice(null)}>
+                  {notice}
+                </button>
+              )}
               {status === "running" && audioState !== "running" && (
                 <button className="chip" onClick={() => audio.unlock()}>
                   Tap for sound

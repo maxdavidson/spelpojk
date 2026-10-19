@@ -53,7 +53,6 @@ export default defineConfig(({ mode }) => ({
     format: "es",
   },
   build: {
-    target: "es2022",
     // Async functions in the wasm glue stay native at this target.
     modulePreload: { polyfill: true },
   },

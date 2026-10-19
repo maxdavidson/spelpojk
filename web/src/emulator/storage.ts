@@ -335,13 +335,16 @@ export async function deleteRom(id: string): Promise<void> {
 }
 
 /**
- * Write a ROM's progress. `slot0` is omitted for a battery-only save. The save
- * state and its picture are written in one transaction, so they never disagree.
+ * Write a ROM's progress. `slot0` is omitted for a battery-only save. The battery
+ * and the save state are written in one transaction, so they never disagree.
+ * The library picture is written after them, in its own transaction: some
+ * browsers refuse to store a Blob, and that must not cost the save. A picture
+ * that fails to save leaves the previous one in place.
  */
 export async function saveProgress(
   id: string,
   battery: Uint8Array,
-  slot0?: { state: Uint8Array; thumb: Blob },
+  slot0?: { state: Uint8Array; thumb: Blob | null },
 ): Promise<void> {
   const now = Date.now();
   const record: StoredProgress = {
@@ -352,16 +355,21 @@ export async function saveProgress(
       ? { slot0: { state: slot0.state.slice().buffer, savedAt: now } }
       : {}),
   };
-  await transact([STORE_STATE, STORE_THUMBS], "readwrite", (tx) => {
-    if (slot0) {
+  await transact(STORE_STATE, "readwrite", (tx) =>
+    tx.objectStore(STORE_STATE).put(record),
+  );
+  if (slot0?.thumb) {
+    const thumb = slot0.thumb;
+    await transact(STORE_THUMBS, "readwrite", (tx) =>
       tx.objectStore(STORE_THUMBS).put({
         romId: id,
-        thumb: slot0.thumb,
+        thumb,
         savedAt: now,
-      } satisfies StoredPicture);
-    }
-    return tx.objectStore(STORE_STATE).put(record);
-  });
+      } satisfies StoredPicture),
+    ).catch((cause: unknown) => {
+      console.warn("picture not kept for the library:", cause);
+    });
+  }
 }
 
 export async function loadProgress(
