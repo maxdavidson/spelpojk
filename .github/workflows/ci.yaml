@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      # The play frontend's audio crate (cpal) builds against ALSA on Linux.
+      - name: Install ALSA headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+
+      # Reads rust-toolchain.toml, so the toolchain and the wasm target match
+      # local builds. Also caches the cargo registry and build output.
+      - name: Set up Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      # Only correctness lints fail the build. The style and pedantic lints
+      # that the workspace enables are reported as warnings for now.
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D clippy::correctness
+
+      # Release mode, as the core's docs describe. Includes the vendored
+      # Blargg, Mooneye and acid2 suites and the MCP stdio smoke test.
+      - name: Test
+        run: cargo test --workspace --release
+
+  web:
+    name: Browser player and wasm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Set up Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+
+      # The wasm-bindgen CLI and test runner must be the exact version that
+      # Cargo.lock pins; wasm/scripts/check-bindgen.mjs fails otherwise.
+      - name: Install wasm-bindgen CLI
+        run: |
+          version=$(awk -F'"' '/^name = "wasm-bindgen"$/ {getline; print $2}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "=$version" --locked
+
+      - name: Install npm packages
+        run: npm ci
+
+      # The web sources import "spelpojk-wasm", which resolves to the generated
+      # dist/ (not committed), so typecheck and the web tests need it first.
+      - name: Build wasm glue
+        run: npm run build:release --workspace spelpojk-wasm
+
+      - name: Check web formatting
+        run: npm run format:check --workspace spelpojk-web
+
+      - name: Type check web
+        run: npm run typecheck --workspace spelpojk-web
+
+      - name: Test web scripts
+        run: npm test --workspace spelpojk-web
+
+      - name: Test wasm bridge
+        run: npm test --workspace spelpojk-wasm
+
+      # Builds the release wasm and the Vite bundle.
+      - name: Build web player
+        run: npm run build --workspace spelpojk-web
