@@ -4,17 +4,17 @@ These are Shay Green's (Blargg) Game Boy hardware test ROMs, used by this
 project's test suite (`tests/blargg_*.rs`) to validate CPU, timing, and
 APU emulation against real hardware behavior:
 
-- `cpu_instrs_individual/` — CPU instruction behavior (11 singles)
-- `dmg_sound_singles/` — DMG sound hardware (12 singles)
-- `cgb_sound_singles/` — CGB sound hardware (12 singles, same author/suite,
+- `cpu_instrs_individual/` — CPU instruction behavior
+- `dmg_sound_singles/` — DMG sound hardware
+- `cgb_sound_singles/` — CGB sound hardware (same author/suite,
   CGB-required header)
 - `instr_timing.gb` — instruction timing
-- `mem_timing_singles/` — memory access timing (3 singles; the first
+- `mem_timing_singles/` — memory access timing (the first
   series, which times out rather than reporting)
-- `mem_timing2_singles/` — memory access timing (3 singles; the second
+- `mem_timing2_singles/` — memory access timing (the second
   series, which reports a per-instruction failure list — the sharper of
   the two)
-- `oam_bug_singles/` — OAM corruption bug (8 singles; DMG-only behaviour,
+- `oam_bug_singles/` — OAM corruption bug (DMG-only behaviour,
   run in DMG mode)
 - `halt_bug.gb` — HALT bug
 - `interrupt_time.gb` — interrupt dispatch timing
@@ -39,6 +39,6 @@ No license is stated anywhere — not in the ROMs, not in the author's
 all rights reserved (cf. Nix packaging, which marks these binaries
 `unfree`). They are kept here on the basis of evident author intent
 (published freely and expressly for engine testing, with source
-included) plus 15+ years of uncontested ecosystem-wide mirroring by
+included) plus years of uncontested ecosystem-wide mirroring by
 engine projects. If you are the rights holder and want them removed,
 they will be.

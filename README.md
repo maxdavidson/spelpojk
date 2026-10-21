@@ -46,10 +46,10 @@ external ones are run from a downloaded release, as described in
 |---|---|
 | Blargg `cpu_instrs`, `instr_timing`, `mem_timing`, `mem_timing2`, `dmg_sound`, `cgb_sound`, `oam_bug`, `halt_bug`, `interrupt_time` | all pass |
 | dmg-acid2, cgb-acid2 | pixel-exact |
-| Mooneye acceptance (official release, DMG ABC) | 66/75: every test for the modelled hardware; the 9 others are boot tests for dmg0, MGB, SGB and SGB2 |
-| Mooneye emulator-only (MBC1, MBC2, MBC5) | 28/28 |
-| Gambatte hwtests (c-sp collection, DMG and CGB runs) | 3689/4891 (75%) |
-| Mealybug Tearoom, DMG | 4/24 |
+| Mooneye acceptance (official release, DMG ABC) | every test for the modelled hardware; the rest are boot tests for dmg0, MGB, SGB and SGB2 |
+| Mooneye emulator-only (MBC1, MBC2, MBC5) | all pass |
+| Gambatte hwtests (c-sp collection, DMG and CGB runs) | most runs pass; run by hand |
+| Mealybug Tearoom, DMG | some pass; run by hand |
 
 What is not modelled yet, and the timing constants that were fitted to
 these suites rather than derived, are listed in
@@ -65,8 +65,6 @@ these suites rather than derived, are listed in
   evidence behind them.
 - [`docs/dwarf-debugging.md`](docs/dwarf-debugging.md): stepping through
   the Rust core in Chrome's debugger via the web player.
-- [`docs/history/`](docs/history/): plans and audits from earlier phases,
-  kept for reference.
 
 ## Licence
 

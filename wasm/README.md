@@ -28,7 +28,7 @@ version `Cargo.lock` pins. Install both with the command the check prints.
 
 `.cargo/config.toml` enables `simd128`. The shipped module contains SIMD
 instructions (`wasm-tools validate` fails without it), so it will not compile on
-a browser that lacks it. Safari 27.0 on macOS compiles the shipped module.
+a browser that lacks it. Safari on macOS compiles the shipped module.
 `extended-const` is not enabled because the module does not use it.
 
 Left out, with reasons:
@@ -53,21 +53,20 @@ Left out, with reasons:
 
 ## Size and speed
 
-The shipped `.wasm` is about 74 KB (it was 68 KB before the `wasm-release`
-profile moved from opt-level `s` to 3, which is about 11% faster in V8). The name
-and producers sections are removed, and `wasm-opt` runs last. It runs
-`--flatten --rereloop -Oz`: that is 8% smaller than the raw module and as fast
-as it, whereas plain `-Oz`, `-Os`, `-O2` and `-O3` shrink it by about the same
-but run 4-7% slower in V8. Measured on Node 26 only; Safari and Firefox have not
-been measured. See `docs/benchmarking.md` for how to measure.
+The shipped `.wasm` is kept small: the name and producers sections are removed,
+and `wasm-opt` runs last, with `--flatten --rereloop -Oz`. That flag set gives a
+smaller module than the raw output at the same speed. Opt-level 3 is faster than
+`s` in V8. Plain `-Oz`, `-Os`, `-O2` and `-O3` ran within run-to-run noise of the
+chosen flags, so the flags are a size choice rather than a speed one. Safari and
+Firefox have not been measured. See `docs/benchmarking.md` for how to measure.
 
-Things measured and left alone (no speed change within about 1%, or a bad
-size trade): `simd128` and `tail-call` (the module is 2% smaller and runs the
-same without them; `tail-call` has since been dropped, see above), fat or
-thin LTO, `-C llvm-args=-inline-threshold=` below 1000, `panic = "abort"`
-(already the behaviour), the wasm stack size (the 1 MiB default; the engine
-needs more than 64 KiB and works with 256 KiB), `-C relocation-model`,
-`--lto-O3`. The debug build keeps names and DWARF, so it is much larger.
+Things measured and left alone (no clear speed change, or a bad size trade):
+`simd128` and `tail-call` (the module is smaller without them and runs the same;
+`tail-call` has since been dropped, see above), fat or thin LTO,
+`-C llvm-args=-inline-threshold=` below 1000, `panic = "abort"` (already the
+behaviour), the wasm stack size (the 1 MiB default is kept, as the engine needs
+far less), `-C relocation-model`, `--lto-O3`. The debug build keeps names and
+DWARF, so it is much larger.
 
 ## API
 

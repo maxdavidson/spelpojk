@@ -1,7 +1,8 @@
 # Benchmarking
 
 Two harnesses run the same four workloads (from `core/tests/roms`), each for
-60 warm-up frames and then 5 runs of `BENCH_FRAMES` frames (default 3000), one
+a warm-up and then several runs of `BENCH_FRAMES` frames (the defaults are in
+the bench sources), one
 `tick_cycles(154 * 456)` call per frame. They report the median and minimum
 ms/frame over the runs, the speed as a multiple of real time (59.7275 fps), and
 an FNV-1a checksum of the last completed frame.

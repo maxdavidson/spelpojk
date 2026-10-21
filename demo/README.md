@@ -1,6 +1,6 @@
 # SPELPOJK — a Game Boy Color demo
 
-A 77-second looping demo (48 bars of music), CGB only, in a 32 KB ROM.
+A looping demo with its own music, CGB only, in a 32 KB ROM.
 
 ```sh
 demo/build.sh        # needs RGBDS (brew install rgbds) and Python 3
@@ -16,7 +16,7 @@ except the 6x7 font.
 1. **Rotating logo.** A chrome logo turns about its horizontal axis over copper
    bars and a three-layer starfield.
 2. **Plasma.** An animated plasma with a sine scroller of 8x16 sprites.
-3. **Main.** A wobbling logo with a moving shine, 40 depth-sorted,
+3. **Main.** A wobbling logo with a moving shine, depth-sorted
    colour-cycled bobs, and a rainbow scroller that has a rippling reflection.
 
 ## Tricks
@@ -29,19 +29,19 @@ except the 6x7 font.
   line 0.
 - **Thousands of colours.** Rewriting palette 0 on every line gives the copper
   bars, the gradients, the chrome shading and the rainbow text their own
-  colours per line, far past the 56 BG colours the hardware has at once.
+  colours per line, far past the 32 BG colours the hardware has at once.
 - **Rotation from SCY.** For the rotating logo, each line picks the logo row it
   shows (row = k·32/band height), mirrored on the back side, with brightness
   following the angle.
 - **Reflection from SCY.** The water lines read the scroller's rows back in
   reverse, with a small SCX/SCY ripple and a darker palette.
-- **Plasma from one static tilemap.** The map holds a fixed 28-phase pattern
+- **Plasma from one static tilemap.** The map holds a fixed phase pattern
   (tile = phase mod 4, palette = phase / 4). Per-line SCX and SCY warp it, and
-  the 28 colours cycle through a 256-step ramp (fire, ocean, acid) every frame.
+  the colours cycle through a ramp (fire, ocean, acid) every frame.
 - **A curtain from the window.** The window covers the screen with a black,
   BG-priority tile. Its WX is set on every line, so the edge is a moving sine.
   Only the CPU writes are needed, no tiles change.
-- **Double speed.** The CPU runs at 8 MHz so the ~100-cycle HBlank handler
+- **Double speed.** The CPU runs at 8 MHz so the HBlank handler
   leaves room for the frame's work. The VBlank handler re-enables interrupts
   before the music runs, so the music never delays line 0's HBlank.
 - **Depth-sorted sprites.** On CGB, a lower OAM index draws on top. The bobs

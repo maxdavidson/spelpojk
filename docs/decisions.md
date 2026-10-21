@@ -34,10 +34,10 @@ Each opcode is a table of micro-ops, one bus access per M-cycle, and
 `step_mcycle` runs one M-cycle at a time. The previous executor ran whole
 instructions and ticked the devices afterwards, so a write landed at the
 end of its instruction instead of its own M-cycle, and the timing tests
-that read or write mid-instruction failed. Phase 0 of the change recorded
-46 failing tests; switching the engine to per-M-cycle stepping fixed 27,
-including every `mem_timing` test. (Plan and log:
-`history/micro-op-cpu-plan.md`.)
+that read or write mid-instruction failed. Several timing tests failed
+before the change; switching the engine to per-M-cycle stepping fixed many
+of them, including every `mem_timing` test. (The plan and log were removed from the
+tree; they are in git at `04007a8`, `docs/history/micro-op-cpu-plan.md`.)
 
 ### The legacy executor as a test oracle
 
@@ -64,8 +64,8 @@ express a register written during mode 3, or a window enabled or disabled
 mid-line, and the formula needed a 3-dot fudge for objects. The pixel
 pipeline (`ppu/fifo.rs`) follows SameBoy's `display.c`, which is
 MIT-licensed and passes the Mooneye and Gambatte suites. With it, cgb-acid2,
-dmg-acid2 and every Mooneye test pass, and the pipeline alone took Gambatte
-from 3374 to 3447 runs.
+dmg-acid2 and every Mooneye test pass, and the pipeline alone raised the
+Gambatte pass count.
 
 ### Interrupt edges and visible mode bits as two views
 
@@ -93,7 +93,7 @@ so it can be revisited when the model improves rather than tuned further.
 
 ### Gambatte and Mealybug as oracles
 
-Mooneye is small and precise; Gambatte has about 3,500 hardware-verified
+Mooneye is small and precise; Gambatte has a large set of hardware-verified
 ROMs covering combinations Mooneye does not, and Mealybug checks mid-line
 PPU effects by screenshot. A change is kept only if Mooneye, the vendored
 suites and the Gambatte score all hold or improve.

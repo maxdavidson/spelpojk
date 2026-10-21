@@ -11,8 +11,7 @@ things are needed, and both are wired up:
 
 1. Rust emits full DWARF for `wasm32-unknown-unknown` when built with
    `-C debuginfo=2`. Verified: `.debug_info`, `.debug_str`, `.debug_line`,
-   `.debug_loc`, `.debug_abbrev` and `.debug_ranges`, DWARF32 version 4,
-   ~101k DIEs.
+   `.debug_loc`, `.debug_abbrev` and `.debug_ranges`, DWARF32 version 4.
 2. `wasm-bindgen --keep-debug` passes those sections through to its output.
 
 ## The paths are already local
@@ -39,9 +38,8 @@ npm run dev                  # predev builds both glue profiles, then serves
 `npm run dev` serves the **debug** glue in `wasm/dist/debug/`, which is what you
 want while debugging: the `development` export condition picks it under
 Vite. `npm run build` ships the **release** glue in `wasm/dist/release/`, since
-the production build takes the default export. The debug `.wasm` is about
-4.7 MB against about 100 KB for release, so it must not end up in a release
-bundle. Running `npx vite` directly skips the `predev` and `prebuild` hooks,
+the production build takes the default export. The debug `.wasm` is many times
+larger than the release one, so it must not end up in a release bundle. Running `npx vite` directly skips the `predev` and `prebuild` hooks,
 so it serves whatever was built last.
 
 ## In Chrome
