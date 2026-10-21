@@ -348,7 +348,10 @@ impl PPU {
     let (vis_dot, vis_vbl) = if dot >= vlag {
       (dot - vlag, in_vbl)
     } else {
-      (dot + CYCLES_PER_SCANLINE - vlag, self.line == 0 || self.line > 144)
+      (
+        dot + CYCLES_PER_SCANLINE - vlag,
+        self.line == 0 || self.line > 144,
+      )
     };
     // Mode 3 ends when its 160th pixel is out (see `fifo`); until then the
     // line is still in mode 3.

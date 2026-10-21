@@ -38,6 +38,12 @@ fn a_pending_dma_stall_is_not_traced_as_an_instruction() {
   emu.write(0xFF55, 0x00); // GDMA, one block
   let out = emu.trace_instructions(2);
   assert!(!out.contains("LOOP"), "{out}");
-  assert!(out.lines().next().expect("a line").contains("0100"), "{out}");
-  assert!(out.lines().nth(1).expect("a line").contains("0101"), "{out}");
+  assert!(
+    out.lines().next().expect("a line").contains("0100"),
+    "{out}"
+  );
+  assert!(
+    out.lines().nth(1).expect("a line").contains("0101"),
+    "{out}"
+  );
 }

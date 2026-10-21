@@ -491,10 +491,16 @@ fn audio_off_makes_no_samples_and_on_again_does() {
   for _ in 0..1000 {
     apu.tick(TCycles(70));
   }
-  assert!(apu.take_samples().is_empty(), "no samples while audio is off");
+  assert!(
+    apu.take_samples().is_empty(),
+    "no samples while audio is off"
+  );
   apu.set_audio_enabled(true);
   for _ in 0..1000 {
     apu.tick(TCycles(70));
   }
-  assert!(!apu.take_samples().is_empty(), "samples again once audio is on");
+  assert!(
+    !apu.take_samples().is_empty(),
+    "samples again once audio is on"
+  );
 }
