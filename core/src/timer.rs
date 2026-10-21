@@ -165,8 +165,8 @@ impl Timer {
     // selected bit in the span are a count of multiples of its period
     // crossed, and TIMA absorbs them unless it would overflow. The step loop
     // below handles everything else, with identical results. Wasm only: it
-    // does not inline the step loop and gains about 3% from this, while
-    // native, which unrolls the loop, loses 3-4% on timer-heavy ROMs.
+    // does not inline the step loop and gains from this, while native, which
+    // unrolls the loop, loses on timer-heavy ROMs.
     #[cfg(target_arch = "wasm32")]
     let n = cycles.0;
     #[cfg(target_arch = "wasm32")]

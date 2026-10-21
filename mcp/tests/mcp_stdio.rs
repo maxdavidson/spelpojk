@@ -155,7 +155,7 @@ fn drives_every_tool_over_stdio() {
   assert_eq!(started["mode"], "Cgb");
   assert_eq!(started["mapper"], "MBC1");
 
-  // Advance with no input: a wait-only lane. halt_bug.gb runs ~4 frames
+  // Advance with no input: a wait-only lane. halt_bug.gb runs a few frames
   // with the LCD on, then switches it off as its own test design.
   let waited = c.call("input", &json!({"actions": [[{"frames": 10}]]}));
   assert!(

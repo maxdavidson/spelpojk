@@ -259,7 +259,7 @@ impl ApplicationHandler for App {
     // Turbo is uncapped on purpose, so it keeps polling. Everything else
     // sleeps until the next check: the audio backlog drains at the device
     // rate, so checking every few milliseconds is enough. Spinning here
-    // (or sleeping 1 ms inside the loop) burned about a fifth of a core.
+    // (or sleeping 1 ms inside the loop) burned a noticeable share of a core.
     elwt.set_control_flow(if self.turbo {
       ControlFlow::Poll
     } else {

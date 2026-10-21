@@ -29,22 +29,20 @@ mod_module_files = "warn"
 [profile.dev]
 opt-level = 1
 
-# Full LTO and one codegen unit (native): fat LTO + one unit is 6% faster than
-# thin LTO with 16 units, opt-level 3 is 10% faster than 2 and 12% faster than
-# `s`; `target-cpu=native` changes nothing, so it is not set. The wasm build
+# Full LTO and one codegen unit (native): fat LTO with one unit is measured
+# faster than thin LTO with 16 units, and opt-level 3 faster than 2 and `s`;
+# `target-cpu=native` changes nothing, so it is not set. The wasm build
 # overrides this in `wasm-release` below.
 [profile.release]
 lto = "fat"
 codegen-units = 1
 
 # The shipped web build: optimised for speed, then lightly for size.
-# Measured on Node 26 (V8), 4 workloads, geometric mean of the median ms/frame
-# (docs/benchmarking.md): opt-level "s" 2.06 ms at 67.9 KB, 2 about 7% faster
-# at +5% size, 3 about 11% faster at +8% size (73.6 KB). Opt-level 3 is the
-# only one whose speed is worth the bytes. `lto` is "off" on purpose: the
+# Measured on Node (V8) with the workloads in docs/benchmarking.md: opt-level 3
+# is the only one whose speed is worth its bytes over `s`. `lto` is "off" on purpose: the
 # `wasm` crate builds as `cdylib` + `rlib`, and Cargo does not run LTO for a
 # crate with an rlib output anyway, so "fat" here was a no-op. Real fat LTO
-# (cdylib only) was measured: 1.7% faster for 8% more bytes, so it is left off.
+# (cdylib only) was measured faster but larger, so it is left off.
 # `panic = "abort"` is already the behaviour on wasm32-unknown-unknown and
 # changes nothing in the output; overflow checks and debug assertions are off
 # in release. The wasm-opt step in `wasm/package.json` matters for speed too.
@@ -55,8 +53,8 @@ lto = "off"
 
 # A wasm build that keeps DWARF, for debugging the core in Chrome. It inherits
 # the release profile, so it runs at the speed of the shipped build. Inheriting
-# `dev` ran the emulator about ten times slower in the browser (6 fps against
-# 60), which made it useless for watching the game run.
+# `dev` ran the emulator many times slower in the browser, which made it
+# useless for watching the game run.
 #
 # `wasm-bindgen` strips debug sections unless told not to, so this profile is
 # only useful together with its `--keep-debug` flag -- see the
@@ -67,8 +65,8 @@ lto = "off"
 # the .wasm, where the browser cannot see it. `strip = "none"` guards against
 # the debuginfo being discarded even though it was generated.
 #
-# The artefact is about 6.5 MB, against about 144 KB for the shipped release, so
-# it is for local debugging and is never shipped. It is written to
+# The artefact is many times larger than the shipped release, so it is for
+# local debugging and is never shipped. It is written to
 # `wasm/dist/debug/`, next to the release glue in `wasm/dist/release/`.
 #
 # `lto = "off"` matches the shipped wasm-release, so the code runs as it does

@@ -666,7 +666,7 @@ impl Mode3 {
 
   /// Advance the background/window fetcher by one dot.
   // Inlined into the dot loop it is faster on wasm and slower natively
-  // (measured: about -8% and +4% a frame).
+  // (measured; see docs/benchmarking.md).
   #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
   fn advance_fetcher(&mut self, r: Regs, ly: u8, window_y: u8, mem: &Memory) {
     let (lcdc, cgb) = (r.lcdc, r.cgb);
