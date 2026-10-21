@@ -172,7 +172,6 @@ mod halt_bug {
     )
     .logging(&log);
     cpu.tick(&mut bus);
-    drop(bus);
     (cpu, log.into_inner().into_iter().map(|a| a.addr).collect())
   }
 

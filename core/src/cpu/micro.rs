@@ -1710,10 +1710,10 @@ mod tests {
     for &op in ops {
       if let Some(text) = item(op) {
         cycles.push(vec![text]);
-      } else if let SetPc(p) = op {
-        if let Some(last) = cycles.last_mut() {
-          last.push(format!("PC<-{}", pc_src(p)));
-        }
+      } else if let SetPc(p) = op
+        && let Some(last) = cycles.last_mut()
+      {
+        last.push(format!("PC<-{}", pc_src(p)));
       }
     }
     if cycles.is_empty() {

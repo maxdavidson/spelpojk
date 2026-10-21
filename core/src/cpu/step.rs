@@ -202,7 +202,7 @@ impl CPU {
           let cb_op = bus.read(self.pc);
           self.pc = self.pc.wrapping_add(1);
           f.cb = Some(cb_op);
-          f.ops = &CB[usize::from(cb_op)];
+          f.ops = CB[usize::from(cb_op)];
           f.idx = 0;
         }
         MicroOp::ReadImm8(tmp) => {
@@ -358,7 +358,7 @@ impl CPU {
     InFlight {
       op,
       cb: None,
-      ops: &BASE[usize::from(op)],
+      ops: BASE[usize::from(op)],
       idx: 1,
       m: 1,
       t: [0; 2],

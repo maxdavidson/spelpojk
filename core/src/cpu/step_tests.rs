@@ -175,7 +175,6 @@ fn run_legacy(m: &mut Machine) -> (Vec<Access>, u32) {
   )
   .logging(&log);
   let cost = m.cpu.tick(&mut bus).0;
-  drop(bus);
   let trace = log
     .into_inner()
     .into_iter()
@@ -196,7 +195,6 @@ fn run_step(m: &mut Machine) -> (Vec<Access>, u32) {
   )
   .logging(&log);
   let cost = m.cpu.step(&mut bus).0;
-  drop(bus);
   (log.into_inner(), cost)
 }
 

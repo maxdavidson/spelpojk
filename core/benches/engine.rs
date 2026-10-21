@@ -58,7 +58,7 @@ fn run(name: &'static str, rom: &str, frames: u32) -> Result {
     let start = Instant::now();
     let mut cycles = 0_u64;
     for _ in 0..frames {
-      cycles += u64::from(engine.tick_cycles(black_box(FRAME_CYCLES)));
+      cycles += engine.tick_cycles(black_box(FRAME_CYCLES));
     }
     let secs = start.elapsed().as_secs_f64();
     black_box(cycles);
