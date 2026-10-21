@@ -3,7 +3,7 @@
 //! post-boot BGP/OBP palette defaults the boot ROM leaves behind.
 mod support;
 
-use spelpojk::{Engine, SystemMode};
+use spelpojk_core::{Engine, SystemMode};
 
 /// 32 KiB zeroed ROM with the given CGB header flag and a valid checksum.
 /// The CPU idles on a stream of NOPs from 0x0100 — harmless, and it keeps

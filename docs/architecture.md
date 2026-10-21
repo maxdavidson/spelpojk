@@ -1,6 +1,6 @@
 # Architecture
 
-How the `spelpojk` core works. The crate-level map is in
+How the `spelpojk-core` crate works. The crate-level map is in
 [`core/README.md`](../core/README.md); the evidence behind the choices
 described here is in [`decisions.md`](decisions.md), and the constants that
 were fitted to test suites are listed in [`accuracy.md`](accuracy.md).

@@ -7,7 +7,7 @@ were fitted to tests rather than derived, and what is not modelled.
 
 ### In `cargo test`
 
-`cargo test --release -p spelpojk` runs the unit tests and the vendored
+`cargo test --release -p spelpojk-core` runs the unit tests and the vendored
 ROMs under `core/tests/roms/`. Everything passes.
 
 | Suite | Test file | Notes |

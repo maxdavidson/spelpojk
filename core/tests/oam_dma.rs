@@ -3,7 +3,7 @@
 //! behavior, and restart-by-rewrite.
 mod support;
 
-use spelpojk::Engine;
+use spelpojk_core::Engine;
 
 /// 32 KiB zeroed ROM with a valid header (mapper None). Logo area stays
 /// zeroed: logo enforcement was removed. It jumps to HRAM at once, as code

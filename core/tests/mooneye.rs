@@ -16,7 +16,7 @@
 //!
 //! Current state: all 66 pass.
 
-use spelpojk::{Engine, SystemMode};
+use spelpojk_core::{Engine, SystemMode};
 
 /// Cycle ceiling per ROM: 400 x 100k. Mooneye tests are short; the
 /// ceiling only bounds a broken run.

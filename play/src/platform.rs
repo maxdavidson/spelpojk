@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use spelpojk::{Engine, EngineError, RealTimeClock};
+use spelpojk_core::{Engine, EngineError, RealTimeClock};
 
 /// Wall clock from the OS. Not available on wasm32 (no OS clock there),
 /// which is exactly why it lives here and not in the core.

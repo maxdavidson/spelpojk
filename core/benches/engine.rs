@@ -1,7 +1,7 @@
 //! Throughput benchmark: emulated frames per second on four ROMs, one per
 //! hot subsystem. `harness = false`, std only. See docs/benchmarking.md.
 //!
-//! Usage: `cargo bench -p spelpojk --bench engine -- [--json] [filter]`
+//! Usage: `cargo bench -p spelpojk-core --bench engine -- [--json] [filter]`
 //! Env: `BENCH_FRAMES` (frames per run, default 3000), `BENCH_JSON=1`.
 //!
 //! The checksum is an FNV-1a hash over the last completed frame (each pixel as
@@ -12,7 +12,7 @@ use std::hint::black_box;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use spelpojk::Engine;
+use spelpojk_core::Engine;
 
 const FRAME_CYCLES: u64 = 154 * 456;
 const WARMUP_FRAMES: u32 = 60;

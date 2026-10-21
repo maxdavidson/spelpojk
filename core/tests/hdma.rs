@@ -3,7 +3,7 @@
 //! masking, length encoding, readback, and the running-bit lifecycle.
 mod support;
 
-use spelpojk::{Engine, SystemMode};
+use spelpojk_core::{Engine, SystemMode};
 
 /// 32 KiB zeroed CGB ROM (mapper None, CGB flag set). The CPU idles on a
 /// stream of NOPs from 0x0100 — harmless, and it drives the PPU so paced

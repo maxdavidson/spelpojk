@@ -2,7 +2,7 @@
 //! VRAM DMA stall does not show up as an instruction.
 mod support;
 
-use spelpojk::{Engine, SystemMode};
+use spelpojk_core::{Engine, SystemMode};
 
 fn engine(program: &[u8]) -> Engine {
   let mut rom = vec![0u8; 32 * 1024];

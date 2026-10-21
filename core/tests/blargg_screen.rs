@@ -7,7 +7,7 @@
 //! "Passed". A change to the rendered text, or a ROM that reports a failure,
 //! changes the hash.
 
-use spelpojk::Engine;
+use spelpojk_core::Engine;
 
 /// FNV-1a over the completed frame's pixel words.
 fn frame_hash(frame: &[u16]) -> u64 {

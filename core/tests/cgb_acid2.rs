@@ -18,7 +18,7 @@
 //! only (the "mole" sprite at OAM 28 loses to the yellow square at OAM
 //! 27 despite its lower X).
 
-use spelpojk::SystemMode;
+use spelpojk_core::SystemMode;
 
 /// One frame in master-clock T-cycles.
 const FRAME_CYCLES: u64 = 154 * 456;
@@ -40,7 +40,7 @@ fn cgb_acid2_matches_reference() {
 
   // CGB-only ROM; be explicit so a future auto-detect change cannot
   // silently boot it as DMG.
-  let mut emu = spelpojk::Engine::new_in_mode(rom, SystemMode::Cgb)
+  let mut emu = spelpojk_core::Engine::new_in_mode(rom, SystemMode::Cgb)
     .expect("cgb-acid2 must build");
 
   for _ in 0..WARMUP_FRAMES {

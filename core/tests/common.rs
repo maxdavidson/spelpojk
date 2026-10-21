@@ -46,7 +46,7 @@ pub fn assert_rom_passes(name: &str, rom: &'static [u8]) {
 pub fn assert_rom_passes_in(
   name: &str,
   rom: &'static [u8],
-  mode: Option<spelpojk::SystemMode>,
+  mode: Option<spelpojk_core::SystemMode>,
 ) {
   match run_rom_in(rom, ROM_BUDGET_CHUNKS, mode) {
     RomResult::Pass => {}
@@ -103,11 +103,11 @@ macro_rules! blargg_tests_in {
 pub fn run_rom_in(
   rom: &'static [u8],
   max_chunks: u64,
-  mode: Option<spelpojk::SystemMode>,
+  mode: Option<spelpojk_core::SystemMode>,
 ) -> RomResult {
   let built = match mode {
-    Some(mode) => spelpojk::Engine::new_in_mode(rom, mode),
-    None => spelpojk::Engine::new(rom),
+    Some(mode) => spelpojk_core::Engine::new_in_mode(rom, mode),
+    None => spelpojk_core::Engine::new(rom),
   };
   let mut emu = match built {
     Ok(emu) => emu,
@@ -153,7 +153,7 @@ pub fn run_rom_in(
 ///
 /// Returns `None` if the signature at $A001-$A003 is not present (the test
 /// has not written its result yet, or does not use the memory output).
-pub fn read_memory_result(emu: &mut spelpojk::Engine) -> Option<String> {
+pub fn read_memory_result(emu: &mut spelpojk_core::Engine) -> Option<String> {
   let sig: [u8; 3] = [emu.read(0xA001), emu.read(0xA002), emu.read(0xA003)];
   if sig != [0xDE, 0xB0, 0x61] {
     return None;

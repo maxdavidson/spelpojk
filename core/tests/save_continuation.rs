@@ -2,7 +2,7 @@
 //! uninterrupted run does. The save here is taken mid-transfer on the link
 //! cable, so the in-flight serial byte has to survive the round trip too.
 
-use spelpojk::Engine;
+use spelpojk_core::Engine;
 
 const ROM: &[u8] = include_bytes!("roms/blargg/instr_timing.gb");
 

@@ -1,7 +1,7 @@
 [package]
 # Portable Game Boy core: CPU/APU/PPU/timer/mappers, no OS or UI deps.
 # The play frontend lives in play/, the JS bridge in wasm/, the MCP server in mcp/.
-name = "spelpojk"
+name = "spelpojk-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

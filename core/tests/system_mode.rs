@@ -2,7 +2,7 @@
 //! `with_mode` override (like the hardware boot choice).
 mod support;
 
-use spelpojk::{Engine, SystemMode};
+use spelpojk_core::{Engine, SystemMode};
 
 /// 32 KiB ROM with a valid header and the given CGB flag.
 fn mode_rom(cgb_flag: u8) -> Vec<u8> {

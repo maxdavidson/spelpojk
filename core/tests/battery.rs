@@ -3,7 +3,7 @@
 //! frontend wrapper's job — see the desktop crate).
 mod support;
 
-use spelpojk::Engine;
+use spelpojk_core::Engine;
 
 /// 32 KiB ROM with MBC1 + RAM + battery, 8 KiB RAM, valid checksum.
 fn battery_rom() -> Vec<u8> {

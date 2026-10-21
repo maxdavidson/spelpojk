@@ -10,7 +10,7 @@ server that lets an AI agent play and debug games.
 
 | Path | What it is |
 |---|---|
-| [`core/`](core/README.md) | `spelpojk`: the emulator. CPU, PPU, APU, timer, serial, DMA, mappers. No platform I/O. |
+| [`core/`](core/README.md) | `spelpojk-core`: the emulator. CPU, PPU, APU, timer, serial, DMA, mappers. No platform I/O. |
 | [`play/`](play/README.md) | `spelpojk-play`: desktop player (winit, pixels, cpal). |
 | [`wasm/`](wasm/README.md) | `spelpojk-wasm`: wasm-bindgen bridge over the core for browsers. Its generated glue is the `spelpojk-wasm` npm package. |
 | [`web/`](web/README.md) | Browser player (React, Vite, AudioWorklet), an npm workspace. |
@@ -30,7 +30,7 @@ npm install
 npm run dev --workspace web
 
 # Run the core's test suite (unit tests and the vendored test ROMs).
-cargo test --release -p spelpojk
+cargo test --release -p spelpojk-core
 ```
 
 The MCP server is registered for Claude Code in `.mcp.json`; see

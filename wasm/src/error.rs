@@ -9,7 +9,7 @@
 //! what it wraps, so the code names the innermost cause. The codes are listed
 //! in `wasm/README.md`.
 
-use spelpojk::{
+use spelpojk_core::{
   CartridgeError, CartridgeTypeError, DestinationCodeError, HeaderError,
   MapperError, RamSizeError, RomSizeError, SaveStateError, SystemMode,
   TitleError,
@@ -103,10 +103,10 @@ impl From<Detail> for JsValue {
   }
 }
 
-impl From<spelpojk::EngineError> for BridgeError {
-  fn from(error: spelpojk::EngineError) -> Self {
+impl From<spelpojk_core::EngineError> for BridgeError {
+  fn from(error: spelpojk_core::EngineError) -> Self {
     match error {
-      spelpojk::EngineError::Rom(error) => error.into(),
+      spelpojk_core::EngineError::Rom(error) => error.into(),
     }
   }
 }
@@ -287,7 +287,7 @@ extern "C" {
 
 #[cfg(test)]
 mod tests {
-  use spelpojk::{
+  use spelpojk_core::{
     CartridgeError, HeaderError, MapperError, MapperType, RomSizeError,
     SaveStateError, SystemMode,
   };
@@ -296,18 +296,20 @@ mod tests {
 
   #[test]
   fn a_wrapped_error_keeps_the_code_of_its_innermost_cause() {
-    let error =
-      BridgeError::from(spelpojk::EngineError::Rom(CartridgeError::Header(
-        HeaderError::RomSize(RomSizeError::InvalidCode { code: 0x09 }),
-      )));
+    let error = BridgeError::from(spelpojk_core::EngineError::Rom(
+      CartridgeError::Header(HeaderError::RomSize(RomSizeError::InvalidCode {
+        code: 0x09,
+      })),
+    ));
     assert_eq!(error.code, "rom.unknown-rom-size");
     assert_eq!(error.details, [("byte", Detail::Number(0x09))]);
   }
 
   #[test]
   fn the_core_error_for_a_short_rom_is_too_short() {
-    let error =
-      BridgeError::from(spelpojk::Engine::new(vec![0_u8; 16]).err().unwrap());
+    let error = BridgeError::from(
+      spelpojk_core::Engine::new(vec![0_u8; 16]).err().unwrap(),
+    );
     assert_eq!(error.code, "rom.too-short");
     assert_eq!(error.details, [("size", Detail::Number(16))]);
     assert_eq!(
@@ -318,7 +320,7 @@ mod tests {
 
   #[test]
   fn a_state_that_is_not_one_names_its_magic() {
-    let error = spelpojk::SaveState::load_from_bytes(&[0; 16])
+    let error = spelpojk_core::SaveState::load_from_bytes(&[0; 16])
       .err()
       .unwrap();
     let error = BridgeError::from(error);

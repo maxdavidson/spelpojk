@@ -11,7 +11,7 @@
 mod common;
 
 blargg_tests_in! {
-  spelpojk::SystemMode::Dmg =>
+  spelpojk_core::SystemMode::Dmg =>
   oam_bug_1_lcd_sync: "tests/roms/blargg/oam_bug_singles/1-lcd_sync.gb",
   oam_bug_2_causes: "tests/roms/blargg/oam_bug_singles/2-causes.gb",
   oam_bug_3_non_causes: "tests/roms/blargg/oam_bug_singles/3-non_causes.gb",
@@ -40,7 +40,8 @@ fn oam_bug_7_timing_effect() {
   assert_eq!(&rom[TEXT_OUT..TEXT_OUT + 4], &[0xE5, 0xF5, 0xFA, 0x83]);
   rom[TEXT_OUT] = 0xC9; // RET
   let mut emu =
-    spelpojk::Engine::new_in_mode(rom, spelpojk::SystemMode::Dmg).unwrap();
+    spelpojk_core::Engine::new_in_mode(rom, spelpojk_core::SystemMode::Dmg)
+      .unwrap();
   for _ in 0..common::ROM_BUDGET_CHUNKS {
     emu.tick_cycles(100_000);
     let signed = [emu.read(0xA001), emu.read(0xA002), emu.read(0xA003)];

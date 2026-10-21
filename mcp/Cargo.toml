@@ -1,4 +1,4 @@
-# Bug-hunting MCP server: exposes the portable `spelpojk` Game Boy core to an
+# Bug-hunting MCP server: exposes the portable `spelpojk-core` Game Boy core to an
 # AI agent over the Model Context Protocol. The core already owns everything a
 # game needs (CPU/APU/PPU/timer/mappers); this crate is thin glue that turns
 # it into deterministic, frame-addressable tools.
@@ -24,7 +24,7 @@ workspace = true
 
 [dependencies]
 thiserror = "2.0.9"
-spelpojk = { path = "../core" }
+spelpojk-core = { path = "../core" }
 # server + macros for the #[tool] system, schemars for JSON Schema tool defs,
 # transport-io for the stdio transport.
 rmcp = { version = "3.5.1", features = ["server", "macros", "schemars", "transport-io", "local"] }

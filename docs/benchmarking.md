@@ -21,7 +21,7 @@ changed.
 
 Native (the `bench` profile inherits `release`: fat LTO, one codegen unit):
 
-    cargo bench -p spelpojk --bench engine -- [--json] [filter]
+    cargo bench -p spelpojk-core --bench engine -- [--json] [filter]
 
 Wasm (shipped `wasm-release` profile, opt-level 3, then `wasm-opt --flatten --rereloop -Oz`):
 
@@ -46,7 +46,7 @@ exits non-zero if any checksum differs.
 
 Native: build the bench with line tables, then sample it.
 
-    CARGO_PROFILE_BENCH_DEBUG=1 cargo bench -p spelpojk --bench engine --no-run
+    CARGO_PROFILE_BENCH_DEBUG=1 cargo bench -p spelpojk-core --bench engine --no-run
     samply record target/release/deps/engine-<hash> cpu_instrs
     # or, without samply (macOS):
     target/release/deps/engine-<hash> cpu_instrs & sample $! 8 -file out.txt

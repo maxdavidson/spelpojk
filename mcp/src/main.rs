@@ -1,4 +1,4 @@
-//! `spelpojk-mcp` — a headless MCP server that drives the `spelpojk` Game Boy core.
+//! `spelpojk-mcp` — a headless MCP server that drives the `spelpojk-core` Game Boy core.
 //!
 //! It exposes a deterministic, frame-addressable tool set to an AI agent so it
 //! can play games and hunt bugs:
@@ -49,7 +49,7 @@ use rmcp::{
   serve_server, tool, tool_handler, tool_router,
 };
 use serde::Deserialize;
-use spelpojk::{Button, Engine, SaveState};
+use spelpojk_core::{Button, Engine, SaveState};
 
 const FRAME_CYCLES: u64 = 154 * 456;
 /// `tick_to_vblank` budget per frame. Generous: a frame is `FRAME_CYCLES` at

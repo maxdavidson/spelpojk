@@ -6,7 +6,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::path::PathBuf;
 
-use spelpojk::Engine;
+use spelpojk_core::Engine;
 
 struct Counting;
 

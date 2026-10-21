@@ -1,4 +1,4 @@
-# spelpojk (core)
+# spelpojk-core
 
 The emulator itself: SM83 CPU, PPU, APU, timer, serial port, OAM and VRAM
 DMA, joypad, and the MBC1, MBC2, MBC3 (with RTC) and MBC5 mappers, for both
@@ -23,7 +23,7 @@ injected trait, so the same core runs natively, in wasm, and headless.
 ## Using it
 
 ```rust
-use spelpojk::{Button, Engine};
+use spelpojk_core::{Button, Engine};
 
 let rom = std::fs::read("game.gb")?;
 // The ROM header picks DMG or CGB; `Engine::new_in_mode` forces one.
@@ -63,7 +63,7 @@ Debugging hooks: `cpu_regs`, `read` (side-effect free), `write`,
 ## Tests
 
 ```sh
-cargo test --release -p spelpojk
+cargo test --release -p spelpojk-core
 ```
 
 - Unit tests live beside the code (`#[cfg(test)]` modules and `src/tests/`).

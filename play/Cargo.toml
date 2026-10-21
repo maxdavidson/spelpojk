@@ -15,7 +15,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
-spelpojk = { path = "../core" }
+spelpojk-core = { path = "../core" }
 cpal = "0.15"
 pixels = "0.17"
 thiserror = "2.0.9"

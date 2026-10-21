@@ -9,7 +9,7 @@
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use spelpojk::Button;
+use spelpojk_core::Button;
 use spelpojk_play::audio::{AudioOut, MAX_FRAMES_PER_WAKE, TARGET_FRAMES};
 use spelpojk_play::{platform, video};
 use winit::application::ApplicationHandler;
@@ -62,7 +62,7 @@ fn exit_on_error(elwt: &ActiveEventLoop, err: &dyn std::fmt::Display) {
 }
 
 struct App {
-  emu: spelpojk::Engine,
+  emu: spelpojk_core::Engine,
   rom_path: String,
   audio: Option<AudioOut>,
   window: Option<std::sync::Arc<Window>>,

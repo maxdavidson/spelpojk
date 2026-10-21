@@ -1,4 +1,4 @@
-//! WebAssembly bridge over the [`spelpojk`] core for browser frontends.
+//! WebAssembly bridge over the [`spelpojk_core`] core for browser frontends.
 //!
 //! Design notes for the JS side:
 //! - The core is panic-free across this API: construction validates the
@@ -20,7 +20,7 @@
 //! - Names are Rust `snake_case` here and camelCase in JS, set per item with
 //!   `js_name`: wasm-bindgen has no blanket rename.
 
-use spelpojk::{
+use spelpojk_core::{
   Button as CoreButton, CartridgeHeader, ColorGameBoy, Features, MapperType,
 };
 use wasm_bindgen::prelude::*;
@@ -84,7 +84,7 @@ impl Button {
 /// drift against the APU.
 struct JsClock;
 
-impl spelpojk::RealTimeClock for JsClock {
+impl spelpojk_core::RealTimeClock for JsClock {
   // Seconds since the epoch are positive and fit a u32 until 2106.
   #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
   fn current_seconds(&self) -> u32 {
@@ -104,7 +104,7 @@ pub fn start() {
 
 #[wasm_bindgen]
 pub struct Engine {
-  inner: spelpojk::Engine,
+  inner: spelpojk_core::Engine,
 }
 
 #[wasm_bindgen]
@@ -117,7 +117,7 @@ impl Engine {
   /// Game Boy image.
   #[wasm_bindgen(constructor)]
   pub fn new(rom: &[u8]) -> Result<Engine, BridgeError> {
-    let mut inner = spelpojk::Engine::new(rom.to_vec())?;
+    let mut inner = spelpojk_core::Engine::new(rom.to_vec())?;
     inner.set_clock(Box::new(JsClock));
     Ok(Self { inner })
   }
@@ -300,7 +300,7 @@ impl Engine {
   /// game.
   #[wasm_bindgen(js_name = loadState)]
   pub fn load_state(&mut self, data: &[u8]) -> Result<(), BridgeError> {
-    let state = spelpojk::SaveState::load_from_bytes(data)?;
+    let state = spelpojk_core::SaveState::load_from_bytes(data)?;
     self.inner.load_state(state).map_err(BridgeError::from)
   }
 }

@@ -4,7 +4,7 @@
 
 mod support;
 
-use spelpojk::Engine;
+use spelpojk_core::Engine;
 
 #[test]
 fn undefined_opcode_hangs_the_cpu_through_interrupts() {
