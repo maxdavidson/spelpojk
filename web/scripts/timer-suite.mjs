@@ -11,14 +11,19 @@ const url = process.argv[2] ?? "https://localhost:5173/timer-suite.html";
 const out = process.argv[3] ?? "timer-suite-report.json";
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
-const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+const browser = await chromium.launch({
+  executablePath: CHROME,
+  headless: true,
+});
 // The dev server serves HTTPS with a self-signed certificate.
 const page = await browser.newPage({ ignoreHTTPSErrors: true });
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 await page.goto(url);
 await page.click("#run");
-await page.waitForFunction(() => document.body.dataset.done === "1", null, { timeout: 600_000 });
+await page.waitForFunction(() => document.body.dataset.done === "1", null, {
+  timeout: 600_000,
+});
 const report = await page.evaluate(() => window.__timerReport);
 await browser.close();
 
@@ -26,7 +31,9 @@ writeFileSync(out, JSON.stringify(report, null, 1));
 const cell = (v) => (v === undefined || v === null ? "-" : String(v));
 for (const test of report.tests) {
   if (test.status !== "ok") {
-    console.log(`${test.name.padEnd(48)} ${test.status}${test.error ? `: ${test.error}` : ""}`);
+    console.log(
+      `${test.name.padEnd(48)} ${test.status}${test.error ? `: ${test.error}` : ""}`,
+    );
     continue;
   }
   const s = test.stats;
