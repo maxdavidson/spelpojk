@@ -29,9 +29,9 @@ pub enum Button {
 }
 
 impl Button {
-  /// Bit index of this button in [`Joypad`]'s pressed mask. The single
-  /// place where the discriminant becomes a shift amount.
-  const fn bit(self) -> u8 {
+  /// Bit index of this button in a held mask, as [`Joypad::set_mask`] takes
+  /// it. The single place where the discriminant becomes a shift amount.
+  pub const fn bit(self) -> u8 {
     self as u8
   }
 }
@@ -120,6 +120,15 @@ impl Joypad {
     } else {
       self.pressed &= !mask;
     }
+    self.poll(mem);
+  }
+
+  /// Host input: the whole held set at once, with each held button's
+  /// [`Button::bit`] set. Replaces every button's state and polls once, so a
+  /// change to several buttons raises the interrupt that pressing them one by
+  /// one would.
+  pub fn set_mask(&mut self, held: u8, mem: &mut crate::memory::Memory) {
+    self.pressed = held;
     self.poll(mem);
   }
 }
@@ -234,6 +243,52 @@ mod tests {
     assert_eq!(mem.interrupt_flags() & 0x10, 0);
     joy.write(0x10, &mut mem); // selecting the held button's group falls
     assert_eq!(mem.interrupt_flags() & 0x10, 0x10);
+  }
+
+  #[test]
+  fn mask_raises_only_a_net_falling_edge() {
+    // xorshift64: a spread of start states and target masks, each under every
+    // select line.
+    let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = move || {
+      seed ^= seed << 13;
+      seed ^= seed >> 7;
+      seed ^= seed << 17;
+      seed
+    };
+    for _ in 0..256 {
+      let start = next() as u8;
+      let target = next() as u8;
+      for select in [0x30u8, 0x20, 0x10, 0x00] {
+        let (mut joy, mut mem) = joypad();
+        joy.set_mask(start, &mut mem);
+        joy.write(select, &mut mem);
+        let before = joy.read(0xFF00) & 0x0F;
+        mem.clear_interrupts();
+
+        joy.set_mask(target, &mut mem);
+        let after = joy.read(0xFF00) & 0x0F;
+        // The interrupt is a high-to-low fall of any presented bit, measured
+        // across the whole update.
+        let falls = before & !after != 0;
+        let case =
+          format!("start {start:#04X} target {target:#04X} sel {select:#04X}");
+        assert_eq!(joy.pressed, target, "{case}: held");
+        assert_eq!(mem.interrupt_flags() & 0x10 != 0, falls, "{case}: IF");
+      }
+    }
+  }
+
+  #[test]
+  fn a_swap_that_keeps_a_line_low_raises_nothing() {
+    // Right held, then released and A pressed in one update, with both groups
+    // selected. P1 bit 0 is Right AND A: low before and after, so no edge.
+    let (mut joy, mut mem) = joypad();
+    joy.write(0x00, &mut mem);
+    joy.set_pressed(Button::Right, true, &mut mem);
+    mem.clear_interrupts();
+    joy.set_mask(1 << Button::A.bit(), &mut mem);
+    assert_eq!(mem.interrupt_flags() & 0x10, 0);
   }
 }
 

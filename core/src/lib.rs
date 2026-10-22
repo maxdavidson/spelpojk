@@ -10,7 +10,8 @@
 //! - audio: [`Engine::take_audio`] (44.1 kHz stereo `i16`, L,R
 //!   interleaved, drained), or [`Engine::audio_buffer`] +
 //!   [`Engine::consume_audio`] for allocation-free host-paced reads
-//! - input: [`Engine::set_button_pressed`] (pushed in)
+//! - input: [`Engine::set_button_pressed`] or [`Engine::set_button_mask`]
+//!   (pushed in)
 //! - time: [`RealTimeClock`] (injected via [`Engine::set_clock`];
 //!   the core default is [`FrozenClock`])
 //! - persistence: [`Engine::save_battery_bytes`] /

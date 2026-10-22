@@ -223,6 +223,12 @@ impl Engine {
     self.joypad.set_pressed(button, pressed, &mut self.mem);
   }
 
+  /// Host input: the whole held set at once, with each held button's
+  /// [`Button::bit`] set. Replaces every button's state.
+  pub fn set_button_mask(&mut self, held: u8) {
+    self.joypad.set_mask(held, &mut self.mem);
+  }
+
   /// Host write to any address: routed through the bus so device
   /// side effects (mapper regs, APU, timer, joypad select) apply,
   /// exactly as for CPU writes.

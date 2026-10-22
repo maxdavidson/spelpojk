@@ -216,10 +216,13 @@ impl Engine {
   /// is released. Bits above the eighth are ignored.
   #[wasm_bindgen(js_name = setButtonMask)]
   pub fn set_button_mask(&mut self, mask: u8) {
+    let mut held = 0;
     for button in Button::ALL {
-      let pressed = (mask & (1 << (button as u8))) != 0;
-      self.inner.set_button_pressed(button.core(), pressed);
+      if mask & (1 << (button as u8)) != 0 {
+        held |= 1 << button.core().bit();
+      }
     }
+    self.inner.set_button_mask(held);
   }
 
   /// Pending stereo frames (L,R pairs) not yet consumed.
