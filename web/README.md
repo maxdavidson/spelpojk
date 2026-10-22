@@ -61,6 +61,7 @@ A service worker needs a secure origin, so offline support is tested on
 | `src/emulator/protocol.ts` | The messages between the page and the worker. |
 | `src/emulator/pacing.ts`, `geometry.ts` | The wall-clock pacer, and the screen and clock constants. |
 | `src/emulator/frameRenderer.ts` | BGR555 frame to the worker's canvas, with WebGL2. |
+| `src/emulator/shaders.ts`, `shaders/` | The renderer's GLSL, one file per stage, loaded with Vite's `?raw` imports. `shaders.ts` adds the `#define`s. |
 | `src/emulator/audio.ts` | The AudioContext and its AudioWorkletNode, and the audio transport the worker uses. |
 | `src/emulator/input.ts`, `buttons.ts` | Keyboard, gamepad and touch into one button mask. |
 | `src/emulator/storage.ts` | IndexedDB library: each ROM stored with its battery save. |
