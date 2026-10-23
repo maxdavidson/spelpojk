@@ -886,13 +886,44 @@ impl Memory {
       // expects bit 7 set). The PPU composes the low bits each tick;
       // only the read-back is forced here, so stored enables survive.
       0xFF41 => self.io[0x41] | 0x80,
-      // Unused HWIO: no storage on hardware, reads $FF on all models
-      // (Mooneye acceptance/bits/unused_hwio-GS, verified on
-      // DMG/MGB/SGB/SGB2: writes $00 and $FF to each address and
-      // expects $FF back both times). Listed explicitly so a future
-      // register cannot silently fall into $FF. In-range CGB-only
-      // registers ($FF4D/$FF4F/$FF51-$FF56/$FF68-$FF6B/$FF70) are
-      // handled above and already read $FF outside CGB mode.
+      // CGB-only registers with read-back (Pan Docs "CGB Registers").
+      // OPRI ($FF6C): bit 0 is the object priority mode, read/write.
+      // Bits 1-7 are not described; they read 1, as the other CGB flag
+      // registers do (VBK, KEY1), hence $FE.
+      0xFF6C => {
+        if self.cgb() {
+          0xFE | self.io[0x6C]
+        } else {
+          0xFF
+        }
+      }
+      // Undocumented CGB registers (Pan Docs "CGB Registers"). FF72 and
+      // FF73 are fully read/write in CGB mode. FF74 is fully read/write
+      // in CGB mode and locked at $FF otherwise. Initial value $00.
+      0xFF72..=0xFF74 => {
+        if self.cgb() {
+          self.io[(address & 0x7F) as usize]
+        } else {
+          0xFF
+        }
+      }
+      // FF75 (undocumented): bits 4-6 are read/write; the other bits
+      // read 1.
+      0xFF75 => {
+        if self.cgb() {
+          (self.io[0x75] & 0x70) | 0x8F
+        } else {
+          0xFF
+        }
+      }
+      // Unused HWIO: no storage on hardware, reads $FF (Mooneye
+      // acceptance/bits/unused_hwio-GS, verified on DMG/MGB/SGB/SGB2:
+      // writes $00 and $FF to each address and expects $FF back both
+      // times). Listed explicitly so a future register cannot silently
+      // fall into $FF. In-range CGB-only registers ($FF4D/$FF4F/
+      // $FF51-$FF56/$FF68-$FF6C/$FF70/$FF72-$FF75) are handled above and
+      // already read $FF outside CGB mode. $FF76/$FF77 (PCM) are served
+      // by the bus on CGB; they are listed here for direct reads.
       0xFF03
       | 0xFF08..=0xFF0E
       | 0xFF15
@@ -902,8 +933,9 @@ impl Memory {
       | 0xFF4E
       | 0xFF50
       | 0xFF57..=0xFF67
-      | 0xFF6C..=0xFF6F
-      | 0xFF71..=0xFF7F => 0xFF,
+      | 0xFF6D..=0xFF6F
+      | 0xFF71
+      | 0xFF76..=0xFF7F => 0xFF,
       // Miscellaneous I/O registers
       0xFF00..=0xFF7F => self.io[(address & 0x7F) as usize],
 
@@ -1154,7 +1186,8 @@ impl Memory {
 
   /// Check a snapshot against this memory before any of it is applied:
   /// every block must be the size this memory allocates, and the bank
-  /// selects must be in range. Returns the offending field's name.
+  /// selects must be in range. On failure, returns
+  /// [`SaveStateError::Invalid`] with the offending field's name.
   pub(crate) fn check_snapshot(
     &self,
     state: &MemorySaveState,
@@ -1480,6 +1513,63 @@ mod tests {
     mem.write(0xFF4D, 0x01);
     assert_eq!(mem.perform_speed_switch(), Speed::Normal);
     assert_eq!(mem.read(0xFF4D), 0x7E);
+  }
+
+  #[test]
+  fn opri_bit0_reads_back_in_cgb_mode() {
+    let mut mem = cgb();
+    assert_eq!(mem.read(0xFF6C), 0xFE); // bit 0 starts clear, rest read 1
+    mem.write(0xFF6C, 0x01);
+    assert_eq!(mem.read(0xFF6C), 0xFF);
+    mem.write(0xFF6C, 0x00);
+    assert_eq!(mem.read(0xFF6C), 0xFE);
+  }
+
+  #[test]
+  fn undocumented_cgb_regs_read_back_in_cgb_mode() {
+    let mut mem = cgb();
+    for addr in [0xFF72, 0xFF73, 0xFF74] {
+      assert_eq!(mem.read(addr), 0x00, "{addr:#06X} initial"); // Pan Docs: $00
+      mem.write(addr, 0xA5);
+      assert_eq!(mem.read(addr), 0xA5, "{addr:#06X}");
+      mem.write(addr, 0xFF);
+      assert_eq!(mem.read(addr), 0xFF, "{addr:#06X}");
+    }
+    // Still unmapped in CGB mode.
+    assert_eq!(mem.read(0xFF71), 0xFF);
+    assert_eq!(mem.read(0xFF6D), 0xFF);
+  }
+
+  #[test]
+  fn ff75_bits_4_to_6_read_back_others_read_one() {
+    let mut mem = cgb();
+    assert_eq!(mem.read(0xFF75), 0x8F); // bits 4-6 start clear
+    mem.write(0xFF75, 0xFF);
+    assert_eq!(mem.read(0xFF75), 0xFF);
+    // Bits outside 4-6 are not stored, so writing them changes nothing.
+    mem.write(0xFF75, 0x0F);
+    assert_eq!(mem.read(0xFF75), 0x8F);
+    mem.write(0xFF75, 0x50);
+    assert_eq!(mem.read(0xFF75), 0xDF); // 0x50 | 0x8F
+  }
+
+  #[test]
+  fn ff74_reads_ff_outside_cgb_mode() {
+    let mut mem = Memory::new();
+    mem.write(0xFF74, 0x5A);
+    assert_eq!(mem.read(0xFF74), 0xFF);
+    let mut mem = cgb();
+    mem.write(0xFF74, 0x5A);
+    assert_eq!(mem.read(0xFF74), 0x5A);
+  }
+
+  #[test]
+  fn opri_and_undocumented_cgb_regs_read_ff_on_dmg() {
+    let mut mem = Memory::new();
+    for addr in [0xFF6C, 0xFF72, 0xFF73, 0xFF74, 0xFF75] {
+      mem.write(addr, 0x5A);
+      assert_eq!(mem.read(addr), 0xFF, "{addr:#06X}");
+    }
   }
 }
 
