@@ -230,7 +230,6 @@ function runMaxChunk(): void {
   busyMs += performance.now() - start;
   syncMaxLoop();
 }
-/** The rate the audio device runs at: the core makes its samples at this rate. */
 const statsCollector = new StatsCollector();
 /** How often the debug view's stats are sent, in milliseconds. */
 const REPORT_MS = 250;

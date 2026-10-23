@@ -41,7 +41,10 @@ export interface Snapshot {
 
 /** What the page does with messages from the worker. */
 export interface EmulatorHandlers {
-  /** The emulator failed while running. */
+  /**
+   * The worker failed. It is terminated before this is called, and the emulator
+   * takes no more calls: make a new one to play again.
+   */
   onError(message: string): void;
   /** Samples for the `page` audio route. The other routes never call it. */
   onAudio(samples: Float32Array): void;
@@ -90,8 +93,11 @@ export class Emulator {
   /** The core's frame count, with the time each count arrived, over the window. */
   #frameSamples: Array<[number, number]> = [];
   #statusValue: EmulatorStatus = "idle";
-  /** Why the worker stopped, once it has. */
-  #failure: string | null = null;
+  /**
+   * Why the worker was stopped, once it has been: a failure, or `dispose`. Nothing
+   * is sent to it after that.
+   */
+  #stoppedBy: string | null = null;
   /** The canvas the picture is drawn to, watched for its size on the page. */
   #element: HTMLCanvasElement | null = null;
   #sizer: ResizeObserver | null = null;
@@ -188,7 +194,7 @@ export class Emulator {
 
   start(): void {
     // A stopped worker runs nothing, and the error stays on screen.
-    if (this.#statusValue === "error") {
+    if (this.#stoppedBy !== null) {
       return;
     }
     this.#statusValue = "running";
@@ -203,7 +209,7 @@ export class Emulator {
 
   pause(): void {
     this.#stopTicks();
-    if (this.#statusValue !== "error") {
+    if (this.#stoppedBy === null) {
       this.#statusValue = "paused";
     }
     this.#send({ type: "pause" });
@@ -236,16 +242,8 @@ export class Emulator {
 
   /** Stop the worker's game and release it. */
   dispose(): void {
-    this.#sizer?.disconnect();
-    this.#sizer = null;
-    this.#element = null;
-    this.#stopTicks();
     this.#send({ type: "dispose" });
-    this.#worker.terminate();
-    for (const request of this.#pending.values()) {
-      request.reject(new Error("the emulator was stopped"));
-    }
-    this.#pending.clear();
+    this.#shutDown("the emulator was stopped");
     this.#statusValue = "idle";
   }
 
@@ -425,6 +423,10 @@ export class Emulator {
   }
 
   #send(message: HostMessage, transfer: Transferable[] = []): void {
+    // Nothing goes to a worker that has been stopped.
+    if (this.#stoppedBy !== null) {
+      return;
+    }
     if (!this.#ready) {
       this.#queued.push({ message, transfer });
       return;
@@ -438,10 +440,8 @@ export class Emulator {
   ): Promise<WorkerMessage> {
     // A stopped worker never replies, so a request to it fails here instead of
     // waiting forever.
-    if (this.#statusValue === "error") {
-      return Promise.reject(
-        new Error(this.#failure ?? "the emulator worker stopped"),
-      );
+    if (this.#stoppedBy !== null) {
+      return Promise.reject(new Error(this.#stoppedBy));
     }
     const id = this.#nextId;
     this.#nextId += 1;
@@ -452,6 +452,9 @@ export class Emulator {
   }
 
   #receive(message: WorkerMessage): void {
+    if (this.#stoppedBy !== null) {
+      return;
+    }
     switch (message.type) {
       case "ready":
         this.#ready = true;
@@ -515,13 +518,31 @@ export class Emulator {
     }
   }
 
-  #fail(message: string): void {
-    this.#statusValue = "error";
-    this.#failure = message;
+  /**
+   * Stop the worker for good: the tick loop and the resize watch end, the worker
+   * is terminated, and each pending request is rejected with `reason`.
+   */
+  #shutDown(reason: string): void {
+    this.#stoppedBy = reason;
+    this.#sizer?.disconnect();
+    this.#sizer = null;
+    this.#element = null;
+    this.#stopTicks();
+    this.#worker.terminate();
     for (const request of this.#pending.values()) {
-      request.reject(new Error(message));
+      request.reject(new Error(reason));
     }
     this.#pending.clear();
+  }
+
+  #fail(message: string): void {
+    // The first failure stops the worker. A later one (a second error event, say)
+    // has nothing left to stop, and is not reported again.
+    if (this.#stoppedBy !== null) {
+      return;
+    }
+    this.#shutDown(message);
+    this.#statusValue = "error";
     this.#handlers.onError(message);
   }
 }

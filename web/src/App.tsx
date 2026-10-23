@@ -16,7 +16,8 @@
  *     never waits for the context itself. A ROM read from a file takes longer
  *     than the gesture lasts, so a wait on audio here would hang the game.
  *  2. The canvas can be transferred to the worker only once, so the worker is
- *     created on the first ROM start and reused for every ROM after that.
+ *     created on the first ROM start and reused for every ROM after that, until
+ *     it fails. A failed worker is replaced, with a new canvas, on the next start.
  *  3. The game is saved, its battery and its automatic save state together, on
  *     a timer, when the page is hidden or closed, when the game is left, and
  *     before another one starts. Each save is one snapshot, so the two never
@@ -35,6 +36,7 @@ import { GRID_MODES } from "./emulator/grid";
 import { getHistory, getStats, publishStats } from "./emulator/debugStore";
 import type { LabApi } from "./emulator/lab";
 import { InputManager } from "./emulator/input";
+import type { AudioEndpoint } from "./emulator/protocol";
 import {
   SPEEDS,
   speedChip,
@@ -95,9 +97,15 @@ async function loadGameProgress(
 
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  // The emulator host. Created on the first ROM start, then reused: the worker
-  // and the canvas it owns live as long as the page does.
+  // The emulator host. Created on the first ROM start, then reused until the
+  // worker fails: the worker and the canvas it owns live as long as it does.
   const hostRef = useRef<Emulator | null>(null);
+  // The audio endpoint the worker reads from. The audio controller hands it out
+  // once, so it is kept for a worker made after a failure. A port is not kept:
+  // it is transferred to the worker that takes it.
+  const audioEndpointRef = useRef<AudioEndpoint | null>(null);
+  // The saves, queued: each one is committed after the one before it (see saveGame).
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   const unsubscribeRef = useRef<(() => void) | null>(null);
   // The key of the ROM that is running, or null when none is.
   const romKeyRef = useRef<string | null>(null);
@@ -131,6 +139,8 @@ export function App() {
   const [audioRing, setAudioRing] = useState(true);
   const [pads, setPads] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  // The canvas is remounted when a worker fails, since a canvas can be transferred once.
+  const [canvasKey, setCanvasKey] = useState(0);
   const fullscreen = useFullscreen();
 
   // Created once, on the first render. Both are plain objects with no side
@@ -145,10 +155,10 @@ export function App() {
   );
   const [input] = useState(() => new InputManager());
   const [rumble] = useState(() => new Rumble());
-  // The frame blend mode, for the pause sheet. A ref too, since a new emulator
-  // reads it.
   // The debug view, shown from a tap on the frame rate.
   const [debugOn, setDebugOn] = useState(false);
+  // The frame blend mode, for the pause sheet. A ref too, since a new emulator
+  // reads it.
   // The index of 50/50 in BLEND_MODES: the default, since it removes the flicker
   // of sprites that blink every other frame.
   const [blendMode, setBlendMode] = useState(1);
@@ -243,30 +253,39 @@ export function App() {
 
   /**
    * Save the running game: its battery and its automatic save state, from one
-   * snapshot. The key and the request are taken before the first await, so the
+   * snapshot. The key and the snapshot are asked for now, before any wait, so the
    * save is for the game that was running when it was asked for, even if that
-   * game is retired straight after. A failed save is reported, and the next one
-   * tries again.
+   * game is retired straight after. The commits are queued, so each save lands
+   * after the one before it and an older snapshot cannot overwrite a newer one.
+   * A failed save is reported, and the saves after it still run.
    */
-  const saveGame = useCallback(async () => {
+  const saveGame = useCallback((): Promise<void> => {
     const host = hostRef.current;
     const key = romKeyRef.current;
     if (!host || !key) {
-      return;
+      return saveChainRef.current;
     }
-    try {
-      const snap = await host.snapshot();
-      // The library picture is optional: without it the save still goes ahead.
-      const thumb = await frameThumbnail(snap.frame, snap.picture).catch(
-        (cause: unknown) => {
-          console.warn("picture not made for the library:", cause);
-          return null;
-        },
-      );
-      await saveProgress(key, snap.battery, { state: snap.state, thumb });
-    } catch (cause) {
-      setError(`Could not save your progress: ${errorText(cause)}`);
-    }
+    const snapshot = host.snapshot();
+    // A failure is handled when this save's turn comes, not before, so it is not
+    // reported as an unhandled rejection in the meantime.
+    snapshot.catch(() => undefined);
+    const save = saveChainRef.current.then(async () => {
+      try {
+        const snap = await snapshot;
+        // The library picture is optional: without it the save still goes ahead.
+        const thumb = await frameThumbnail(snap.frame, snap.picture).catch(
+          (cause: unknown) => {
+            console.warn("picture not made for the library:", cause);
+            return null;
+          },
+        );
+        await saveProgress(key, snap.battery, { state: snap.state, thumb });
+      } catch (cause) {
+        setError(`Could not save your progress: ${errorText(cause)}`);
+      }
+    });
+    saveChainRef.current = save;
+    return save;
   }, []);
 
   /** Detach the running game from input and stop it. The worker stays up. */
@@ -326,15 +345,28 @@ export function App() {
         let host = hostRef.current;
         if (!host) {
           const canvas = canvasRef.current;
-          const endpoint = audio.takeEndpoint();
+          const endpoint = audioEndpointRef.current ?? audio.takeEndpoint();
           if (!canvas || !endpoint) {
-            setError("The screen or the audio is not ready");
+            setError(
+              canvas
+                ? "The audio cannot be connected again. Reload the page to play."
+                : "The screen is not ready",
+            );
             setStatus("error");
             setTitle(null);
             return;
           }
+          audioEndpointRef.current = endpoint.kind === "port" ? null : endpoint;
           host = Emulator.connect(canvas, endpoint, {
             onError: (message) => {
+              // The worker is already terminated. Detach the game and forget the
+              // worker and its canvas, so the next Play starts a new worker.
+              retireGame();
+              hostRef.current = null;
+              setCanvasKey((key) => key + 1);
+              setRomKey(null);
+              setPaused(false);
+              setMenuOpen(false);
               setError(message);
               setStatus("error");
               setTitle(null);
@@ -496,7 +528,9 @@ export function App() {
           setAutoSavedAt(stored?.slot0?.savedAt ?? null);
         }
       })
-      .catch(() => undefined);
+      .catch((cause: unknown) => {
+        console.warn("auto save time not read:", cause);
+      });
     return () => {
       cancelled = true;
       setAutoSavedAt(null);
@@ -664,7 +698,7 @@ export function App() {
 
   return (
     <main className="app">
-      <Screen onCanvas={onCanvas} />
+      <Screen key={canvasKey} onCanvas={onCanvas} />
       {title && (
         <>
           <header className="bar">
