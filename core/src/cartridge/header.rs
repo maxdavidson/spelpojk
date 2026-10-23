@@ -1,7 +1,8 @@
 use thiserror::Error;
 
+use super::CartridgeError;
 use super::features::Features;
-use super::mapper::MapperType;
+use super::mapper::{MBC2_RAM_LEN, MapperError, MapperType};
 
 #[derive(Error, Debug)]
 pub enum HeaderError {
@@ -81,6 +82,19 @@ pub const ROM_BANK_SIZE: usize = 16 * 1024;
 /// Size of each RAM bank in bytes (8 KiB)
 pub const RAM_BANK_SIZE: usize = 8 * 1024;
 
+/// What a header says a cartridge is built from. See
+/// [`CartridgeHeader::layout`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CartridgeLayout {
+  /// The mapper that drives the cartridge.
+  pub mapper: MapperType,
+  /// The header's feature flags.
+  pub features: Features,
+  /// External RAM in bytes. For MBC2 this is its on-chip RAM, since the
+  /// header declares no RAM for that mapper.
+  pub ram_len: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CartridgeHeader<'a> {
   rom: &'a [u8],
@@ -130,12 +144,13 @@ impl<'a> CartridgeHeader<'a> {
     let manufacturer_code = self.manufacturer_code();
     let cgb = self.cgb();
 
-    let max_len = if manufacturer_code.is_some() {
-      11
-    } else if cgb != ColorGameBoy::NotSupported {
-      15
-    } else {
+    // Only a CGB-flagged header gives up $013F-$0142 to the manufacturer code.
+    let max_len = if cgb == ColorGameBoy::NotSupported {
       16
+    } else if manufacturer_code.is_some() {
+      11
+    } else {
+      15
     };
 
     let mut len = 0;
@@ -208,10 +223,11 @@ impl<'a> CartridgeHeader<'a> {
     }
   }
 
-  /// Parses and returns the number of RAM banks.
+  /// Parses and returns the number of RAM banks. Code $01 is unused per Pan
+  /// Docs, so it counts as no RAM rather than refusing the ROM.
   pub fn ram_banks(&self) -> Result<usize, RamSizeError> {
     match self.rom[0x0149] {
-      0x00 => Ok(0),
+      0x00 | 0x01 => Ok(0),
       0x02 => Ok(1),
       0x03 => Ok(4),
       0x04 => Ok(16),
@@ -263,6 +279,31 @@ impl<'a> CartridgeHeader<'a> {
   /// Returns the mapper type.
   pub fn mapper_type(&self) -> Result<MapperType, CartridgeTypeError> {
     Ok(self.cartridge_type()?.0)
+  }
+
+  /// The mapper, features and RAM this header describes, checked the way
+  /// `Cartridge::new` checks it: the cartridge type and RAM code must be known,
+  /// and the mapper must be one the core emulates.
+  ///
+  /// # Errors
+  ///
+  /// Returns [`CartridgeError`] for an unknown cartridge-type or RAM code, or
+  /// for a mapper the core does not implement.
+  pub fn layout(&self) -> Result<CartridgeLayout, CartridgeError> {
+    let (mapper, features) = self.cartridge_type()?;
+    if !mapper.is_implemented() {
+      return Err(MapperError::NotImplemented { mapper }.into());
+    }
+    // MBC2 has its RAM on the chip, so its header declares none.
+    let ram_len = match mapper {
+      MapperType::MBC2 => MBC2_RAM_LEN,
+      _ => RAM_BANK_SIZE * self.ram_banks()?,
+    };
+    Ok(CartridgeLayout {
+      mapper,
+      features,
+      ram_len,
+    })
   }
 
   /// Returns the cartridge features.
@@ -488,5 +529,59 @@ impl<'a> CartridgeHeader<'a> {
       0xFF => "LJN",
       _ => "Unknown",
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::test_support::fix_header_checksum;
+
+  /// A 32 KiB ROM with `bytes` written from `offset`, and a valid checksum.
+  fn rom_at(offset: usize, bytes: &[u8]) -> Vec<u8> {
+    let mut rom = vec![0u8; 0x8000];
+    rom[offset..offset + bytes.len()].copy_from_slice(bytes);
+    fix_header_checksum(&mut rom);
+    rom
+  }
+
+  #[test]
+  fn a_non_cgb_title_keeps_all_sixteen_characters() {
+    // $013F-$0142 are uppercase here, which used to cut the title to 11
+    // bytes. $0143 is 'P', so the CGB flag is clear.
+    let rom = rom_at(0x0134, b"ABCDEFGHIJKLMNOP");
+    let header = CartridgeHeader::new(&rom).unwrap();
+    assert_eq!(header.title().unwrap(), "ABCDEFGHIJKLMNOP");
+  }
+
+  #[test]
+  fn a_cgb_title_with_a_manufacturer_code_is_eleven_bytes() {
+    let mut bytes = b"ABCDEFGHIJK".to_vec();
+    bytes.extend_from_slice(b"TEST"); // $013F-$0142: manufacturer code
+    bytes.push(0x80); // $0143: CGB flag
+    let rom = rom_at(0x0134, &bytes);
+    let header = CartridgeHeader::new(&rom).unwrap();
+    assert_eq!(header.title().unwrap(), "ABCDEFGHIJK");
+    assert_eq!(header.manufacturer_code(), Some("TEST"));
+  }
+
+  #[test]
+  fn layout_gives_mbc2_its_on_chip_ram() {
+    let rom = rom_at(0x0147, &[0x05]);
+    let layout = CartridgeHeader::new(&rom).unwrap().layout().unwrap();
+    assert_eq!(layout.mapper, MapperType::MBC2);
+    assert_eq!(layout.ram_len, MBC2_RAM_LEN);
+  }
+
+  #[test]
+  fn layout_refuses_a_mapper_the_core_does_not_implement() {
+    let rom = rom_at(0x0147, &[0x20]); // MBC6
+    let header = CartridgeHeader::new(&rom).unwrap();
+    assert!(matches!(
+      header.layout(),
+      Err(CartridgeError::Mapper(MapperError::NotImplemented {
+        mapper: MapperType::MBC6
+      }))
+    ));
   }
 }

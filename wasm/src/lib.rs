@@ -77,7 +77,7 @@ impl Button {
 /// time in the browser without the frontend having to drive it.
 ///
 /// `Date::now()` is milliseconds since the UNIX epoch, so this is the web
-/// counterpart of the desktop frontend's `SystemClock` — the same
+/// counterpart of the play crate's `SystemClock` — the same
 /// wall-clock source, one layer lower. Sampling it on demand rather than
 /// on a timer matters: the mapper only asks when the game touches an RTC
 /// register, so a suspended tab costs nothing, and there is no interval to
@@ -88,9 +88,9 @@ impl spelpojk_core::RealTimeClock for JsClock {
   // Seconds since the epoch are positive and fit a u32 until 2106.
   #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
   fn current_seconds(&self) -> u32 {
-    // The core saturates when subtracting, so a clock that jumps backwards
-    // (NTP correction, user changing the date) is treated as no time
-    // passing rather than as an underflow.
+    // The core rebases when the clock goes backwards, so a clock that jumps
+    // back (NTP correction, user changing the date) does not freeze the RTC
+    // until the clock catches up.
     (js_sys::Date::now() / 1000.0) as u32
   }
 }
@@ -122,6 +122,20 @@ impl Engine {
     Ok(Self { inner })
   }
 
+  /// Tell the resampler the clock the host runs the core at, in T-cycles per
+  /// second. Clamped to the range a host may use.
+  #[wasm_bindgen(js_name = setAudioClock)]
+  pub fn set_audio_clock(&mut self, hz: u32) {
+    self.inner.set_audio_clock(hz);
+  }
+
+  /// The output sample rate, in Hz: the rate the audio device runs at (see
+  /// [`Engine::set_output_rate`]).
+  #[wasm_bindgen(js_name = setOutputRate)]
+  pub fn set_output_rate(&mut self, hz: u32) {
+    self.inner.set_output_rate(hz);
+  }
+
   /// Advance emulation by at least `cycles` T-cycles, and return how many
   /// actually ran.
   ///
@@ -136,33 +150,19 @@ impl Engine {
   /// emulation, so a frontend that wants more than that calls again rather
   /// than passing a `BigInt` (which the JS side cannot use without conversion
   /// on every call, and it paces the loop once per animation frame).
-  /// Tell the resampler the clock the host runs at, in T-cycles per second
-  /// (see [`Engine::set_audio_clock`]). Clamped to a few percent of the hardware.
-  #[wasm_bindgen(js_name = setAudioClock)]
-  pub fn set_audio_clock(&mut self, hz: u32) {
-    self.inner.set_audio_clock(hz);
-  }
-
-  /// The output sample rate, in Hz: the rate the audio device runs at (see
-  /// [`Engine::set_output_rate`]).
-  #[wasm_bindgen(js_name = setOutputRate)]
-  pub fn set_output_rate(&mut self, hz: u32) {
-    self.inner.set_output_rate(hz);
-  }
-
   #[wasm_bindgen(js_name = tickCycles)]
   pub fn tick_cycles(&mut self, cycles: u32) -> u32 {
     u32::try_from(self.inner.tick_cycles(u64::from(cycles))).unwrap_or(u32::MAX)
   }
 
-  /// Run until the next VBlank, or for at most `max` cycles if the LCD is off.
-  /// Returns the cycles run.
   /// Turn the audio on or off. Off, the core makes no samples, which is faster.
   #[wasm_bindgen(js_name = setAudioEnabled)]
   pub fn set_audio_enabled(&mut self, on: bool) {
     self.inner.set_audio_enabled(on);
   }
 
+  /// Run until the next `VBlank`, or for at most `max` cycles if the LCD is
+  /// off. Returns the cycles run.
   #[wasm_bindgen(js_name = tickToVblank)]
   pub fn tick_to_vblank(&mut self, max: u32) -> u32 {
     u32::try_from(self.inner.tick_to_vblank(u64::from(max))).unwrap_or(u32::MAX)
@@ -179,9 +179,9 @@ impl Engine {
   /// at least `23_040` entries). Returns entries written, or 0 when `out` is
   /// too short.
   ///
-  /// This is the frame to present. See the module comment on double
-  /// buffering: the buffer `tick_cycles` writes to is still being drawn and
-  /// holding a half-old, half-new image mid-frame, which is what tears.
+  /// This is the frame to present. The buffer `tick_cycles` writes to is
+  /// still being drawn, so mid-frame it holds a half-old, half-new image,
+  /// which is what tears.
   #[wasm_bindgen(js_name = copyCompletedFrameBgr555)]
   pub fn copy_completed_frame_bgr555(&self, out: &mut [u16]) -> usize {
     let pixels = self.inner.completed_frame();
@@ -308,9 +308,9 @@ impl Engine {
   }
 }
 
-/// What a ROM's header says, for the library. Read without starting a game,
-/// and checked the way the engine checks the header, so a ROM that will not
-/// boot has no information.
+/// What a ROM's header says, for the library. Read without starting a game.
+/// A ROM that `Engine::new` would refuse has no `CartridgeInfo`:
+/// [`inspect_rom`] throws the same error instead.
 #[wasm_bindgen]
 pub struct CartridgeInfo {
   title: String,
@@ -347,6 +347,8 @@ impl CartridgeInfo {
     self.rom_bytes
   }
 
+  /// Cartridge RAM in bytes. An MBC2 counts its 512 cells, which sit on the
+  /// chip rather than in an external RAM.
   #[wasm_bindgen(getter, js_name = ramBytes)]
   pub fn ram_bytes(&self) -> u32 {
     self.ram_bytes
@@ -375,15 +377,13 @@ impl CartridgeInfo {
 ///
 /// # Errors
 ///
-/// Throws an `EngineError` with a `rom.*` code when the bytes are not a ROM the
-/// engine would boot: too short, a bad header checksum, or a size that does not
-/// match the header.
+/// Throws an `EngineError` with a `rom.*` code when `new` would refuse the
+/// bytes: too short, a bad header checksum, a size that does not match the
+/// header, an unknown header code, or a mapper the core does not implement.
 #[wasm_bindgen(js_name = inspectRom)]
 pub fn inspect_rom(rom: &[u8]) -> Result<CartridgeInfo, BridgeError> {
-  const RAM_BANK_SIZE: u32 = 8 * 1024;
   let header = CartridgeHeader::new(rom)?;
-  let (mapper, features) = header.cartridge_type()?;
-  let ram_banks = header.ram_banks()?;
+  let layout = header.layout()?;
   let color = match header.cgb() {
     ColorGameBoy::NotSupported => "dmg",
     ColorGameBoy::Supported => "cgb",
@@ -392,10 +392,10 @@ pub fn inspect_rom(rom: &[u8]) -> Result<CartridgeInfo, BridgeError> {
   Ok(CartridgeInfo {
     title: header.title().map(str::to_owned).unwrap_or_default(),
     color,
-    mapper: mapper_name(mapper),
+    mapper: mapper_name(layout.mapper),
     rom_bytes: u32::try_from(rom.len()).unwrap_or(u32::MAX),
-    ram_bytes: u32::try_from(ram_banks).unwrap_or(u32::MAX) * RAM_BANK_SIZE,
-    features,
+    ram_bytes: u32::try_from(layout.ram_len).unwrap_or(u32::MAX),
+    features: layout.features,
   })
 }
 

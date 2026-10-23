@@ -42,16 +42,23 @@ fn details_are_plain_properties() {
   assert_eq!(size.as_f64(), Some(16.0));
 }
 
-#[wasm_bindgen_test]
-fn a_name_in_details_arrives_as_a_string() {
-  // A 32 KiB ROM whose header declares MBC6, which the core does not implement.
+/// A 32 KiB ROM whose header declares cartridge type `cart_type` and no RAM,
+/// with a valid checksum.
+fn rom_of_type(cart_type: u8) -> Vec<u8> {
   let mut rom = vec![0_u8; 0x8000];
-  rom[0x0147] = 0x20;
+  rom[0x0147] = cart_type;
   let mut checksum: u8 = 0;
   for &byte in &rom[0x0134..=0x014C] {
     checksum = checksum.wrapping_sub(byte).wrapping_sub(1);
   }
   rom[0x014D] = checksum;
+  rom
+}
+
+#[wasm_bindgen_test]
+fn a_name_in_details_arrives_as_a_string() {
+  // A header that declares MBC6, which the core does not implement.
+  let rom = rom_of_type(0x20);
   let error = JsValue::from(Engine::new(&rom).err().unwrap());
   assert_eq!(text(&error, "code"), "rom.unsupported-mapper");
   let details = js_sys::Reflect::get(&error, &"details".into()).unwrap();
@@ -127,4 +134,22 @@ fn the_header_is_read_without_a_game() {
   assert_eq!(info.ram_bytes(), 0);
   assert!(!info.battery());
   assert!(inspect_rom(&[0; 16]).is_err());
+}
+
+#[wasm_bindgen_test]
+fn inspect_refuses_what_new_refuses() {
+  let rom = rom_of_type(0x20);
+  assert!(Engine::new(&rom).is_err());
+  let error = JsValue::from(inspect_rom(&rom).err().unwrap());
+  assert_eq!(text(&error, "code"), "rom.unsupported-mapper");
+  let details = js_sys::Reflect::get(&error, &"details".into()).unwrap();
+  assert_eq!(text(&details, "mapper"), "MBC6");
+}
+
+#[wasm_bindgen_test]
+fn an_mbc2_reports_its_512_bytes_of_ram() {
+  // The header declares no RAM for MBC2: its 512 cells sit on the chip.
+  let info = inspect_rom(&rom_of_type(0x05)).unwrap();
+  assert_eq!(info.mapper(), "MBC2");
+  assert_eq!(info.ram_bytes(), 512);
 }

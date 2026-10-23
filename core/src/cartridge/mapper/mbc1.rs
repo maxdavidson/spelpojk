@@ -94,11 +94,11 @@ impl Mbc1 {
   /// Bank-number mask for this ROM image. Pan Docs MBC1: "If the ROM
   /// Bank Number is set to a higher value than the number of banks in
   /// the cart, the bank number is masked to the required number of
-  /// bits." Counts are powers of two (header $0148); a short test
-  /// image rounds up, and any bank that still misses reads $FF below.
-  /// Applied AFTER the 00→01 quirk, which compares the full 5-bit
-  /// register (so bank 0 stays reachable on small ROMs by setting bit
-  /// 4 with the low bits clear).
+  /// bits." Counts are powers of two except headers $52-$54 (72, 80 and
+  /// 96 banks), which round up to 128; a bank past the image then mirrors
+  /// onto it (see `read_rom`). Applied AFTER the 00→01 quirk, which
+  /// compares the full 5-bit register (so bank 0 stays reachable on small
+  /// ROMs by setting bit 4 with the low bits clear).
   fn bank_mask(rom: &[u8]) -> u32 {
     let banks = u32::try_from(rom.len() / 0x4000).unwrap_or(u32::MAX);
     banks.max(1).next_power_of_two().saturating_sub(1)
@@ -117,10 +117,14 @@ impl Mapper for Mbc1 {
     } else {
       ((self.upper_bank() & mask) << 14) + (addr - 0x4000)
     };
-    // Past the image end (only reachable for odd-sized test images):
-    // real hardware mirrors or floats the lines, neither of which a
-    // ROM can depend on; $FF is the safe backstop.
-    rom.get(index as usize).copied().unwrap_or(0xFF)
+    // Past the image end: headers $52-$54 declare 72, 80 or 96 banks, and
+    // the mask above rounds up to 128, so it can select a bank the image
+    // lacks. The unconnected lines mirror it back onto the image, as the
+    // other mappers do.
+    match rom.len() {
+      0 => 0xFF,
+      len => rom[index as usize % len],
+    }
   }
 
   fn read_ram(&self, ram: &[u8], offset: u16) -> u8 {
@@ -213,16 +217,7 @@ impl Mapper for Mbc1 {
 #[cfg(test)]
 mod tests {
   use super::*;
-
-  /// 64 KiB (4 x 16 KiB banks) ROM with a position-dependent pattern,
-  /// so any mapping error surfaces as a wrong byte.
-  // Deliberately wraps: position-dependent test pattern.
-  #[allow(clippy::cast_possible_truncation)]
-  fn test_rom() -> Vec<u8> {
-    (0..0x10000u32)
-      .map(|i| (i.wrapping_mul(7) >> 3) as u8)
-      .collect()
-  }
+  use crate::test_support::test_rom;
 
   #[test]
   fn lower_window_is_always_bank0() {

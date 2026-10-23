@@ -44,15 +44,9 @@ impl Cartridge {
     rom: impl Into<Cow<'static, [u8]>>,
   ) -> Result<Self, CartridgeError> {
     let rom = rom.into();
-    let header = CartridgeHeader::new(&rom)?;
-    let mapper_type = header.mapper_type()?;
-    // MBC2 has its RAM on the chip, so its header declares none.
-    let ram_len = match mapper_type {
-      MapperType::MBC2 => MBC2_RAM_LEN,
-      _ => RAM_BANK_SIZE * header.ram_banks()?,
-    };
-    let ram = vec![0u8; ram_len].into_boxed_slice();
-    let mapper = AnyMapper::new(mapper_type, &rom)?;
+    let layout = CartridgeHeader::new(&rom)?.layout()?;
+    let ram = vec![0u8; layout.ram_len].into_boxed_slice();
+    let mapper = AnyMapper::new(layout.mapper, &rom)?;
 
     Ok(Self {
       rom,
@@ -269,4 +263,56 @@ pub struct CartridgeSaveState {
   ram: Box<[u8]>,
   /// Tagged by the mapper the cartridge was using when the snapshot was taken.
   mapper: MapperSaveState,
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::test_support::{fix_header_checksum, test_rom};
+
+  /// `image` with its cartridge type, ROM size code and RAM code set, and a
+  /// valid checksum.
+  fn with_header(
+    mut image: Vec<u8>,
+    cart_type: u8,
+    rom_size: u8,
+    ram_code: u8,
+  ) -> Vec<u8> {
+    image[0x0147] = cart_type;
+    image[0x0148] = rom_size;
+    image[0x0149] = ram_code;
+    fix_header_checksum(&mut image);
+    image
+  }
+
+  #[test]
+  fn a_ram_code_of_one_loads_with_no_ram() {
+    // Code $01 is unused per Pan Docs: the ROM loads, with no RAM. The
+    // 64 KiB test image is 4 banks, which is what $01 declares.
+    let image = with_header(test_rom(), 0x00, 0x01, 0x01);
+    let cartridge = Cartridge::new(image).expect("a valid ROM");
+    assert_eq!(cartridge.ram().len(), 0);
+  }
+
+  #[test]
+  fn a_72_80_or_96_bank_image_mirrors_a_bank_past_its_end() {
+    // Headers $52-$54 declare 72, 80 or 96 banks. The mask rounds up to 128,
+    // so bank 100 is past the end of every one of these images.
+    for (rom_code, banks) in [(0x52, 72), (0x53, 80), (0x54, 96)] {
+      // The test pattern repeats every 64 KiB, and each image is a whole
+      // number of those.
+      let image =
+        with_header(test_rom().repeat(banks / 4), 0x01, rom_code, 0x00);
+      let past = (100 << 14) + 0x10;
+      let expected = image[past % image.len()];
+      let mut cartridge = Cartridge::new(image).expect("a valid ROM");
+      cartridge.write_rom(0x2000, 0x04); // low 5 bits: 4
+      cartridge.write_rom(0x4000, 0x03); // bank2: 3, so bank 100
+      assert_eq!(
+        cartridge.read_rom(0x4010),
+        expected,
+        "header {rom_code:#04X}"
+      );
+    }
+  }
 }

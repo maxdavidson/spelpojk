@@ -42,6 +42,17 @@ pub enum MapperType {
   BandaiTama5,
 }
 
+impl MapperType {
+  /// Whether the core emulates this mapper. The core builds one for these
+  /// types and refuses the rest, so no cartridge can use the others.
+  pub fn is_implemented(self) -> bool {
+    matches!(
+      self,
+      Self::None | Self::MBC1 | Self::MBC2 | Self::MBC3 | Self::MBC5
+    )
+  }
+}
+
 /// Live mapper state snapshot for debuggers: effective bank
 /// selection as the read paths use it (quirks applied).
 #[derive(Clone, Copy, Debug, Default)]
@@ -132,9 +143,10 @@ pub trait Mapper {
   /// the footer's timestamp is added on the next tick.
   fn load_rtc_footer(&mut self, _footer: &[u8; RTC_FOOTER_LEN]) {}
 
-  /// Check a save state's registers before any are applied. Returns the
-  /// offending field's name. Mappers whose registers index something must
-  /// override this; the default accepts every value.
+  /// Check a save state's registers before any are applied. An out-of-range
+  /// register is an `Invalid` error that names the field. Mappers whose
+  /// registers index something must override this; the default accepts every
+  /// value.
   fn check_state(
     &self,
     _state: &MapperSaveState,
@@ -184,6 +196,39 @@ impl AnyMapper {
       MapperType::MBC5 => Ok(Mbc5::default().into()),
       MapperType::MBC2 => Ok(Mbc2::default().into()),
       mapper => Err(MapperError::NotImplemented { mapper }),
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::test_support::test_rom;
+
+  #[test]
+  fn is_implemented_agrees_with_the_mapper_constructor() {
+    // Keep this list in step with `MapperType`.
+    let all = [
+      MapperType::None,
+      MapperType::MBC1,
+      MapperType::MBC2,
+      MapperType::MBC3,
+      MapperType::MBC5,
+      MapperType::MBC6,
+      MapperType::MBC7,
+      MapperType::MMM01,
+      MapperType::HuC1,
+      MapperType::HuC3,
+      MapperType::PocketCamera,
+      MapperType::BandaiTama5,
+    ];
+    let rom = test_rom();
+    for mapper in all {
+      assert_eq!(
+        AnyMapper::new(mapper, &rom).is_ok(),
+        mapper.is_implemented(),
+        "{mapper:?}"
+      );
     }
   }
 }
