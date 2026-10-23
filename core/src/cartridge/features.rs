@@ -20,7 +20,7 @@ pub trait RealTimeClock {
 /// Clock that never advances: RTC time moves only via explicit register
 /// writes. The core default, and the deterministic choice for tests.
 /// Frontends with a real time source inject it through `Engine::set_clock` —
-/// see the desktop crate's `SystemClock` and the wasm bridge's `JsClock`
+/// see the play crate's `SystemClock` and the wasm bridge's `JsClock`
 /// (which reads `Date::now()`).
 #[derive(Default)]
 pub struct FrozenClock;

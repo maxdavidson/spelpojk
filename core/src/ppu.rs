@@ -226,6 +226,7 @@ impl PPU {
     }
   }
 
+  #[cfg(test)]
   pub fn back_buffer(&self) -> &[u16] {
     &self.framebuffer.back
   }
@@ -607,14 +608,10 @@ impl PPU {
     }
   }
 
-  /// Restore timing and line-buffer state. Both framebuffers are copied back
-  /// into the live buffers rather than swapped, so a restored state draws
-  /// over the same allocations the engine handed out. The frame being drawn
-  /// into comes back mid-frame, as it was when the snapshot was taken.
-  ///
   /// Check a snapshot against this PPU before any of it is applied: the
   /// line counters must be in range, and the buffers must be the sizes this
-  /// PPU allocates. Returns the offending field's name.
+  /// PPU allocates. Returns [`SaveStateError::Invalid`], whose `field` names
+  /// the first field that fails.
   pub(crate) fn check_snapshot(
     &self,
     state: &PpuSaveState,
@@ -638,7 +635,12 @@ impl PPU {
     Ok(())
   }
 
-  /// Restore the PPU. [`PPU::check_snapshot`] must have passed for `state`.
+  /// Restore timing and line-buffer state. Both framebuffers are copied back
+  /// into the live buffers rather than swapped, so a restored state draws
+  /// over the same allocations the engine handed out. The frame being drawn
+  /// into comes back mid-frame, as it was when the snapshot was taken.
+  ///
+  /// [`PPU::check_snapshot`] must have passed for `state`.
   pub(crate) fn restore(&mut self, state: &PpuSaveState) {
     self.line = state.line;
     self.window_y = state.window_y;

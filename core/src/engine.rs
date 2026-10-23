@@ -122,7 +122,7 @@ impl Engine {
   }
 
   /// Snapshot of CPU registers for debuggers (read-only, no side
-  /// effects). Powers the desktop TUI's register pane.
+  /// effects).
   pub fn cpu_regs(&self) -> CpuRegs {
     self.cpu.regs()
   }
@@ -195,19 +195,23 @@ impl Engine {
     self.apu.consume_samples(frames);
   }
 
-  pub fn back_buffer(&self) -> &[u16] {
+  /// The buffer the PPU is still drawing into, as BGR555 words. Mid-frame it
+  /// holds a vertical split of the new frame over the tail of the previous
+  /// one, so hosts present [`Engine::completed_frame`] instead. Crate tests
+  /// read it to inspect a frame before it completes.
+  #[cfg(test)]
+  pub(crate) fn back_buffer(&self) -> &[u16] {
     self.ppu.back_buffer()
   }
 
   /// The last complete frame, as BGR555 words (160x144, row-major).
   ///
   /// **This is the buffer hosts present.** It only changes at a frame
-  /// boundary, so reading it at any instant yields one whole frame — which
-  /// [`Engine::framebuffer`] does not guarantee.
+  /// boundary, so reading it at any instant yields one whole frame.
   ///
-  /// `framebuffer` returns the buffer the PPU is still drawing into, so
+  /// The buffer the PPU is still drawing into does not have that guarantee:
   /// mid-frame it holds a vertical split of the new frame over the tail of
-  /// the previous one. Anything that blits it can tear.
+  /// the previous one. Anything that blits that buffer can tear.
   pub fn completed_frame(&self) -> &[u16] {
     self.ppu.completed_frame()
   }
@@ -240,7 +244,7 @@ impl Engine {
   /// (browser storage, save-state slots, files). Empty without a
   /// battery. For an MBC3 cart with a clock, the RAM is followed by the
   /// 48-byte RTC footer. Filesystem-free: the portable path every frontend uses.
-  /// See the desktop crate for file-backed wrappers.
+  /// File-backed wrappers live in the play crate's `platform` module.
   pub fn save_battery_bytes(&self) -> Box<[u8]> {
     if self.cartridge.has_battery() {
       self.cartridge.battery_bytes().into()
@@ -280,7 +284,6 @@ impl Engine {
   }
 
   /// Live mapper bank selection for debuggers (see [`MapperState`]).
-  /// Powers the desktop TUI's cartridge pane.
   pub fn debug_mapper(&self) -> MapperState {
     self.cartridge.debug_state()
   }

@@ -6,14 +6,14 @@
 //! no audio/video devices, no environment. Everything a host owns
 //! crosses the boundary as data or as an injected trait:
 //!
-//! - video: [`Engine::framebuffer`] (BGR555 words, read out)
+//! - video: [`Engine::completed_frame`] (BGR555 words, read out)
 //! - audio: [`Engine::take_audio`] (44.1 kHz stereo `i16`, L,R
 //!   interleaved, drained), or [`Engine::audio_buffer`] +
 //!   [`Engine::consume_audio`] for allocation-free host-paced reads
 //! - input: [`Engine::set_button_pressed`] or [`Engine::set_button_mask`]
 //!   (pushed in)
 //! - time: [`RealTimeClock`] (injected via [`Engine::set_clock`];
-//!   the core default is [`FrozenClock`])
+//!   the core default is `FrozenClock`)
 //! - persistence: [`Engine::save_battery_bytes`] /
 //!   [`Engine::load_battery_bytes`] (plain bytes; files are a
 //!   frontend wrapper's job)

@@ -29,8 +29,8 @@ pub enum Button {
 }
 
 impl Button {
-  /// Bit index of this button in a held mask, as [`Joypad::set_mask`] takes
-  /// it. The single place where the discriminant becomes a shift amount.
+  /// Bit index of this button in a held mask, as `Engine::set_button_mask`
+  /// takes it. The single place where the discriminant becomes a shift amount.
   pub const fn bit(self) -> u8 {
     self as u8
   }

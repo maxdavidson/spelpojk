@@ -1,6 +1,6 @@
 //! Battery persistence through the portable byte-level API: snapshots
 //! travel as `Vec<u8>` with no filesystem involved (files are a
-//! frontend wrapper's job — see the desktop crate).
+//! frontend wrapper's job — see the play crate's `platform` module).
 mod support;
 
 use spelpojk_core::Engine;

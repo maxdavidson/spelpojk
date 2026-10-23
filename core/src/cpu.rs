@@ -342,9 +342,9 @@ impl CPU {
     // after the HALT is read twice and every later operand is fetched one
     // address lower (Pan Docs "HALT" "halt bug": "`pc` fails to be
     // normally incremented"). The behavioural authority is the wired
-    // Mooneye halt_ime0_* set plus Blargg's `halt_bug.gb`; Blargg's is
-    // vendored at tests/roms/blargg/halt_bug.gb but still unwired, since
-    // it reports by neither serial nor cart-RAM (see its UNWIRED.md).
+    // Mooneye halt_ime0_* set plus Blargg's `halt_bug.gb`, which reports
+    // on screen and is checked against a golden hash in
+    // tests/blargg_screen.rs.
     let bugged = std::mem::replace(&mut self.halt_bug, false);
     let probe_len = Instruction::decode(op, [0, 0]).size();
     // Read only the operand bytes this instruction uses. The opcode is
@@ -385,7 +385,8 @@ impl CPU {
     // lasts 5 M-cycles"). Do not "tighten" this to 3 or 4: a functional
     // test that only checks *which* handler runs passes either way, while
     // Mooneye intr_timing/reti_intr_timing (and Blargg interrupt_time.gb,
-    // which measures the dispatch length but is still unwired) fail.
+    // which measures the dispatch length and is checked on screen in
+    // tests/blargg_screen.rs) fail.
     if self.ime && Self::irq_pending(bus) {
       self.service_interrupt(bus);
       cycles.0 += 5;
