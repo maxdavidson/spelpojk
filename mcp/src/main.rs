@@ -67,10 +67,19 @@ const DEFAULT_SESSION: &str = "default";
 const MAX_SESSIONS: usize = 8;
 /// Save-state slots, `0..SLOTS`. Each is a file beside the ROM: `<rom>-<scope>.ss<n>`.
 const SLOTS: u8 = 10;
+/// Largest ROM `start_game` will read: 512 banks of 16 KiB, the biggest Game
+/// Boy cartridge. The web player applies the same limit to a ROM in a ZIP.
+const MAX_ROM_BYTES: u64 = 8 * 1024 * 1024;
 
-/// Build an MCP error response from a human-readable message.
+/// An internal failure, such as I/O or encoding a result. Not the caller's fault.
 fn err(msg: impl std::fmt::Display) -> rmcp::ErrorData {
   rmcp::ErrorData::internal_error(msg.to_string(), None)
+}
+
+/// A bad argument: a value outside the schema or the server's limits, or a
+/// name that does not exist. The caller can fix it and retry.
+fn invalid(msg: impl std::fmt::Display) -> rmcp::ErrorData {
+  rmcp::ErrorData::invalid_params(msg.to_string(), None)
 }
 
 /// BGR555 word -> 8-bit RGB, expanding each 5-bit channel the same way the
@@ -295,21 +304,38 @@ struct Run {
 
 /// Run a plan on one engine. Before each frame the buttons for that frame are
 /// applied; after it, `until` is checked and `capture` (if set) gets a PNG.
-/// Anything still held is released at the end, so nothing stays down.
+/// Anything still held is released at the end, so nothing stays down. That
+/// holds on the error path too: a failed capture returns early from the loop,
+/// and the release runs after it.
 fn run_plan(
   engine: &mut Engine,
   plan: &Plan,
   until: Option<Until>,
   capture: Option<&Path>,
 ) -> Result<Run, rmcp::ErrorData> {
-  let magic_base = engine.debug_magic_breakpoints();
   let mut held = 0u8;
+  let result = run_frames(engine, plan, until, capture, &mut held);
+  apply_buttons(engine, held, 0);
+  result
+}
+
+/// The frame loop of `run_plan`. `held` tracks the buttons down on the engine
+/// and is updated as each frame's buttons are applied, so the caller can
+/// release whatever is still down, even when this returns an error.
+fn run_frames(
+  engine: &mut Engine,
+  plan: &Plan,
+  until: Option<Until>,
+  capture: Option<&Path>,
+  held: &mut u8,
+) -> Result<Run, rmcp::ErrorData> {
+  let magic_base = engine.debug_magic_breakpoints();
   let mut lcd_off_frames = 0u32;
   let mut frames = 0u32;
   let mut stopped_by = "end";
   for (frame, &want) in (0u32..).zip(&plan.masks) {
-    apply_buttons(engine, held, want);
-    held = want;
+    apply_buttons(engine, *held, want);
+    *held = want;
     if !run_one_frame(engine) {
       lcd_off_frames += 1;
     }
@@ -334,7 +360,6 @@ fn run_plan(
       _ => {}
     }
   }
-  apply_buttons(engine, held, 0);
   Ok(Run {
     frames,
     stopped_by,
@@ -389,7 +414,7 @@ fn check_scope(scope: &str) -> Result<(), rmcp::ErrorData> {
   if plain {
     Ok(())
   } else {
-    Err(err(format!(
+    Err(invalid(format!(
       "scope must be up to 32 letters, digits, '-' or '_', got {scope:?}"
     )))
   }
@@ -456,7 +481,7 @@ fn check_slot(slot: u8) -> Result<(), rmcp::ErrorData> {
   if slot < SLOTS {
     Ok(())
   } else {
-    Err(err(format!("slot must be 0..{SLOTS}, got {slot}")))
+    Err(invalid(format!("slot must be 0..{SLOTS}, got {slot}")))
   }
 }
 
@@ -533,9 +558,12 @@ struct StartGameResult {
   title: String,
   /// ROM size in bytes.
   size: u64,
-  /// CGB flag from the header: `Dmg`, `Compatible` or `Required`.
+  /// CGB flag from the header: `NotSupported` (DMG only), `Supported` (runs
+  /// on DMG and CGB) or `Required` (CGB only).
   cgb: String,
-  /// Cartridge mapper from the header.
+  /// Cartridge mapper from the header, by its core name: `None`, `MBC1`,
+  /// `MBC2`, `MBC3`, `MBC5`, `MBC6`, `MBC7`, `MMM01`, `HuC1`, `HuC3`,
+  /// `PocketCamera` or `BandaiTama5`.
   mapper: String,
   /// ROM banks, from the header.
   rom_banks: usize,
@@ -806,7 +834,7 @@ impl GameBot {
         handle.clone()
       } else {
         if registry.sessions.len() >= MAX_SESSIONS {
-          return Err(err(format!(
+          return Err(invalid(format!(
             "session limit reached ({MAX_SESSIONS}); close_session one first"
           )));
         }
@@ -829,7 +857,7 @@ impl GameBot {
     let registry = self.registry.borrow();
     let found = registry.sessions.get(name).cloned();
     found.ok_or_else(|| {
-      err(format!(
+      invalid(format!(
         "no game in session '{name}'; call start_game first"
       ))
     })
@@ -864,11 +892,22 @@ impl GameBot {
     let p = params.0;
     let name = p.sid.name().to_string();
     check_scope(&p.scope)?;
+    // Check the size before reading, so an oversized file is refused rather
+    // than loaded whole.
+    let on_disk = std::fs::metadata(&p.rom)
+      .map_err(|e| err(format!("read {}: {e}", p.rom)))?
+      .len();
+    if on_disk > MAX_ROM_BYTES {
+      return Err(invalid(format!(
+        "{} is {on_disk} bytes, over the {MAX_ROM_BYTES}-byte cap; no Game Boy cartridge is larger",
+        p.rom
+      )));
+    }
     let bytes =
       std::fs::read(&p.rom).map_err(|e| err(format!("read {}: {e}", p.rom)))?;
     let size = bytes.len() as u64;
     let mut engine = Engine::new(bytes.clone())
-      .map_err(|e| err(format!("invalid ROM: {e}")))?;
+      .map_err(|e| invalid(format!("invalid ROM: {e}")))?;
 
     // Resume the scope's battery file if it exists, as the desktop player
     // resumes its save. Save states are not loaded here: they are explicit.
@@ -1007,9 +1046,9 @@ impl GameBot {
     params: Parameters<InputParams>,
   ) -> Result<Json<InputResult>, rmcp::ErrorData> {
     let p = params.0;
-    let schedule = plan(&p.actions).map_err(err)?;
+    let schedule = plan(&p.actions).map_err(invalid)?;
     if let Some(Until::Magic { magic: false }) = p.until {
-      return Err(err(ScheduleError::MagicFalse));
+      return Err(invalid(ScheduleError::MagicFalse));
     }
     let capture = p.capture.as_deref().map(Path::new);
     if let Some(dir) = capture {
@@ -1041,7 +1080,7 @@ impl GameBot {
   ) -> Result<Json<ReadMemoryResult>, rmcp::ErrorData> {
     let p = params.0;
     if p.length == 0 || usize::from(p.length) > MAX_MEMORY_OPS {
-      return Err(err(format!("length must be 1..={MAX_MEMORY_OPS:#X}")));
+      return Err(invalid(format!("length must be 1..={MAX_MEMORY_OPS:#X}")));
     }
     self.with_session(&p.sid, |s| {
       let hex = (0..p.length)
@@ -1068,7 +1107,9 @@ impl GameBot {
   ) -> Result<Json<WriteMemoryResult>, rmcp::ErrorData> {
     let p = params.0;
     if p.data.is_empty() || p.data.len() > MAX_MEMORY_OPS {
-      return Err(err(format!("data must be 1..={MAX_MEMORY_OPS:#X} bytes")));
+      return Err(invalid(format!(
+        "data must be 1..={MAX_MEMORY_OPS:#X} bytes"
+      )));
     }
     self.with_session(&p.sid, |s| {
       for (offset, &byte) in (0u16..).zip(p.data.iter()) {
@@ -1137,7 +1178,7 @@ impl GameBot {
       let path = s.slot_file(p.slot);
       let bytes = std::fs::read(&path).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => {
-          err(format!("slot {} is empty; call save_state first", p.slot))
+          invalid(format!("slot {} is empty; call save_state first", p.slot))
         }
         _ => err(format!("read {}: {e}", path.display())),
       })?;
@@ -1249,7 +1290,7 @@ impl GameBot {
       .sessions
       .get(&name)
       .cloned()
-      .ok_or_else(|| err(format!("no session '{name}'")))?;
+      .ok_or_else(|| invalid(format!("no session '{name}'")))?;
     // Persist before dropping, so closing a session keeps its last state.
     autosave(&mut handle.borrow_mut())?;
     self.registry.borrow_mut().sessions.remove(&name);
@@ -1659,5 +1700,68 @@ mod tests {
       .expect("runs");
     assert_eq!(run.frames, 1);
     assert_eq!(run.stopped_by, "pc");
+  }
+
+  #[test]
+  fn a_failed_capture_still_releases_the_held_buttons() {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    let schedule = plan(&[vec![tap(ButtonName::A, 3)]]).expect("valid");
+    // The capture directory does not exist, so the first frame's PNG write
+    // fails after A has been applied.
+    let missing = std::env::temp_dir()
+      .join(format!("spelpojk-no-such-dir-{}", std::process::id()))
+      .join("frames");
+    assert!(run_plan(&mut engine, &schedule, None, Some(&missing)).is_err());
+    // Select the action buttons (P15 low): bit 0 is A, and it reads low
+    // while A is held.
+    engine.write(0xFF00, 0x10);
+    assert_eq!(engine.read(0xFF00) & 0x01, 0x01, "A was left held");
+  }
+
+  #[test]
+  fn bad_arguments_are_invalid_params_and_faults_are_internal() {
+    use rmcp::model::ErrorCode;
+    assert_eq!(
+      check_slot(SLOTS).err().map(|e| e.code),
+      Some(ErrorCode::INVALID_PARAMS)
+    );
+    assert_eq!(
+      check_scope("../etc").err().map(|e| e.code),
+      Some(ErrorCode::INVALID_PARAMS)
+    );
+    assert_eq!(err("disk full").code, ErrorCode::INTERNAL_ERROR);
+  }
+
+  #[test]
+  fn start_game_refuses_a_rom_over_the_cap_before_reading_it() {
+    let dir = std::env::temp_dir()
+      .join(format!("spelpojk-cap-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let rom_path = dir.join("huge.gb");
+    // A sparse file one byte over the cap: only its length is checked.
+    std::fs::File::create(&rom_path)
+      .and_then(|f| f.set_len(MAX_ROM_BYTES + 1))
+      .expect("sparse ROM");
+
+    let bot = GameBot {
+      registry: Rc::new(RefCell::new(Registry::default())),
+    };
+    let refused = tokio::runtime::Builder::new_current_thread()
+      .build()
+      .expect("runtime")
+      .block_on(bot.start_game(Parameters(StartGameParams {
+        rom: rom_path.to_string_lossy().into_owned(),
+        scope: "agent".to_string(),
+        sid: SessionRef {
+          session: "t".to_string(),
+        },
+      })))
+      .err()
+      .expect("an oversized ROM is refused");
+    assert_eq!(refused.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    let cap = format!("{MAX_ROM_BYTES}-byte cap");
+    assert!(refused.message.contains(&cap), "{}", refused.message);
+
+    std::fs::remove_dir_all(&dir).expect("clean up");
   }
 }
