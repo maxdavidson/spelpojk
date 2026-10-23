@@ -652,7 +652,7 @@ fn object_penalties_match_mooneye() {
     (15, &[5, 13, 21, 29, 37, 45, 53, 61, 69, 77]),
     (27, &[72, 64, 56, 48, 40, 32, 24, 16, 8, 0]),
   ];
-  let mut bad = 0;
+  let mut failures = Vec::new();
   for &(want, xs) in cases {
     let mut mem = checker_mem();
     mem.write(reg::LCDC, 0x93);
@@ -667,11 +667,10 @@ fn object_penalties_match_mooneye() {
     let e = ppu.m3_end - 252;
     let got = e / 4;
     if got != want {
-      bad += 1;
-      println!("xs={xs:?} extra_dots={e} m={got} want={want}");
+      failures.push(format!("xs={xs:?} extra_dots={e} m={got} want={want}"));
     }
   }
-  assert_eq!(bad, 0);
+  assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 #[test]
