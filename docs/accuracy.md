@@ -51,7 +51,7 @@ the tests that pin it.
 | Lock end after mode 3 | `ppu.rs` (`lock_end`) | end + 4 | Mooneye `lcdon_timing`, `lcdon_write_timing` |
 | Pipeline start | `ppu.rs` (`dot == 84`) | dot 84 | Base mode-3 length of 172 dots (`intr_2_mode0_timing`) |
 | Window start stall | `fifo.rs` (`stall = 2`) | 2 dots | Gambatte `window/m2int_*_m3stat` |
-| LCD colouring delay | `fifo.rs` (`delay = 6`) | 6 dots | Mealybug `m3_bgp_change` |
+| LCD colouring delay | `fifo.rs` (`DELAY = 7`) | 7 dots | Mealybug `m3_bgp_change` |
 | Line 0 mode-2 interrupt | `ppu.rs` (`mode2_start`) | 4 dots late | Mealybug `m3_bgp_change` line 0; Mooneye `intr_1_2_timing`, `vblank_stat_intr` |
 | STAT mode-1 source | `ppu.rs` (`vbl_irq`) | 4 dots into line 144 | Mooneye `intr_1_2_timing` |
 | DMG boot counter | `timer.rs` | `$ABCF` | Mooneye `boot_div-dmgABCmgb` (M-cycle) and `boot_sclk_align-dmgABCmgb` (T-cycle) |

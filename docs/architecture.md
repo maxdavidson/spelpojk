@@ -189,7 +189,7 @@ STAT write bug).
   The WY condition latches when LY equals WY while the window is enabled,
   checked every dot, and resets each frame.
 - **Mixing:** background against object priority (the OAM behind-BG flag,
-  CGB tile priority, LCDC bit 0). The LCD colours a pixel six dots after the
+  CGB tile priority, LCDC bit 0). The LCD colours a pixel seven dots after the
   FIFO pops it, so palette writes reach pixels already popped. On DMG a
   palette write reads old OR new for its first dot.
 
@@ -256,5 +256,7 @@ be taken at any point. The wire format is an envelope (magic, version,
 body length) followed by a `postcard` body. Because `postcard` is not
 self-describing, `SAVE_STATE_VERSION` must be bumped whenever a serialized
 struct changes; a state from another version is rejected, not
-misdecoded. Each component checks a state before applying it, so a bad
-state is refused without leaving the engine half-restored.
+misdecoded. `Engine::load_state` checks the mode and ROM identity, then the
+PPU, APU, memory and cartridge each validate their part of the state
+(`check_snapshot`) before anything is applied, so a bad state is refused
+without leaving the engine half-restored.

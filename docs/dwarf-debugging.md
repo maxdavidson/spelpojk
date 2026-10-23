@@ -22,9 +22,9 @@ it, so every source path in the DWARF resolves to a real on-disk file:
 
 | What | Resolves to | Present? |
 |-|-|-|
-| spelpojk's own code | `/Users/max.davidson/Developer/spelpojk/core/src/**`, `wasm/src/**` | yes |
-| crate dependencies | `/Users/max.davidson/.cargo/registry/src/index.crates.io-*/…` | yes |
-| The Rust standard library | `/Users/max.davidson/.rustup/toolchains/*/lib/rustlib/src/rust/library/**` | yes, if the `rust-src` component is installed |
+| spelpojk's own code | `<repo>/core/src/**`, `<repo>/wasm/src/**` | yes |
+| crate dependencies | `~/.cargo/registry/src/index.crates.io-*/…` | yes |
+| The Rust standard library | `~/.rustup/toolchains/*/lib/rustlib/src/rust/library/**` | yes, if the `rust-src` component is installed |
 
 So Chrome only has to be *allowed* to read those folders.
 
@@ -32,7 +32,7 @@ So Chrome only has to be *allowed* to read those folders.
 
 ```sh
 # in web/
-npm run dev                  # predev builds both glue profiles, then serves
+npm run dev                  # predev builds the debug glue, then serves
 ```
 
 `npm run dev` serves the **debug** glue in `wasm/dist/debug/`, which is what you

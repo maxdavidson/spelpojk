@@ -69,11 +69,13 @@ A service worker needs a secure origin, so offline support is tested on
 | `src/audio/` | The AudioWorklet processor, and the shared-memory ring it reads. |
 | `src/components/` | ROM picker, screen, touch controls, fullscreen. |
 
-**Pacing.** Emulation runs on wall-clock time, not on display refreshes.
-Each animation frame converts the elapsed time into master clocks (4,194,304
-a second) and runs exactly that many, carrying the remainder forward. Speed
-is then right at any refresh rate. The loop runs in the emulator worker, on
-its own `requestAnimationFrame`.
+**Pacing.** Emulation runs on wall-clock time, not on display refreshes,
+except at 1x with sound on over the shared-memory ring (see Audio routes),
+where the audio ring's fill sets the pace. On the wall-clock path each
+animation frame converts the elapsed time into master clocks (4,194,304 a
+second) and runs exactly that many, carrying the remainder forward. Speed is
+then right at any refresh rate. The page's animation frames drive the core:
+each one sends the worker a tick, and the worker runs the core up to that time.
 
 **Audio routes.** The worker hands samples to the AudioWorklet over a
 SharedArrayBuffer ring when the page is a secure context that can share memory.
@@ -86,5 +88,5 @@ insecure origin, the worker posts packets to the page, which plays them through
 a ScriptProcessorNode on the main thread. That route stutters under load.
 
 **Saves.** Battery RAM is written to IndexedDB, beside the ROM it belongs
-to, every 30 seconds while it changes and when the page is hidden.
-</content>
+to, every 30 seconds while the game runs, and when the page is hidden or
+closed.

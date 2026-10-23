@@ -141,12 +141,17 @@ The desktop player produces frames until the audio backlog reaches its
 target, so speed follows the sound card's clock and there is no drift
 between the two.
 
-### Web: paced by wall-clock time
+### Web: paced by the audio ring, or by wall-clock time
 
-The browser player converts elapsed wall-clock time into master clocks each
+At 1x with sound on over the shared-memory ring, the ring's fill sets the
+pace: a timer in the worker runs the core to keep the ring at its target, and
+the page's animation frames only present what it has made. Otherwise (sound
+off, another speed, the device stopped reading the ring, or no shared ring),
+the browser player converts elapsed wall-clock time into master clocks each
 animation frame. One emulated frame per `requestAnimationFrame` would run
 twice as fast on a 120 Hz display and slow in a throttled tab. Audio stays
-level because the APU produces samples per unit of emulated time.
+level because the APU produces samples per unit of emulated time. See
+[`ios-timers.md`](ios-timers.md) for the pacing decision record.
 
 ### MCP: deterministic, frame-addressed tools
 
