@@ -62,6 +62,23 @@ const KEY_VALUE_MAP: Record<string, Button> = {
   shift: Button.Select,
 };
 
+/** Elements that act on the keys pressed while they have focus. */
+const CONTROL_SELECTOR = "button, a, input, select, textarea, summary";
+
+/** Keys that press a focused control, so they are not game keys while one has focus. */
+const ACTIVATING_KEYS = new Set(["Enter", " "]);
+
+/**
+ * True when a key event's target is a control that takes keys for itself, so
+ * Enter or Space presses the control rather than meaning a game button.
+ */
+function isFocusedControl(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  return target.isContentEditable || target.closest(CONTROL_SELECTOR) !== null;
+}
+
 /**
  * Resolve the button a key event means.
  *
@@ -129,6 +146,17 @@ export class InputManager {
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
+      // Enter and Space press a focused control. Other keys still drive the game
+      // while a control has focus, so arrows work after a menu tap.
+      if (ACTIVATING_KEYS.has(event.key) && isFocusedControl(event.target)) {
+        return;
+      }
+      // Game keys only while a game is attached. The app subscribes to the mask
+      // while a game runs and drops that subscription when the game is left, so
+      // a subscriber is what marks a game as attached.
+      if (this.#listeners.size === 0) {
+        return;
+      }
       const button = buttonForKey(event);
       // Button.Right is 0, so test for "no mapping", not for falsy.
       if (button === undefined) {
