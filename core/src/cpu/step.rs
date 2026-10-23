@@ -50,6 +50,12 @@ fn oam_touch_idu(bus: &mut Bus, addr: u16) {
 /// less the M-cycle STOP spends itself (fitted to Gambatte's speedchange).
 const SPEED_SWITCH_HALT: u32 = 0x20008 / 4 - 1;
 
+/// `switch_halt` value for a STOP with no speed switch. The halt it starts
+/// ends on a button (a P10-P13 line going low), not on a count or an
+/// interrupt. `switch_halt` is a counter, so this value is the sentinel that
+/// marks the mode; save states carry it unchanged.
+const STOP_WAIT: u32 = u32::MAX;
+
 /// Whether a micro-op takes an M-cycle. The others ride along in the M-cycle
 /// before them.
 fn costs_mcycle(micro: MicroOp) -> bool {
@@ -289,16 +295,22 @@ impl CPU {
         MicroOp::StopEffect => {
           // A pending interrupt makes the padding byte the next opcode. The
           // CondSkip above left PC on that byte, so nothing else to undo.
-          // A held button exits STOP at once: no DIV reset, no speed switch
-          // (SameBoy `stop()`).
+          // A held button exits STOP at once: no DIV reset, no speed switch,
+          // no idle (SameBoy `stop()`).
           if !bus.joypad_exits_stop() {
             bus.reset_div();
-            // A speed switch holds the CPU in HALT for about $20008
-            // T-cycles at the new speed unless an interrupt is pending or
-            // arrives (SameBoy `stop()`).
-            if bus.perform_speed_switch() && !bus.irq_pending_untraced() {
+            let switched = bus.perform_speed_switch();
+            // A pending interrupt means STOP does not stop.
+            if !bus.irq_pending_untraced() {
               self.halt = true;
-              self.switch_halt = SPEED_SWITCH_HALT;
+              // A speed switch holds the CPU in HALT for about $20008
+              // T-cycles at the new speed (SameBoy `stop()`). With no switch,
+              // the CPU idles until a button is pressed (Pan Docs "STOP").
+              self.switch_halt = if switched {
+                SPEED_SWITCH_HALT
+              } else {
+                STOP_WAIT
+              };
             }
           }
         }
@@ -324,6 +336,16 @@ impl CPU {
       self.ime_pending = false;
     }
     if self.halt {
+      if self.switch_halt == STOP_WAIT {
+        // Only a button wakes a STOP: a line going low is the joypad
+        // interrupt's falling edge. Other interrupts leave it idle.
+        if !bus.joypad_exits_stop() {
+          return Start::Idle;
+        }
+        self.switch_halt = 0;
+        self.halt = false;
+        return Start::Wake;
+      }
       if !bus.irq_pending_untraced() {
         if self.switch_halt > 0 {
           self.switch_halt -= 1;

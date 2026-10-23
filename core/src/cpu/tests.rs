@@ -215,3 +215,120 @@ mod halt_bug {
     assert_eq!(cpu.pc, 0xC002);
   }
 }
+
+#[cfg(test)]
+mod stop_idle {
+  use super::*;
+  use crate::apu::APU;
+  use crate::cartridge::Cartridge;
+  use crate::interrupts::Interrupts;
+  use crate::joypad::{Button, Joypad};
+  use crate::memory::Memory;
+  use crate::serial::Serial;
+  use crate::timer::Timer;
+
+  /// STOP, INC B, JR -3: the loop is INC B forever, so B counts how far the
+  /// CPU has got past STOP.
+  const PROGRAM: [u8; 5] = [0x10, 0x00, 0x04, 0x18, 0xFD];
+
+  /// A DMG machine with `code` at $C000, where the CPU starts.
+  struct Machine {
+    cpu: CPU,
+    joypad: Joypad,
+    apu: APU,
+    timer: Timer,
+    serial: Serial,
+    cartridge: Cartridge,
+    mem: Memory,
+  }
+
+  impl Machine {
+    fn new(code: &[u8]) -> Self {
+      let mut rom = vec![0u8; 32 * 1024];
+      fix_header_checksum(&mut rom);
+      let mut mem = Memory::new_in_mode(SystemMode::Dmg);
+      for (addr, byte) in (0xC000_u16..).zip(code) {
+        mem.write(addr, *byte);
+      }
+      let mut cpu = CPU::new_in_mode(SystemMode::Dmg);
+      cpu.pc = 0xC000;
+      Self {
+        cpu,
+        joypad: Joypad::new(),
+        apu: APU::new(SystemMode::Dmg),
+        timer: Timer::new_in_mode(SystemMode::Dmg),
+        serial: Serial::new_in_mode(SystemMode::Dmg),
+        cartridge: Cartridge::new(rom).expect("valid test ROM"),
+        mem,
+      }
+    }
+
+    /// Run `n` steps through the micro-op path the engine uses: one
+    /// instruction each, or one idle M-cycle while the CPU is stopped.
+    fn steps(&mut self, n: usize) {
+      for _ in 0..n {
+        let mut bus = Bus::new(
+          &mut self.joypad,
+          &mut self.apu,
+          &mut self.timer,
+          &mut self.serial,
+          &mut self.cartridge,
+          &mut self.mem,
+        );
+        self.cpu.step(&mut bus);
+      }
+    }
+
+    /// Select the button group and press or release `button`.
+    fn set_button(&mut self, button: Button, pressed: bool) {
+      // Bit 5 low selects the buttons, bit 4 high leaves the d-pad out.
+      self.joypad.write(0x10, &mut self.mem);
+      self.joypad.set_pressed(button, pressed, &mut self.mem);
+    }
+  }
+
+  /// Without a speed switch, STOP idles: the INC B after it never runs,
+  /// however many T-cycles pass (Pan Docs "STOP").
+  #[test]
+  fn stop_without_a_switch_idles_for_many_t_cycles() {
+    let mut m = Machine::new(&PROGRAM);
+    // STOP, then 2000 M-cycles (8000 T-cycles) of idle.
+    m.steps(1 + 2_000);
+    assert_eq!((m.cpu.b, m.cpu.pc), (0, 0xC002));
+  }
+
+  /// A button press ends the idle: the P10-P13 line falls, the joypad
+  /// interrupt is requested, and the CPU carries on after STOP.
+  #[test]
+  fn a_button_press_ends_the_stop_idle() {
+    let mut m = Machine::new(&PROGRAM);
+    m.steps(1 + 100);
+    assert_eq!(m.cpu.b, 0, "still idle before the press");
+    m.set_button(Button::A, true);
+    m.steps(10);
+    assert!(m.cpu.b > 0, "the CPU resumes after the press");
+  }
+
+  /// A button already held exits STOP at once, so there is no idle to wait in.
+  #[test]
+  fn stop_with_a_button_held_does_not_idle() {
+    let mut m = Machine::new(&PROGRAM);
+    m.set_button(Button::A, true);
+    m.steps(1 + 100);
+    assert!(m.cpu.b > 0);
+  }
+
+  /// STOP is woken by a button only: a timer interrupt, which a halted CPU
+  /// would wake for, leaves it idle.
+  #[test]
+  fn stop_idle_ignores_other_interrupts() {
+    let mut m = Machine::new(&PROGRAM);
+    // The boot state leaves VBlank pending, which would stop STOP at once.
+    m.mem.acknowledge_interrupt(0x1F);
+    m.mem.write(0xFFFF, 0x1F);
+    m.steps(1);
+    m.mem.request_interrupt(Interrupts::TIMER);
+    m.steps(100);
+    assert_eq!(m.cpu.b, 0);
+  }
+}

@@ -347,14 +347,17 @@ impl Bus<'_> {
   /// Run the devices through one M-cycle the CPU just spent. Returns the
   /// master-clock T-cycles it spanned. Double speed halves the master clocks
   /// an M-cycle spans; the timer and serial run on the CPU clock, which is
-  /// what `cpu_scaled` gives. OAM DMA moves one byte per M-cycle.
+  /// what `cpu_scaled` gives. The APU's frame sequencer follows DIV, so it
+  /// takes the counter once the timer has run the M-cycle. OAM DMA moves one
+  /// byte per M-cycle.
   #[inline(never)]
   pub(crate) fn tick_devices(&mut self, ppu: &mut crate::ppu::PPU) -> u32 {
     let speed = self.mem.speed();
     let t = crate::time::MCycles(1).as_t(speed);
-    self.apu.tick(t);
+    // Serial sees the counter as it was before this M-cycle's timer ticks.
     let counter = self.timer.counter();
     self.timer.tick(t.cpu_scaled(speed), self.mem);
+    self.apu.tick(t, div_apu_bit(self.timer.counter(), speed));
     self.serial.tick(t.cpu_scaled(speed), counter, self.mem);
     ppu.tick(t, self.mem);
     self.oam_dma_tick();
@@ -527,4 +530,16 @@ impl Bus<'_> {
     }
     self.mem.finish_gdma(copied);
   }
+}
+
+/// The DIV-APU input for a timer counter, whose high byte is DIV: bit 4 of DIV
+/// (counter bit 12) at normal speed, bit 5 (counter bit 13) at double speed,
+/// since the counter runs at the CPU clock (Pan Docs "Audio Details",
+/// "DIV-APU").
+fn div_apu_bit(counter: u16, speed: crate::time::Speed) -> bool {
+  let bit = match speed {
+    crate::time::Speed::Normal => 12,
+    crate::time::Speed::Double => 13,
+  };
+  counter & (1 << bit) != 0
 }

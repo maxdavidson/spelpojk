@@ -4,8 +4,10 @@ use crate::cartridge::Cartridge;
 use crate::engine::SaveStateError;
 use crate::joypad::Joypad;
 use crate::memory::Memory;
+use crate::ppu::PPU;
 use crate::serial::Serial;
 use crate::test_support::fix_header_checksum;
+use crate::time::Speed;
 use crate::timer::Timer;
 
 fn test_cartridge() -> Cartridge {
@@ -39,6 +41,31 @@ fn harness() -> Harness {
   }
 }
 
+fn cgb_harness() -> Harness {
+  Harness {
+    cartridge: test_cartridge(),
+    apu: APU::new(SystemMode::Cgb),
+    timer: Timer::new_in_mode(SystemMode::Cgb),
+    serial: Serial::new_in_mode(SystemMode::Cgb),
+    joypad: Joypad::new(),
+    mem: Memory::new_in_mode(SystemMode::Cgb),
+  }
+}
+
+/// Ticks the APU as the bus does at normal speed: the DIV-APU input is bit 12
+/// of a counter these ticks advance, so the sequencer steps every 8192
+/// T-cycles. Each call advances the counter by `cycles`, so use chunk sizes
+/// that do not skip a falling edge.
+#[derive(Default)]
+struct DivClock(u32);
+
+impl DivClock {
+  fn tick(&mut self, apu: &mut APU, cycles: u32) {
+    self.0 += cycles;
+    apu.tick(TCycles(cycles), self.0 & (1 << 12) != 0);
+  }
+}
+
 impl Harness {
   fn bus(&mut self) -> Bus<'_> {
     Bus::new(
@@ -68,8 +95,9 @@ fn square_440(bus: &mut Bus) -> Vec<i16> {
   bus.write(0xFF17, 0xF0); // vol 15, constant
   bus.write(0xFF18, 0xD6); // freq lo (1750 = 0x6D6)
   bus.write(0xFF19, 0x86); // trigger, freq hi
+  let mut clock = DivClock::default();
   for _ in 0..1024 {
-    bus.apu().tick(TCycles(4096));
+    clock.tick(bus.apu(), 4096);
   }
   bus.apu().take_samples()
 }
@@ -82,10 +110,11 @@ fn output_rate_follows_the_clock_the_host_runs_at() {
   apu.write(0xFF26, 0x80); // power on; the DAC emits silence even with no channel
   apu.set_clock_hz(4_213_440);
   // One second at that clock: 1028 chunks of 4096 and one of 2752 T-cycles.
+  let mut clock = DivClock::default();
   for _ in 0..1028 {
-    apu.tick(TCycles(4096));
+    clock.tick(&mut apu, 4096);
   }
-  apu.tick(TCycles(2752));
+  clock.tick(&mut apu, 2752);
   let frames = apu.take_samples().len() / 2;
   assert!((44_098..=44_102).contains(&frames), "frames: {frames}");
 }
@@ -97,8 +126,9 @@ fn output_rate_follows_the_device_rate_the_host_sets() {
   apu.set_rate_hz(48_000);
   apu.set_clock_hz(4_194_304);
   // One second at the hardware clock: 1024 chunks of 4096 T-cycles.
+  let mut clock = DivClock::default();
   for _ in 0..1024 {
-    apu.tick(TCycles(4096));
+    clock.tick(&mut apu, 4096);
   }
   let frames = apu.take_samples().len() / 2;
   assert!((47_999..=48_001).contains(&frames), "frames: {frames}");
@@ -106,8 +136,9 @@ fn output_rate_follows_the_device_rate_the_host_sets() {
 
 /// Tick ~0.1 s in 4096-T chunks.
 fn tick_tenth(bus: &mut Bus) {
+  let mut clock = DivClock::default();
   for _ in 0..103 {
-    bus.apu().tick(TCycles(4096));
+    clock.tick(bus.apu(), 4096);
   }
 }
 
@@ -140,6 +171,7 @@ fn apu_register_readback_masks() {
   // shell init: sound off then on
   bus.write(0xFF26, 0);
   bus.write(0xFF26, 0x80);
+  let mut clock = DivClock::default();
   let masks: [u8; 48] = [
     0x80, 0x3F, 0x00, 0xFF, 0xBF, 0xFF, 0x3F, 0x00, 0xFF, 0xBF, 0x7F, 0xFF,
     0x9F, 0xFF, 0xBF, 0xFF, 0xFF, 0x00, 0x00, 0xBF, 0x00, 0x00, 0x70, 0xFF,
@@ -165,7 +197,7 @@ fn apu_register_readback_masks() {
       bus.write(0xFF25, 0);
       bus.write(0xFF1A, 0);
       // advance time a little like the ROM would
-      bus.apu().tick(TCycles(48));
+      clock.tick(bus.apu(), 48);
     }
   }
 }
@@ -208,8 +240,9 @@ fn stereo_panning_keeps_sides_discrete() {
   bus.write(0xFF17, 0xF0); // vol 15, constant
   bus.write(0xFF18, 0xD6);
   bus.write(0xFF19, 0x86); // trigger, length off
+  let mut clock = DivClock::default();
   for _ in 0..16 {
-    bus.apu().tick(TCycles(4096));
+    clock.tick(bus.apu(), 4096);
   }
   let s = bus.apu().take_samples();
   assert!(!s.is_empty() && s.len().is_multiple_of(2));
@@ -228,8 +261,9 @@ fn audio_buffer_consume_roundtrip() {
   bus.write(0xFF17, 0xF0);
   bus.write(0xFF18, 0xD6);
   bus.write(0xFF19, 0x86); // trigger, both sides (NR51=$FF)
+  let mut clock = DivClock::default();
   for _ in 0..16 {
-    bus.apu().tick(TCycles(4096));
+    clock.tick(bus.apu(), 4096);
   }
   let frames = bus.apu().audio_buffer().len() / 2;
   assert!(frames > 0, "must have buffered frames");
@@ -250,7 +284,7 @@ fn audio_pending_is_bounded_when_stalled() {
   let mut bus = h.bus();
   power(&mut bus);
   bus.apu().samples = vec![0x1234; MAX_PENDING_SAMPLES + 100];
-  bus.apu().tick(TCycles(95)); // a few mixer steps enforce the cap
+  DivClock::default().tick(bus.apu(), 95); // a few mixer steps enforce the cap
   let n = bus.apu().audio_buffer().len();
   assert!(
     n <= MAX_PENDING_SAMPLES && n.is_multiple_of(2),
@@ -273,8 +307,9 @@ fn envelope_decay_shrinks_output() {
   bus.write(0xFF17, 0xF1); // vol 15, decrease, period 1 (1/64 s/step)
   bus.write(0xFF18, 0xD6);
   bus.write(0xFF19, 0x86); // trigger, length off
+  let mut clock = DivClock::default();
   for _ in 0..154 {
-    bus.apu().tick(TCycles(4096)); // ~0.15 s in chunks
+    clock.tick(bus.apu(), 4096); // ~0.15 s in chunks
   }
   let samples = bus.apu().take_samples();
   let first_max = samples[..1000].iter().map(|s| s.abs()).max().unwrap();
@@ -338,7 +373,8 @@ fn wave_channel_plays_ram_ramp() {
 fn silence_when_unpowered_or_idle() {
   let mut h = harness();
   let mut bus = h.bus();
-  bus.apu().tick(TCycles(1000));
+  let mut clock = DivClock::default();
+  clock.tick(bus.apu(), 1000);
   // Unpowered still emits samples: the DAC runs at 44.1 kHz whatever
   // the power flag, and hosts pace emulation off that rate. It just
   // carries silence rather than signal.
@@ -347,7 +383,7 @@ fn silence_when_unpowered_or_idle() {
   assert_eq!(s.len(), 20, "still emitting while unpowered");
   assert!(s.iter().all(|v| *v == 0), "unpowered is silent");
   power(&mut bus);
-  bus.apu().tick(TCycles(10_000));
+  clock.tick(bus.apu(), 10_000);
   assert!(bus.apu().take_samples().iter().all(|s| *s == 0));
 }
 
@@ -469,9 +505,10 @@ fn pcm_with_pending_cycles_matches_caught_up_state() {
     for addr in [0xFF14, 0xFF19, 0xFF23] {
       apu.write(addr, 0x80 | (xorshift(&mut seed).to_le_bytes()[0] & 0x07));
     }
+    let mut clock = DivClock::default();
     for _ in 0..20 {
       for _ in 0..(xorshift(&mut seed) % 40) {
-        apu.tick(TCycles(4));
+        clock.tick(&mut apu, 4);
       }
       let lazy = [apu.pcm(0xFF76), apu.pcm(0xFF77)];
       let mut caught_up = apu.clone();
@@ -488,8 +525,9 @@ fn audio_off_makes_no_samples_and_on_again_does() {
   apu.set_clock_hz(4_194_304);
   apu.set_rate_hz(48_000);
   apu.set_audio_enabled(false);
+  let mut clock = DivClock::default();
   for _ in 0..1000 {
-    apu.tick(TCycles(70));
+    clock.tick(&mut apu, 70);
   }
   assert!(
     apu.take_samples().is_empty(),
@@ -497,10 +535,76 @@ fn audio_off_makes_no_samples_and_on_again_does() {
   );
   apu.set_audio_enabled(true);
   for _ in 0..1000 {
-    apu.tick(TCycles(70));
+    clock.tick(&mut apu, 70);
   }
   assert!(
     !apu.take_samples().is_empty(),
     "samples again once audio is on"
   );
+}
+
+/// Runs the bus until the timer counter reaches `until`. The counter starts
+/// on a whole-M-cycle grid, so it lands on `until` exactly.
+fn run_until_counter(h: &mut Harness, ppu: &mut PPU, until: u16) {
+  while h.timer.counter() < until {
+    h.bus().tick_devices(ppu);
+  }
+}
+
+/// The frame sequencer follows DIV, so a DIV write that clears a set DIV-APU
+/// bit is a falling edge: the next M-cycle steps the sequencer. The same
+/// M-cycle without the write does not step it.
+#[test]
+fn div_write_that_clears_a_set_bit_steps_the_sequencer() {
+  let mut h = harness();
+  let mut ppu = PPU::new();
+  // DIV bit 4 (counter bit 12) stays set for 4096 counts once it is set.
+  while h.timer.counter() & (1 << 12) == 0 {
+    h.bus().tick_devices(&mut ppu);
+  }
+  let before = h.apu.frame_step;
+  h.bus().tick_devices(&mut ppu);
+  assert_eq!(h.apu.frame_step, before, "no edge while the bit stays set");
+  h.bus().write(0xFF04, 0);
+  h.bus().tick_devices(&mut ppu);
+  assert_eq!(
+    h.apu.frame_step,
+    (before + 1) & 7,
+    "the DIV write is an edge"
+  );
+}
+
+/// At double speed the sequencer follows DIV bit 5 (counter bit 13). The
+/// falling edge of bit 4, at counter $2000, does not step it; the falling
+/// edge of bit 5, at $4000, does.
+#[test]
+fn double_speed_steps_the_sequencer_on_div_bit_5() {
+  let mut h = cgb_harness();
+  h.mem.write(0xFF4D, 0x01); // arm the speed switch
+  assert_eq!(h.mem.perform_speed_switch(), Speed::Double);
+  let mut ppu = PPU::new();
+  // The CGB counter starts at zero and moves 4 per double-speed M-cycle.
+  run_until_counter(&mut h, &mut ppu, 0x1000);
+  let before = h.apu.frame_step;
+  run_until_counter(&mut h, &mut ppu, 0x2000);
+  assert_eq!(
+    h.apu.frame_step, before,
+    "bit 4 is not the clock at double speed"
+  );
+  run_until_counter(&mut h, &mut ppu, 0x4000);
+  assert_eq!(h.apu.frame_step, (before + 1) & 7, "bit 5 steps it");
+}
+
+/// The DIV level is part of the snapshot: a restored APU sees the same
+/// falling edge the original would on its next tick.
+#[test]
+fn restored_apu_keeps_the_div_level_for_the_next_edge() {
+  let mut apu = APU::new(SystemMode::Dmg);
+  apu.tick(TCycles(4), true);
+  let state = apu.snapshot();
+  let mut restored = APU::new(SystemMode::Dmg);
+  restored.restore(state);
+  let before = restored.frame_step;
+  restored.tick(TCycles(4), false);
+  assert_eq!(restored.frame_step, (before + 1) & 7);
 }

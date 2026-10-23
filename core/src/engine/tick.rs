@@ -1,5 +1,4 @@
 use super::*;
-use crate::time::MCycles;
 
 /// Run one instruction, ticking the devices as each of its M-cycles completes:
 /// the CPU reads and writes the devices in the M-cycle they are at, not at the
@@ -22,16 +21,11 @@ fn run_instruction(
   // "VRAM DMA": 8 M-cycles a block, 16 in double speed).
   let stall = mem.take_dma_stall();
   for _ in 0..stall {
-    let speed = mem.speed();
-    let t = MCycles(1).as_t(speed);
-    apu.tick(t);
-    timer.tick(t.cpu_scaled(speed), mem);
-    let counter = timer.counter();
-    serial.tick(t.cpu_scaled(speed), counter, mem);
-    ppu.tick(t, mem);
-    Bus::new(joypad, apu, timer, serial, cartridge, mem).oam_dma_tick();
+    // The same M-cycle the CPU's own ticks run, so every device sees the
+    // same counter whichever path ran the cycle.
+    t_total +=
+      Bus::new(joypad, apu, timer, serial, cartridge, mem).tick_devices(ppu);
     m_total += 1;
-    t_total += t.0;
   }
   if stall > 0 {
     return (m_total, t_total);
@@ -279,4 +273,57 @@ fn drain_hdma_block(
   }
   mem.add_dma_stall(1);
   mem.advance_hdma_block();
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::test_support::fix_header_checksum;
+  use crate::time::TCycles;
+
+  /// A CGB ROM with a valid header, so the timer's counter starts at zero.
+  fn rom() -> Vec<u8> {
+    let mut rom = vec![0u8; 32 * 1024];
+    rom[0x0143] = 0xC0; // CGB required
+    rom[0x0147] = 0x00; // Mapper None
+    rom[0x0148] = 0x00; // 32 KiB
+    rom[0x0149] = 0x00; // no cartridge RAM
+    fix_header_checksum(&mut rom);
+    rom
+  }
+
+  /// SB after two M-cycles, with the timer counter at `counter` and an
+  /// internal clock transfer under way. The two M-cycles are either a DMA
+  /// stall (no blocks: the two M-cycles of start and stop) or two NOPs, which
+  /// is what the ROM's zeroes decode to.
+  fn sb_after_two_m_cycles(counter: u16, stall: bool) -> u8 {
+    let mut emu =
+      Engine::new_in_mode(rom(), SystemMode::Cgb).expect("valid ROM");
+    emu.timer.tick(TCycles(u32::from(counter)), &mut emu.mem);
+    emu.serial.write(0xFF02, 0x81, &mut emu.mem);
+    if stall {
+      emu.mem.add_dma_stall(0);
+    }
+    emu.tick_cycles(8);
+    emu.serial.read(0xFF01)
+  }
+
+  /// The stall path and the CPU path must hand serial the same counter. Serial
+  /// shifts on the counter's bit 8 edges, so a counter read one M-cycle late
+  /// disagrees at some alignments: every alignment is checked here, and the
+  /// CPU path must shift at some of them, or the check proves nothing.
+  #[test]
+  fn stall_and_cpu_m_cycles_clock_serial_from_the_same_counter() {
+    assert!(
+      (0..512).any(|counter| sb_after_two_m_cycles(counter, false) != 0),
+      "the CPU path never shifts serial"
+    );
+    for counter in 0..512 {
+      assert_eq!(
+        sb_after_two_m_cycles(counter, true),
+        sb_after_two_m_cycles(counter, false),
+        "serial disagrees at counter {counter}"
+      );
+    }
+  }
 }

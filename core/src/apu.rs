@@ -47,9 +47,6 @@ const READ_MASK: [u8; 0x30] = [
 /// CH2, CH4 and 256 on CH3).
 const MAX_LEN: [u16; 4] = [64, 64, 256, 64];
 
-/// T-cycles per DIV-APU frame-sequencer step (512 Hz).
-const FRAME_STEP_CYCLES: u32 = 8192;
-
 /// Most T-cycles one synthesis span covers: keeps `MAX_RATE_HZ * span` within `u32`.
 const MAX_SPAN: u32 = 1 << 15;
 
@@ -95,10 +92,11 @@ pub(crate) struct APU {
   /// Channel active flags (NR52 bits 0-3) per channel.
   chan_on: [bool; 4],
 
-  /// Frame-sequencer state: index of the *next* step to execute (0-7),
-  /// and T-cycles accumulated toward it.
+  /// Frame-sequencer state: index of the *next* step to execute (0-7).
   frame_step: u8,
-  frame_cycles: u32,
+  /// The DIV-APU input as the last tick saw it. Its falling edge is the
+  /// frame sequencer's clock (see `tick`).
+  div_bit: bool,
   /// Total T-cycles elapsed (for wave-RAM access coincidence).
   t_cycles: u64,
 
@@ -187,7 +185,7 @@ impl APU {
       len_enabled: [false; 4],
       chan_on: [false; 4],
       frame_step: 0,
-      frame_cycles: 0,
+      div_bit: false,
       t_cycles: 0,
       sweep_timer: 0,
       sweep_enabled: false,
@@ -313,14 +311,12 @@ impl APU {
         self.power = on;
         if on {
           // Powering on does not restore registers (they were cleared
-          // when powered off). It resets the DIV-APU frame sequencer so
-          // the next step occurs exactly one step period later (Blargg
-          // test 07: "Powering up APU MODs next frame time with 8192",
-          // "resets 128 Hz sweep divider"). A redundant $80 write while
-          // already on leaves the phase untouched. The sample buffer is
-          // cleared; the wave index is left alone.
+          // when powered off). It resets the DIV-APU frame sequencer to
+          // step 0 (Blargg test 07: "Powering up APU MODs next frame time
+          // with 8192", "resets 128 Hz sweep divider"). A redundant $80
+          // write while already on leaves the phase untouched. The sample
+          // buffer is cleared; the wave index is left alone.
           self.frame_step = 0;
-          self.frame_cycles = 0;
           self.wave_buf = 0;
           // CGB resets the length counters to full on power-up; DMG leaves
           // them untouched (Pan Docs NR52 fn.1: on monochrome the NRx1
@@ -506,12 +502,6 @@ impl APU {
   // Timing
   // ============================================================
 
-  /// Advance the APU by `cycles` T-cycles.
-  ///
-  /// Everything the CPU can see (the registers, length counters, channel
-  /// status, the wave read window) advances here. The oscillators and mixer
-  /// only accumulate into `pending`, and catch up before something they
-  /// depend on changes.
   /// The T-cycles per second the host runs the core at, which the resampler
   /// divides by, clamped to the range the host may use.
   pub fn set_clock_hz(&mut self, hz: u32) {
@@ -535,7 +525,15 @@ impl APU {
     self.synth_valid = false;
   }
 
-  pub fn tick(&mut self, cycles: TCycles) {
+  /// Advance the APU by `cycles` T-cycles. `div_bit` is the DIV-APU input
+  /// (DIV bit 4 at normal speed, bit 5 at double speed) once these cycles
+  /// have run: its falling edge clocks the frame sequencer.
+  ///
+  /// Everything the CPU can see (the registers, length counters, channel
+  /// status, the wave read window) advances here. The oscillators and mixer
+  /// only accumulate into `pending`, and catch up before something they
+  /// depend on changes.
+  pub fn tick(&mut self, cycles: TCycles, div_bit: bool) {
     let cycles = cycles.0;
     self.t_cycles += u64::from(cycles);
 
@@ -557,39 +555,30 @@ impl APU {
     }
 
     // ---- Frame sequencer ----
-    // The step index advances regardless of power so the DIV-APU phase
-    // does not freeze while the APU is off (as on hardware, where the
-    // counter is independent of NR52 — Pan Docs NR52: turning the APU
-    // off does not affect the DIV-APU counter); the steps themselves
-    // (length counters, envelopes, sweep) only run while powered.
-    //
-    // Deliberate simplification: the accumulator below is free-running and
-    // untied from the real system counter. Hardware feeds DIV-APU from DIV
-    // bit 4 going 1 -> 0, so a write to $FF04 (which clears DIV and can
-    // force a falling edge), a STOP, or a CGB speed switch shifts its
-    // phase (Pan Docs "Audio Details" "DIV-APU": "the counter can be made
-    // to increase faster by writing to `DIV` while its relevant bit is
-    // set"). None of those events reach the phase here; only an NR52
-    // power-on resets it (see the $FF26 write path).
-    self.frame_cycles += cycles;
-    if self.frame_cycles >= FRAME_STEP_CYCLES {
-      // Unpowered, nothing here changes the synthesis, so it only catches
-      // up often enough that `pending` stays far from overflowing.
-      if self.power || self.pending >= MAX_SPAN {
+    // It steps on each falling edge of the DIV-APU input (Pan Docs "Audio
+    // Details" "DIV-APU"), so the edge comes from the same counter DIV
+    // shows: a write to $FF04 that clears a set bit is an edge, and a
+    // speed switch moves the clock to the other bit. The index advances
+    // whether or not the APU is powered, since the phase follows DIV and
+    // not NR52; only the steps themselves (length counters, envelopes,
+    // sweep) need power.
+    if self.div_bit && !div_bit {
+      if self.power {
         self.flush_synth();
+        self.synth_valid = false;
+        let step = self.frame_step;
+        self.clock_frame_step(step);
       }
-      while self.frame_cycles >= FRAME_STEP_CYCLES {
-        self.frame_cycles -= FRAME_STEP_CYCLES;
-        if self.power {
-          self.synth_valid = false;
-          let step = self.frame_step;
-          self.clock_frame_step(step);
-        }
-        self.frame_step = (self.frame_step + 1) & 7;
-      }
+      self.frame_step = (self.frame_step + 1) & 7;
     }
+    self.div_bit = div_bit;
 
-    // Oscillators + mixer run on the same T-cycles, later.
+    // Oscillators + mixer run on the same T-cycles, later. Unpowered, nothing
+    // here changes the synthesis, so this only catches up often enough that
+    // `pending` stays far from overflowing (DIV held at zero gives no edges).
+    if self.pending >= MAX_SPAN {
+      self.flush_synth();
+    }
     self.pending += cycles;
   }
 
@@ -632,7 +621,7 @@ impl APU {
       len_enabled: self.len_enabled.into(),
       chan_on: self.chan_on.into(),
       frame_step: self.frame_step,
-      frame_cycles: self.frame_cycles,
+      div_bit: u32::from(self.div_bit),
       t_cycles: self.t_cycles,
       sweep_timer: self.sweep_timer,
       sweep_enabled: self.sweep_enabled,
@@ -716,7 +705,7 @@ impl APU {
     self.len_enabled.copy_from_slice(&state.len_enabled);
     self.chan_on.copy_from_slice(&state.chan_on);
     self.frame_step = state.frame_step;
-    self.frame_cycles = state.frame_cycles;
+    self.div_bit = state.div_bit != 0;
     self.t_cycles = state.t_cycles;
     self.sweep_timer = state.sweep_timer;
     self.sweep_enabled = state.sweep_enabled;
@@ -753,7 +742,12 @@ pub struct ApuSaveState {
   len_enabled: Box<[bool]>,
   chan_on: Box<[bool]>,
   frame_step: u8,
-  frame_cycles: u32,
+  /// The DIV-APU input level: 1 when nonzero. The wire slot is a `u32`
+  /// because it held the old free-running accumulator: keeping the type keeps
+  /// the postcard layout, so a state written before this change still
+  /// decodes. Such a state restores with an arbitrary level, which can cost
+  /// one extra frame-sequencer step on its first tick.
+  div_bit: u32,
   t_cycles: u64,
   sweep_timer: u8,
   sweep_enabled: bool,
