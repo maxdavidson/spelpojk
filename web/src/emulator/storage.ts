@@ -83,6 +83,17 @@ function openDb(): Promise<IDBDatabase> {
       return;
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION);
+    // Set once `blocked` has failed this call. The open can still complete later,
+    // when the older tab closes, and then nothing is waiting for its connection.
+    let abandoned = false;
+    request.onblocked = () => {
+      abandoned = true;
+      reject(
+        new Error(
+          "Another SPELPOJK tab is open with an older version. Close it, then reload this one.",
+        ),
+      );
+    };
     request.onupgradeneeded = (event) => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_ROMS)) {
@@ -106,11 +117,16 @@ function openDb(): Promise<IDBDatabase> {
     };
     request.onsuccess = () => {
       const db = request.result;
+      if (abandoned) {
+        db.close();
+        return;
+      }
       // A tab that upgrades the schema must not wait on this one, so close on
       // `versionchange`. `onclose` covers the browser closing the connection
       // itself, for example when the user clears site data. Either way the
-      // next call reopens. `blocked` is not handled: this connection never
-      // holds up an upgrade, so that event cannot fire for it.
+      // next call reopens. `blocked` is handled above: an older tab that does
+      // not close on `versionchange` holds the open back, and that must be an
+      // error rather than a silent wait.
       db.onversionchange = () => {
         db.close();
         connection = undefined;
@@ -279,17 +295,20 @@ export async function setCartridge(
   id: string,
   cartridge: CartridgeInfo | null,
 ): Promise<void> {
-  const meta = await transact<StoredRom | undefined>(
-    STORE_ROMS,
-    "readonly",
-    (tx) => tx.objectStore(STORE_ROMS).get(id),
-  );
-  if (!meta) {
-    return;
-  }
-  await transact(STORE_ROMS, "readwrite", (tx) =>
-    tx.objectStore(STORE_ROMS).put({ ...meta, cartridge } satisfies StoredRom),
-  );
+  // The read and the write share one readwrite transaction. A deleteRom that
+  // commits between two separate transactions would otherwise be undone by a
+  // put of the row it had just removed.
+  await transact<StoredRom | undefined>(STORE_ROMS, "readwrite", (tx) => {
+    const store = tx.objectStore(STORE_ROMS);
+    const read = store.get(id);
+    read.onsuccess = () => {
+      const meta = read.result as StoredRom | undefined;
+      if (meta) {
+        store.put({ ...meta, cartridge } satisfies StoredRom);
+      }
+    };
+    return read;
+  });
 }
 
 /** Every ROM in the library, without its bytes. */

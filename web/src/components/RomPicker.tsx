@@ -275,6 +275,11 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
     (file: File) =>
       run(async () => {
         const rom = await readRomFromFile(file);
+        // A file the engine would not boot is refused here, before it is stored,
+        // so it never becomes a library row that fails on Play.
+        if ((await readCartridge(rom.bytes)) === null) {
+          throw new Error(`${rom.name} is not a Game Boy ROM.`);
+        }
         // Keeping the ROM is best-effort: a full or private-mode store must not
         // stop the game from running. The error overlay is not used here, since
         // it would cover the game.

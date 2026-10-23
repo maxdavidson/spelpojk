@@ -384,7 +384,15 @@ async function readRomFromZip(bytes: Uint8Array): Promise<ZippedRom> {
  */
 export async function readRomFromFile(file: File): Promise<ZippedRom> {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  return looksLikeZip(bytes)
-    ? readRomFromZip(bytes)
-    : { name: file.name, bytes };
+  if (looksLikeZip(bytes)) {
+    return readRomFromZip(bytes);
+  }
+  // A bare file gets the same cap as an archive's entry: anything larger than
+  // any cartridge is not a ROM, whatever its name says.
+  if (bytes.length > MAX_ROM_BYTES) {
+    throw new ZipError(
+      `${file.name} is larger than any Game Boy cartridge, so it is not a ROM.`,
+    );
+  }
+  return { name: file.name, bytes };
 }

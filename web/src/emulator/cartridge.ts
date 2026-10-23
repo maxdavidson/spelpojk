@@ -24,9 +24,24 @@ export interface CartridgeInfo {
 let ready: ReturnType<typeof initWasm> | undefined;
 
 /**
+ * True for the engine's refusal of a ROM: an `EngineError` whose code is a
+ * `rom.*` name. Anything else thrown by the bridge is a failure, not a verdict.
+ */
+function isRomRefusal(cause: unknown): boolean {
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    "code" in cause &&
+    typeof cause.code === "string" &&
+    cause.code.startsWith("rom.")
+  );
+}
+
+/**
  * The header of a ROM, or null when the engine would not boot it. Reads
  * nothing but the header, so it is cheap enough to run for every ROM in the
- * library.
+ * library. A failure other than the engine's refusal (a wasm trap, say) is
+ * rethrown, so it is not mistaken for a file that is not a ROM.
  */
 export async function readCartridge(
   rom: Uint8Array,
@@ -36,8 +51,11 @@ export async function readCartridge(
   let info: WasmCartridgeInfo;
   try {
     info = inspectRom(rom);
-  } catch {
-    return null;
+  } catch (cause) {
+    if (isRomRefusal(cause)) {
+      return null;
+    }
+    throw cause;
   }
   try {
     const color = info.color;
