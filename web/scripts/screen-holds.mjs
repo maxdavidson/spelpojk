@@ -16,6 +16,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { evenness } from "../src/emulator/timeseries.ts";
 
 const args = process.argv.slice(2);
 const file = args.find((arg) => !arg.startsWith("--"));
@@ -101,21 +102,6 @@ function holdsOf(frames) {
     holds.push(changes[i].t - changes[i - 1].t);
   }
   return { holds, changes: changes.length };
-}
-
-function evenness(values) {
-  const sorted = [...values].sort((a, b) => a - b);
-  const at = (p) =>
-    sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
-  const median = at(0.5);
-  const off = values.filter((v) => Math.abs(v - median) > 0.25 * median).length;
-  return {
-    count: values.length,
-    medianMs: round(median),
-    p95Ms: round(at(0.95)),
-    maxMs: round(sorted.at(-1)),
-    unevenShare: round(off / values.length, 3),
-  };
 }
 
 const round = (x, places = 2) => Math.round(x * 10 ** places) / 10 ** places;

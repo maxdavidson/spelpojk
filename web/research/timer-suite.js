@@ -1,12 +1,12 @@
 /**
  * Timer behaviour suite: how requestAnimationFrame, setTimeout, setInterval,
  * postMessage, Atomics.wait and the audio clock behave, on the page and in a
- * dedicated worker. Plain JavaScript on purpose: it is served from public/ without
- * bundling, so it runs exactly as written, on the device as on the desktop.
+ * dedicated worker. Plain JavaScript on purpose: it is served without bundling, so
+ * it runs exactly as written, on the device as on the desktop.
  *
- * Run it from /timer-suite.html (press Run all), or from the command line with
- * `npm run timer-suite`. Every result is a number in milliseconds, summarised as
- * min, median, mean, p95, p99 and max.
+ * Run it from /research/timer-suite.html (press Run all), or from the command line
+ * with `npm run timer-suite`. Every result is a number in milliseconds, summarised
+ * as min, median, mean, p95, p99 and max.
  */
 
 function round(x) {

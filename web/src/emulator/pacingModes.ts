@@ -58,16 +58,9 @@ export function speedChip(
   speed: Speed,
   framesPerSecond: number,
 ): string {
-  const multiple = framesPerSecond / HARDWARE_FPS;
-  if (speed === 1) {
-    const lock = lockLabel(ticksPerFrame, 1, framesPerSecond);
-    return lock === "free" ? "1×" : `1× · ${lock}`;
+  if (speed !== 1) {
+    return lockLabel(ticksPerFrame, speed, framesPerSecond);
   }
-  if (speed === "max") {
-    return multiple > 0 ? `max · ${multiple.toFixed(1)}×` : "max";
-  }
-  if (multiple > 0 && multiple < speed * 0.95) {
-    return `${speedLabel(speed)} · ${multiple.toFixed(1)}×`;
-  }
-  return speedLabel(speed);
+  const lock = lockLabel(ticksPerFrame, speed, framesPerSecond);
+  return lock === "free" ? "1×" : `1× · ${lock}`;
 }

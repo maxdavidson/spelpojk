@@ -2,12 +2,14 @@
 //
 //   npm run timer-suite -- [url] [report.json]
 //
-// The url defaults to the dev server's /timer-suite.html. The suite needs the dev
-// server running (npm run dev). The report is written to the second argument.
+// The url defaults to the dev server's /research/timer-suite.html. The suite needs
+// the dev server running (npm run dev:https). The report is written to the second
+// argument.
 import { writeFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 
-const url = process.argv[2] ?? "https://localhost:5173/timer-suite.html";
+const url =
+  process.argv[2] ?? "https://localhost:5173/research/timer-suite.html";
 const out = process.argv[3] ?? "timer-suite-report.json";
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
