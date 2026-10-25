@@ -316,6 +316,15 @@ export function App() {
     async (name: string, bytes: Uint8Array) => {
       const ticket = ++romTicketRef.current;
       const isCurrent = () => ticket === romTicketRef.current;
+      const reportFailure = (cause: unknown) => {
+        setError(
+          cause instanceof Error
+            ? `Could not start ${name}: ${cause.message}`
+            : String(cause),
+        );
+        setStatus("error");
+        setTitle(null);
+      };
 
       setError(null);
       setNotice(null);
@@ -396,14 +405,26 @@ export function App() {
           return;
         }
         if (progress?.slot0) {
+          // The failure is kept, not thrown here: the React Compiler does not
+          // optimise a component that throws inside try/catch.
+          let failure: { cause: unknown } | null = null;
           try {
             await host.restore(new Uint8Array(progress.slot0.state));
           } catch (cause) {
+            failure = { cause };
+          }
+          if (failure) {
             // A stopped worker cannot run the game, so the start fails with it.
             if (host.status === "error") {
-              throw cause;
+              if (isCurrent()) {
+                reportFailure(failure.cause);
+              }
+              return;
             }
-            console.warn("save state not restored, starting fresh:", cause);
+            console.warn(
+              "save state not restored, starting fresh:",
+              failure.cause,
+            );
             setNotice("Save state not restored");
           }
           if (!isCurrent()) {
@@ -430,13 +451,7 @@ export function App() {
         if (!isCurrent()) {
           return;
         }
-        setError(
-          cause instanceof Error
-            ? `Could not start ${name}: ${cause.message}`
-            : String(cause),
-        );
-        setStatus("error");
-        setTitle(null);
+        reportFailure(cause);
       }
     },
     [audio, input, rumble, saveGame, retireGame],
@@ -664,14 +679,21 @@ export function App() {
     if (!host || !key) {
       return;
     }
+    // A flag, not a throw: the React Compiler does not optimise a component
+    // that throws inside try/catch.
+    let restored = false;
     try {
       const stored = await loadProgress(key);
-      if (!stored?.slot0) {
-        throw new Error("there is no save state yet");
+      if (stored?.slot0) {
+        await host.restore(new Uint8Array(stored.slot0.state));
+        restored = true;
       }
-      await host.restore(new Uint8Array(stored.slot0.state));
     } catch (cause) {
       setError(`Could not load the save state: ${errorText(cause)}`);
+      return;
+    }
+    if (!restored) {
+      setError("Could not load the save state: there is no save state yet");
       return;
     }
     resumeGame();
