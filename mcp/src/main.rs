@@ -8,7 +8,8 @@
 //! - `info`          — system mode, frame counter, mapper state, magic breakpoints
 //! - `input`         — play a schedule of button presses and waits, as lanes
 //!   of actions. The only tool that advances the emulator. Optionally stops
-//!   early at a PC or magic breakpoint, and captures a PNG per frame
+//!   early at a PC, a magic breakpoint, or a memory condition, verifies a
+//!   memory condition per action, and captures a PNG per frame
 //! - `screenshot`    — capture the last completed frame to a temp-dir PNG, return its path
 //! - `read_memory`   — peek a range of the address space (bus-routed: WRAM,
 //!   VRAM, OAM, palettes, cartridge RAM all readable here)
@@ -182,6 +183,14 @@ enum ScheduleError {
   TooManyActions { count: usize },
   #[error("until: magic must be true (false would never stop the run)")]
   MagicFalse,
+  #[error("until: {problem}")]
+  BadUntil { problem: String },
+  #[error("actions[{lane}][{action}].verify: {problem}")]
+  BadVerify {
+    lane: usize,
+    action: usize,
+    problem: String,
+  },
 }
 
 /// An action after validation: the button it holds, if any, and its length.
@@ -191,15 +200,33 @@ struct Resolved {
   frames: u32,
 }
 
-/// A validated schedule, ready to run: the buttons held on each frame.
+/// A validated schedule, ready to run: the buttons held on each frame, plus
+/// one span record per action for the `verify` checks.
 #[derive(Debug, PartialEq, Eq)]
 struct Plan {
   /// Buttons held on each frame of the schedule, as a mask: bit `i` is
   /// `ALL_BUTTONS[i]`. The schedule's duration is this vector's length.
   masks: Vec<u8>,
+  /// One entry per action, lane-major and in action order: the frame range
+  /// the action covers and the condition it verifies, if any.
+  spans: Vec<Span>,
+}
+
+/// The frames one action occupies: `start` inclusive, `end` inclusive.
+#[derive(Debug, PartialEq, Eq)]
+struct Span {
+  lane: usize,
+  action: usize,
+  /// Both bounded by the per-call frame cap, so they fit a u32.
+  start: u32,
+  end: u32,
+  verify: Option<Memory>,
 }
 
 /// Validate a schedule and paint it onto a per-frame mask. Pure: nothing runs.
+// The span bounds below narrow lane totals that the cap check just proved
+// are <= MAX_FRAMES_PER_CALL, so the casts cannot truncate.
+#[allow(clippy::cast_possible_truncation)]
 fn plan(actions: &[Vec<Action>]) -> Result<Plan, ScheduleError> {
   if actions.is_empty() {
     return Err(ScheduleError::NoLanes);
@@ -209,6 +236,7 @@ fn plan(actions: &[Vec<Action>]) -> Result<Plan, ScheduleError> {
     return Err(ScheduleError::TooManyActions { count });
   }
   let mut lanes: Vec<Vec<Resolved>> = Vec::with_capacity(actions.len());
+  let mut spans: Vec<Span> = Vec::new();
   for (lane_index, lane) in actions.iter().enumerate() {
     if lane.is_empty() {
       return Err(ScheduleError::EmptyLane { lane: lane_index });
@@ -224,6 +252,13 @@ fn plan(actions: &[Vec<Action>]) -> Result<Plan, ScheduleError> {
           action: action_index,
         });
       }
+      if let Some(verify) = action.verify {
+        verify.check().map_err(|problem| ScheduleError::BadVerify {
+          lane: lane_index,
+          action: action_index,
+          problem,
+        })?;
+      }
       if let (Some(button), Some(before)) = (action.button, previous)
         && button == before
       {
@@ -234,14 +269,26 @@ fn plan(actions: &[Vec<Action>]) -> Result<Plan, ScheduleError> {
         });
       }
       previous = action.button;
+      // Bound the lane as it grows, so the span bounds below are always
+      // small and in range: `total` never exceeds the cap.
+      let end = total + u64::from(action.frames);
+      if end > u64::from(MAX_FRAMES_PER_CALL) {
+        return Err(ScheduleError::TooLong { frames: end });
+      }
       resolved.push(Resolved {
         button: action.button.map(ButtonName::button),
         frames: action.frames,
       });
-      total += u64::from(action.frames);
-    }
-    if total > u64::from(MAX_FRAMES_PER_CALL) {
-      return Err(ScheduleError::TooLong { frames: total });
+      spans.push(Span {
+        lane: lane_index,
+        action: action_index,
+        // Bounded by the cap checked just above: the lane total cannot
+        // exceed MAX_FRAMES_PER_CALL, so the narrowing is safe.
+        start: total as u32,
+        end: (end - 1) as u32,
+        verify: action.verify,
+      });
+      total = end;
     }
     lanes.push(resolved);
   }
@@ -267,7 +314,7 @@ fn plan(actions: &[Vec<Action>]) -> Result<Plan, ScheduleError> {
       cursor += frames;
     }
   }
-  Ok(Plan { masks })
+  Ok(Plan { masks, spans })
 }
 
 /// Apply the buttons that differ between `held` and `want`. Only changed bits
@@ -296,10 +343,16 @@ fn run_one_frame(engine: &mut Engine) -> bool {
 }
 
 /// What running a plan did.
+#[derive(Debug)]
 struct Run {
   frames: u32,
   stopped_by: &'static str,
   lcd_off_frames: u32,
+  /// The watched byte read after the last frame run. Present only when
+  /// `until` was a memory condition.
+  byte: Option<u8>,
+  /// The first verified action whose condition failed.
+  verify_failed: Option<VerifyFail>,
 }
 
 /// Run a plan on one engine. Before each frame the buttons for that frame are
@@ -322,6 +375,17 @@ fn run_plan(
 /// The frame loop of `run_plan`. `held` tracks the buttons down on the engine
 /// and is updated as each frame's buttons are applied, so the caller can
 /// release whatever is still down, even when this returns an error.
+///
+/// Memory conditions follow the timing contract: baselines are read before
+/// the scope's first frame runs (before its buttons are applied), conditions
+/// are sampled only at boundaries where the engine completed a frame, and a
+/// `verify` decision is taken at the action's last frame. `until` is checked
+/// before the verify stop, but a verify failure on the same boundary is still
+/// reported alongside it.
+// One cohesive frame loop: baselines, buttons, stepping, capture, sampling,
+// and the stop checks all read the same per-frame state; splitting it would
+// thread more state than it removes.
+#[allow(clippy::too_many_lines)]
 fn run_frames(
   engine: &mut Engine,
   plan: &Plan,
@@ -333,37 +397,140 @@ fn run_frames(
   let mut lcd_off_frames = 0u32;
   let mut frames = 0u32;
   let mut stopped_by = "end";
+  let until_memory = match until {
+    Some(Until::Memory(memory)) => Some(memory),
+    _ => None,
+  };
+  // Baseline for a memory `until`, read before frame 0 and its buttons.
+  let until_baseline = until_memory.map(|m| engine.read(m.address));
+  let mut until_last = until_baseline;
+  let mut until_run = 0u32;
+  // Per-span settle state: baseline and last byte, seeded at the span's first
+  // frame, and the equal-run counter for `stable`.
+  let mut span_baseline: Vec<Option<u8>> = vec![None; plan.spans.len()];
+  let mut span_last: Vec<u8> = vec![0; plan.spans.len()];
+  let mut span_run: Vec<u32> = vec![0; plan.spans.len()];
+  // A span is decided once, at its last frame (or the first completed
+  // boundary after it). Without this flag the decision guard stays true for
+  // every later frame, and a verify that passed would be re-decided — and
+  // could fail retroactively — once a later action moves its byte.
+  let mut span_decided: Vec<bool> = vec![false; plan.spans.len()];
+  let mut verify_failed: Option<VerifyFail> = None;
   for (frame, &want) in (0u32..).zip(&plan.masks) {
+    // Span baselines and settle seeds are read before this frame's buttons.
+    for (index, span) in plan.spans.iter().enumerate() {
+      let Some(memory) = span.verify else { continue };
+      if span.start != frame {
+        continue;
+      }
+      let byte = engine.read(memory.address);
+      span_baseline[index] = Some(byte);
+      span_last[index] = byte;
+      span_run[index] = 0;
+    }
     apply_buttons(engine, *held, want);
     *held = want;
+    let completed_before = engine.frames_completed();
     if !run_one_frame(engine) {
       lcd_off_frames += 1;
     }
     frames += 1;
+    // Only a frame the engine completed is a valid sampling boundary: with
+    // the LCD off the game is frozen and the next frame starts "on" but never
+    // reaches vblank, so its boundary read lands at an arbitrary point.
+    let completed = engine.frames_completed() > completed_before;
     if let Some(dir) = capture {
       let png = framebuffer_to_png(engine.completed_frame()).map_err(err)?;
       let path = dir.join(format!("frame-{frame:04}.png"));
       std::fs::write(&path, &png)
         .map_err(|e| err(format!("write {}: {e}", path.display())))?;
     }
+    if completed {
+      for (index, span) in plan.spans.iter().enumerate() {
+        let Some(memory) = span.verify else { continue };
+        if span_decided[index] || frame < span.start {
+          continue;
+        }
+        let byte = engine.read(memory.address);
+        if memory.op == MemoryOp::Stable {
+          if byte == span_last[index] {
+            span_run[index] += 1;
+          } else {
+            span_run[index] = 0;
+            span_last[index] = byte;
+          }
+        }
+        // The decision is taken at the span's last frame; a span whose last
+        // frame did not complete defers to the first completed one after.
+        // Either way the span is decided once and never sampled again.
+        if frame >= span.end {
+          let met = match memory.op {
+            MemoryOp::Eq => byte == memory.value.unwrap_or(0),
+            MemoryOp::Ne => byte != memory.value.unwrap_or(0),
+            MemoryOp::Changed => span_baseline[index] != Some(byte),
+            MemoryOp::Stable => {
+              span_run[index] >= u32::from(memory.frames.unwrap_or(0))
+            }
+          };
+          if !met && verify_failed.is_none() {
+            verify_failed = Some(VerifyFail {
+              lane: span.lane,
+              action: span.action,
+              observed: byte,
+              baseline: span_baseline[index].unwrap_or(0),
+            });
+          }
+          span_decided[index] = true;
+        }
+      }
+      if let Some(memory) = until_memory {
+        let byte = engine.read(memory.address);
+        let met = match memory.op {
+          MemoryOp::Eq => byte == memory.value.unwrap_or(0),
+          MemoryOp::Ne => byte != memory.value.unwrap_or(0),
+          MemoryOp::Changed => until_baseline != Some(byte),
+          MemoryOp::Stable => {
+            match until_last {
+              Some(last) if last == byte => until_run += 1,
+              _ => {
+                until_run = 0;
+                until_last = Some(byte);
+              }
+            }
+            until_run >= u32::from(memory.frames.unwrap_or(0))
+          }
+        };
+        if met {
+          stopped_by = "memory";
+          break;
+        }
+      }
+    }
     match until {
       Some(Until::Pc { pc }) if engine.cpu_regs().pc() == pc => {
         stopped_by = "pc";
         break;
       }
-      Some(Until::Magic { .. })
-        if engine.debug_magic_breakpoints() > magic_base =>
-      {
+      Some(Until::Magic) if engine.debug_magic_breakpoints() > magic_base => {
         stopped_by = "magic";
         break;
       }
       _ => {}
     }
+    // A failed verify stops the call, unless `until` already took the stop
+    // reason on this boundary (then the failure rides along in the result).
+    if verify_failed.is_some() && stopped_by == "end" {
+      stopped_by = "verify";
+      break;
+    }
   }
+  let byte = until_memory.map(|m| engine.read(m.address));
   Ok(Run {
     frames,
     stopped_by,
     lcd_off_frames,
+    byte,
+    verify_failed,
   })
 }
 
@@ -761,6 +928,143 @@ impl ButtonName {
   }
 }
 
+/// How a memory condition compares the byte at its address against the
+/// baseline captured before the scope ran.
+#[derive(Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum MemoryOp {
+  /// Byte equals `value`.
+  Eq,
+  /// Byte differs from `value`.
+  Ne,
+  /// Byte differs from the baseline captured before the scope ran.
+  Changed,
+  /// Byte stays equal for `frames` consecutive evaluated boundaries.
+  Stable,
+}
+
+/// A condition on one byte of the address space. Checked at frame boundaries;
+/// game-agnostic: the server never interprets the address.
+#[derive(Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Memory {
+  /// Byte to watch. Any u16 the bus routes; ROM, WRAMX and VRAM reads reflect
+  /// the bank the game has selected.
+  address: u16,
+  /// How the watched byte decides the condition.
+  op: MemoryOp,
+  /// Required by `eq`/`ne`, refused by the other ops.
+  #[serde(default)]
+  value: Option<u8>,
+  /// Required by `stable` (at least 1), refused by the other ops.
+  #[serde(default)]
+  frames: Option<u8>,
+}
+
+impl Memory {
+  /// The semantic checks the type system cannot carry: which companions each
+  /// op needs and refuses. Mirrors the `Until::Magic { magic: false }`
+  /// pattern of refusing nonsense up front.
+  fn check(self) -> Result<(), String> {
+    match self.op {
+      MemoryOp::Eq | MemoryOp::Ne => {
+        if self.value.is_none() {
+          return Err(format!("op {:?} requires value", self.op));
+        }
+        if self.frames.is_some() {
+          return Err(format!("op {:?} takes no frames", self.op));
+        }
+      }
+      MemoryOp::Changed => {
+        if self.value.is_some() || self.frames.is_some() {
+          return Err("op changed takes no value or frames".to_string());
+        }
+      }
+      MemoryOp::Stable => {
+        if self.value.is_some() {
+          return Err("op stable takes no value".to_string());
+        }
+        match self.frames {
+          None => return Err("op stable requires frames".to_string()),
+          Some(0) => {
+            return Err("op stable: frames must be at least 1".to_string());
+          }
+          Some(_) => {}
+        }
+      }
+    }
+    Ok(())
+  }
+}
+
+// The wire shape of `until`: one flat record of optional fields, converted
+// with explicit errors. A serde untagged enum would collapse every shape
+// mistake into "data did not match any variant" before validation could name
+// it.
+/// A stop condition: exactly one of `pc`, `magic`, or a memory condition
+/// (`address` with `op`, plus `value` for eq/ne or `frames` for stable).
+#[derive(Deserialize, JsonSchema, Clone, Copy, Debug)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+struct UntilWire {
+  /// Stop when PC equals this address.
+  pc: Option<u16>,
+  /// Stop when a magic breakpoint (`ld b,b`) runs; must be true.
+  magic: Option<bool>,
+  /// Memory form: the byte to watch.
+  address: Option<u16>,
+  /// Memory form: how the watched byte decides.
+  op: Option<MemoryOp>,
+  /// Memory form: companion of eq/ne.
+  value: Option<u8>,
+  /// Memory form: companion of stable.
+  frames: Option<u8>,
+}
+
+/// Convert the wire record into the runtime condition, naming every mistake.
+fn resolve_until(w: UntilWire) -> Result<Option<Until>, ScheduleError> {
+  let bad = |problem: String| ScheduleError::BadUntil { problem };
+  let memory_fields = [
+    w.address.is_some(),
+    w.op.is_some(),
+    w.value.is_some(),
+    w.frames.is_some(),
+  ];
+  let forms = usize::from(w.pc.is_some())
+    + usize::from(w.magic.is_some())
+    + usize::from(memory_fields.iter().any(|x| *x));
+  if forms > 1 {
+    return Err(bad(
+      "exactly one form: pc, magic, or a memory condition".into(),
+    ));
+  }
+  if forms == 0 {
+    return Err(bad(
+      "until needs a form: pc, magic, or a memory condition".into(),
+    ));
+  }
+  if let Some(pc) = w.pc {
+    return Ok(Some(Until::Pc { pc }));
+  }
+  if let Some(magic) = w.magic {
+    if !magic {
+      return Err(ScheduleError::MagicFalse);
+    }
+    return Ok(Some(Until::Magic));
+  }
+  let (Some(address), Some(op)) = (w.address, w.op) else {
+    return Err(bad("memory form needs address and op".into()));
+  };
+  let memory = Memory {
+    address,
+    op,
+    value: w.value,
+    frames: w.frames,
+  };
+  memory.check().map_err(bad)?;
+  Ok(Some(Until::Memory(memory)))
+}
+
 fn default_frames() -> u32 {
   6
 }
@@ -776,16 +1080,29 @@ struct Action {
   #[serde(default = "default_frames")]
   #[schemars(range(min = 1), example = &6)]
   frames: u32,
+  /// Optional condition on one byte of the address space. It is sampled at
+  /// every frame boundary of the action's span and decided at the span's last
+  /// frame — or at the next frame that completes if that frame has the LCD
+  /// off, whose read can include effects of later actions. A failure stops
+  /// the call with `stopped_by: "verify"`. The server never interprets the
+  /// address, so a game-agnostic caller picks it.
+  #[serde(default)]
+  verify: Option<Memory>,
 }
 
 /// A stop condition, checked at each frame boundary. Exactly one form.
-#[derive(Deserialize, JsonSchema, Clone, Copy, Debug)]
-#[serde(untagged, deny_unknown_fields)]
+///
+/// Decoded from [`UntilWire`], a flat record of optional fields: a serde
+/// untagged enum would collapse every shape mistake into "data did not match
+/// any variant" before validation could name it.
+#[derive(Clone, Copy, Debug)]
 enum Until {
   /// Stop when PC equals this address.
   Pc { pc: u16 },
-  /// Stop when a magic breakpoint (`ld b,b`) runs. Must be `true`.
-  Magic { magic: bool },
+  /// Stop when a magic breakpoint (`ld b,b`) runs.
+  Magic,
+  /// Stop when the watched byte satisfies the condition.
+  Memory(Memory),
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -795,9 +1112,10 @@ struct InputParams {
   /// schedule's length is its longest lane.
   #[schemars(length(min = 1))]
   actions: Vec<Vec<Action>>,
-  /// Stop early when this condition is first met. The budget is the
-  /// schedule's length.
-  until: Option<Until>,
+  /// Stop early when this condition is first met: a PC, a magic breakpoint,
+  /// or a memory condition on one byte. Exactly one form: `pc`, `magic`, or
+  /// `address` with `op` (`value` for eq/ne, `frames` for stable).
+  until: Option<UntilWire>,
   /// Directory to write one PNG per frame run, as `frame-0000.png`, and so on.
   capture: Option<String>,
   #[serde(flatten)]
@@ -806,9 +1124,12 @@ struct InputParams {
 
 #[derive(Serialize, JsonSchema)]
 struct InputResult {
-  /// Frames run by this call: the schedule's length, or fewer if `until` stopped it.
+  /// Frames run by this call: the schedule's length, or fewer if `until` or a
+  /// failed `verify` stopped it.
   frames: u32,
-  /// Why the call ended: `end` (the schedule finished), `pc`, or `magic`.
+  /// Why the call ended: `end` (the schedule finished), `pc`, `magic`,
+  /// `memory` (a memory `until` fired), or `verify` (an action's verified
+  /// condition failed).
   stopped_by: String,
   /// The engine's completed-frame counter after the call. It moves only for
   /// frames run with the LCD on, so it advances by `frames - lcd_off_frames`.
@@ -816,6 +1137,31 @@ struct InputResult {
   /// Frames run with the LCD off. Each is spent as one frame's worth of cycles
   /// but does not advance `frames_completed`.
   lcd_off_frames: u32,
+  /// The watched byte read after the last frame run. Omitted unless `until`
+  /// was a memory condition: at the stop frame, or at the end when the
+  /// schedule ran out.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  byte: Option<u8>,
+  /// The first verified action whose condition failed: where it sits, the
+  /// byte observed at its last evaluated boundary, and its baseline. Omitted
+  /// when every verified action's condition held. An action whose span never
+  /// reaches a completed frame (the LCD stays off to the end) is not decided
+  /// and reports no failure.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  verify_failed: Option<VerifyFail>,
+}
+
+/// Where a failed `verify` sits and what it saw.
+#[derive(Serialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
+struct VerifyFail {
+  /// Lane the action sits in.
+  lane: usize,
+  /// Action index within that lane.
+  action: usize,
+  /// Byte observed at the action's last evaluated boundary.
+  observed: u8,
+  /// Byte read before the action's first frame.
+  baseline: u8,
 }
 
 // ---- Session plumbing -------------------------------------------------------
@@ -1039,7 +1385,7 @@ impl GameBot {
   /// emulator: every frame runs here.
   #[tool(
     name = "input",
-    description = "Play a schedule of button presses; the only tool that advances the emulator. `actions` is a list of lanes, each a list of actions run in order; lanes run at the same time from frame 0, so a sequence of presses belongs in one lane, and lanes are for things that happen together. An action holds `button` for `frames` (default 6, about 100 ms), or waits when `button` is omitted. The schedule's length is its longest lane, at most 10,000 frames. Two adjacent presses of the same button in one lane are an error: put a wait between them. `until` stops early at a PC or a magic breakpoint; `capture` writes a PNG per frame. Returns `frames` run, why the call stopped, and the frame counters. `frames_completed` moves only for frames with the LCD on; `lcd_off_frames` counts the rest. Every call then autosaves: the state goes to save-state slot 0, and the battery file (`<rom>-<scope>.sav`) is written if cartridge RAM changed."
+    description = "Play a schedule of button presses; the only tool that advances the emulator. `actions` is a list of lanes, each a list of actions run in order; lanes run at the same time from frame 0, so a sequence of presses belongs in one lane, and lanes are for things that happen together. An action holds `button` for `frames` (default 6, about 100 ms), or waits when `button` is omitted. The schedule's length is its longest lane, at most 10,000 frames. Two adjacent presses of the same button in one lane are an error: put a wait between them. `until` stops early at a PC, a magic breakpoint, or when a memory condition fires: `{\"address\": N, \"op\": \"eq|ne|changed|stable\", \"value\": N?, \"frames\": N?}` — `eq`/`ne` need `value`, `stable` needs `frames` (at least 1), `changed` takes neither; the server never interprets the address, so for bank-switched ROM/WRAM/VRAM it reflects the bank the game has selected at that moment. An action's `verify` takes the same memory shape: the byte is sampled at every frame boundary of the action and decided at its last frame — or at the next frame that completes if that frame has the LCD off, whose read can include effects of later actions — and a failure stops the call with `stopped_by: \"verify\"`, naming lane and action in `verify_failed` with the observed and baseline bytes; the baseline is read before the action's first frame, and once an action is decided it is never checked again. An action whose last frame never completes (the LCD stays off to the end of the schedule) is not decided and reports no failure. A memory `until` reports the watched byte after the last frame in `byte`. `capture` writes a PNG per frame. Returns `frames` run, why the call stopped, and the frame counters. `frames_completed` moves only for frames with the LCD on; `lcd_off_frames` counts the rest. Every call then autosaves: the state goes to save-state slot 0, and the battery file (`<rom>-<scope>.sav`) is written if cartridge RAM changed."
   )]
   fn input(
     &self,
@@ -1047,32 +1393,37 @@ impl GameBot {
   ) -> Result<Json<InputResult>, rmcp::ErrorData> {
     let p = params.0;
     let schedule = plan(&p.actions).map_err(invalid)?;
-    if let Some(Until::Magic { magic: false }) = p.until {
-      return Err(invalid(ScheduleError::MagicFalse));
-    }
+    let until = match p.until {
+      Some(w) => resolve_until(w).map_err(invalid)?,
+      None => None,
+    };
     let capture = p.capture.as_deref().map(Path::new);
     if let Some(dir) = capture {
       std::fs::create_dir_all(dir)
         .map_err(|e| err(format!("mkdir {}: {e}", dir.display())))?;
     }
     self.with_session(&p.sid, |s| {
-      let run = run_plan(&mut s.engine, &schedule, p.until, capture)?;
+      let run = run_plan(&mut s.engine, &schedule, until, capture)?;
       autosave(s)?;
       Ok(Json(InputResult {
         frames: run.frames,
         stopped_by: run.stopped_by.to_string(),
         frames_completed: s.engine.frames_completed(),
         lcd_off_frames: run.lcd_off_frames,
+        byte: run.byte,
+        verify_failed: run.verify_failed,
       }))
     })
   }
 
   /// Peek a range of the address space through the bus: WRAM, VRAM, OAM,
-  /// palettes, cartridge RAM and ROM are all readable here. Reads have bus
-  /// side effects (e.g. DIV), matching real hardware.
+  /// palettes, cartridge RAM and ROM are all readable here. Reads are pure
+  /// bus dispatch: the byte is whatever the bus returns at that address with
+  /// the banks the game has currently selected (ROM/WRAMX/VRAM reads reflect
+  /// the selected bank).
   #[tool(
     name = "read_memory",
-    description = "Read up to 0x400 bytes from the address space (bus-routed: WRAM/VRAM/OAM/palette/cart RAM). Returns hex."
+    description = "Read up to 0x400 bytes from the address space (bus-routed: WRAM/VRAM/OAM/palette/cart RAM). Returns hex. ROM/WRAMX/VRAM reads reflect the bank the game has selected."
   )]
   fn read_memory(
     &self,
@@ -1393,6 +1744,31 @@ mod tests {
     rom
   }
 
+  /// The test ROM with a small program at 0x0100 that turns the LCD off for
+  /// ~15 frames, back on, then spins: `di`-free, no writes except LCDC, so
+  /// WRAM keeps whatever a test poked before the run.
+  ///
+  /// ```text
+  /// 0100: 3E 00  ld a,$00        0104: 06 FF  ld b,$FF
+  /// 0102: E0 40  ldh [$40],a     0106: 0E FF  ld c,$FF   (outer x255)
+  ///       (LCD off)             0108: 0D 20 FD  dec c; jr nz (inner x255)
+  ///                             010B: 05 20 F8  dec b; jr nz (outer)
+  ///       010E: 3E 91  ld a,$91  0112: 18 FE  jr $-2  (spin, LCD on)
+  ///       0110: E0 40  ldh [$40],a
+  /// ```
+  fn lcd_toggle_rom() -> Vec<u8> {
+    let mut rom = test_rom();
+    rom[0x0100..=0x0113].copy_from_slice(&[
+      0x3E, 0x00, 0xE0, 0x40, // LCD off
+      0x06, 0xFF, 0x0E, 0xFF, // b, c = 255
+      0x0D, 0x20, 0xFD, // inner: dec c; jr nz
+      0x05, 0x20, 0xF8, // outer: dec b; jr nz
+      0x3E, 0x91, 0xE0, 0x40, // LCD on
+      0x18, 0xFE, // spin
+    ]);
+    rom
+  }
+
   #[test]
   fn autosave_writes_the_battery_file_only_once_ram_moves() {
     let dir = std::env::temp_dir()
@@ -1571,6 +1947,7 @@ mod tests {
     Action {
       button: Some(button),
       frames,
+      verify: None,
     }
   }
 
@@ -1578,6 +1955,15 @@ mod tests {
     Action {
       button: None,
       frames,
+      verify: None,
+    }
+  }
+
+  fn verified(frames: u32, memory: Memory) -> Action {
+    Action {
+      button: None,
+      frames,
+      verify: Some(memory),
     }
   }
 
@@ -1763,5 +2149,660 @@ mod tests {
     assert!(refused.message.contains(&cap), "{}", refused.message);
 
     std::fs::remove_dir_all(&dir).expect("clean up");
+  }
+
+  // ---- Memory conditions: `until` and `verify` -------------------------------
+
+  /// Build an `UntilWire` literal: the flat record's six fields, in order.
+  fn wire(
+    pc: Option<u16>,
+    magic: Option<bool>,
+    address: Option<u16>,
+    op: Option<MemoryOp>,
+    value: Option<u8>,
+    frames: Option<u8>,
+  ) -> UntilWire {
+    UntilWire {
+      pc,
+      magic,
+      address,
+      op,
+      value,
+      frames,
+    }
+  }
+
+  fn none_wire() -> UntilWire {
+    wire(None, None, None, None, None, None)
+  }
+
+  #[test]
+  fn a_memory_until_eq_fires_on_the_first_completed_boundary() {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    engine.write(0xC000, 0x2A);
+    let schedule = plan(&[vec![wait(10)]]).expect("valid");
+    let until = Some(Until::Memory(Memory {
+      address: 0xC000,
+      op: MemoryOp::Eq,
+      value: Some(0x2A),
+      frames: None,
+    }));
+    let run = run_plan(&mut engine, &schedule, until, None).expect("runs");
+    assert_eq!(run.frames, 1);
+    assert_eq!(run.stopped_by, "memory");
+    assert_eq!(run.byte, Some(0x2A));
+    assert!(run.verify_failed.is_none());
+  }
+
+  #[test]
+  fn a_memory_until_that_never_fires_runs_to_the_end_and_still_reports_the_byte()
+   {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    engine.write(0xC000, 0x2A);
+    let schedule = plan(&[vec![wait(5)]]).expect("valid");
+    // The byte sits at 0x2A, so "differs from 0x2A" never holds.
+    let until = Some(Until::Memory(Memory {
+      address: 0xC000,
+      op: MemoryOp::Ne,
+      value: Some(0x2A),
+      frames: None,
+    }));
+    let run = run_plan(&mut engine, &schedule, until, None).expect("runs");
+    assert_eq!(run.frames, 5);
+    assert_eq!(run.stopped_by, "end");
+    assert_eq!(run.byte, Some(0x2A));
+  }
+
+  #[test]
+  fn changed_fires_on_a_byte_that_mutates_itself() {
+    // DIV is the bus's self-mutating byte: every completed frame adds 274
+    // timer counts, more than a full 256-count cycle, so the high byte the
+    // read returns always moves. The engine's first frame starts inside
+    // vblank and completes almost at once, so the first boundary that moves
+    // DIV is at most the second one.
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    let schedule = plan(&[vec![wait(10)]]).expect("valid");
+    let until = Some(Until::Memory(Memory {
+      address: 0xFF04,
+      op: MemoryOp::Changed,
+      value: None,
+      frames: None,
+    }));
+    let run = run_plan(&mut engine, &schedule, until, None).expect("runs");
+    assert!(run.frames <= 2, "fires early: {run:?}");
+    assert_eq!(run.stopped_by, "memory");
+    assert!(run.byte.is_some());
+  }
+
+  #[test]
+  fn a_decided_verify_is_never_re_decided_by_later_frames() {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    // The span verifies that DIV changes and passes at its last frame.
+    // DIV's byte advances ~18 per frame (274 timer counts mod 256) and is
+    // back at its baseline within ~14 frames, inside the following wait:
+    // a span re-decided there would fail retroactively. Once decided, a
+    // span is never sampled again.
+    let schedule = plan(&[vec![
+      verified(
+        3,
+        Memory {
+          address: 0xFF04,
+          op: MemoryOp::Changed,
+          value: None,
+          frames: None,
+        },
+      ),
+      wait(300),
+    ]])
+    .expect("valid");
+    let run = run_plan(&mut engine, &schedule, None, None).expect("runs");
+    assert_eq!(run.frames, 303);
+    assert_eq!(run.stopped_by, "end");
+    assert!(run.verify_failed.is_none());
+  }
+
+  #[test]
+  fn stable_fires_on_exactly_its_frame_count_of_quiet_boundaries() {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    engine.write(0xC000, 0x5A);
+    let schedule = plan(&[vec![wait(10)]]).expect("valid");
+    let until = Some(Until::Memory(Memory {
+      address: 0xC000,
+      op: MemoryOp::Stable,
+      value: None,
+      frames: Some(3),
+    }));
+    let run = run_plan(&mut engine, &schedule, until, None).expect("runs");
+    assert_eq!(run.frames, 3, "the baseline plus 3 quiet boundaries");
+    assert_eq!(run.stopped_by, "memory");
+    assert_eq!(run.byte, Some(0x5A));
+  }
+
+  #[test]
+  fn stable_never_fires_on_a_byte_that_keeps_moving() {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    let schedule = plan(&[vec![wait(20)]]).expect("valid");
+    let until = Some(Until::Memory(Memory {
+      address: 0xFF04,
+      op: MemoryOp::Stable,
+      value: None,
+      frames: Some(3),
+    }));
+    let run = run_plan(&mut engine, &schedule, until, None).expect("runs");
+    assert_eq!(run.frames, 20);
+    assert_eq!(run.stopped_by, "end");
+  }
+
+  #[test]
+  fn frames_without_vblank_are_never_sampling_boundaries() {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    // LCDC bit 7 clear: the LCD stays off and no frame ever completes. The
+    // zero sled never rewrites LCDC, so it stays off for the whole run.
+    engine.write(0xFF40, 0x0F);
+    engine.write(0xC000, 0x2A);
+    let completed_before = engine.frames_completed();
+    // The until byte matches, but nothing is ever sampled, so it cannot
+    // fire; the verified condition mismatches, but it is never decided —
+    // the documented behavior for a span whose frames never complete.
+    let schedule = plan(&[vec![verified(
+      20,
+      Memory {
+        address: 0xC000,
+        op: MemoryOp::Eq,
+        value: Some(0x99),
+        frames: None,
+      },
+    )]])
+    .expect("valid");
+    let until = Some(Until::Memory(Memory {
+      address: 0xC000,
+      op: MemoryOp::Eq,
+      value: Some(0x2A),
+      frames: None,
+    }));
+    let run = run_plan(&mut engine, &schedule, until, None).expect("runs");
+    assert_eq!(run.frames, 20);
+    assert_eq!(run.lcd_off_frames, 20);
+    assert_eq!(engine.frames_completed(), completed_before);
+    assert_eq!(run.stopped_by, "end");
+    assert!(run.verify_failed.is_none());
+    assert_eq!(run.byte, Some(0x2A));
+  }
+
+  #[test]
+  fn a_deferred_verify_is_decided_at_the_next_completed_frame() {
+    let mut engine = Engine::new(lcd_toggle_rom()).expect("valid test ROM");
+    engine.write(0xC000, 0x00);
+    // The verified span covers frames 3-7, entirely inside the ROM's LCD-off
+    // window: its last frame never completes, so the decision defers to the
+    // first completed frame after the span — when the LCD is back on, which
+    // the trailing wait reaches. The byte read there can include effects of
+    // later actions; nothing else here touches it, so the failure names the
+    // span with both bytes at $00.
+    let schedule = plan(&[vec![
+      wait(3),
+      verified(
+        5,
+        Memory {
+          address: 0xC000,
+          op: MemoryOp::Eq,
+          value: Some(0x2A),
+          frames: None,
+        },
+      ),
+      wait(20),
+    ]])
+    .expect("valid");
+    let run = run_plan(&mut engine, &schedule, None, None).expect("runs");
+    assert_eq!(run.stopped_by, "verify");
+    assert!(run.frames > 7, "decided after the span's end: {run:?}");
+    assert!(run.lcd_off_frames >= 5, "the span sat in the off window");
+    assert_eq!(
+      run.verify_failed,
+      Some(VerifyFail {
+        lane: 0,
+        action: 1,
+        observed: 0x00,
+        baseline: 0x00
+      })
+    );
+  }
+
+  #[test]
+  fn a_failed_verify_stops_the_call_and_names_its_place() {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    engine.write(0xC000, 0x11);
+    engine.write(0xC001, 0x22);
+    // Lane 1, action 0: expects 0x2A but finds 0x11.
+    let schedule = plan(&[
+      vec![wait(2)],
+      vec![verified(
+        1,
+        Memory {
+          address: 0xC000,
+          op: MemoryOp::Eq,
+          value: Some(0x2A),
+          frames: None,
+        },
+      )],
+    ])
+    .expect("valid");
+    let run = run_plan(&mut engine, &schedule, None, None).expect("runs");
+    assert_eq!(run.stopped_by, "verify");
+    assert_eq!(run.frames, 1);
+    assert_eq!(
+      run.verify_failed,
+      Some(VerifyFail {
+        lane: 1,
+        action: 0,
+        observed: 0x11,
+        baseline: 0x11
+      })
+    );
+  }
+
+  #[test]
+  fn a_changed_verify_fails_when_the_byte_never_moves() {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    engine.write(0xC000, 0x37);
+    let schedule = plan(&[vec![verified(
+      4,
+      Memory {
+        address: 0xC000,
+        op: MemoryOp::Changed,
+        value: None,
+        frames: None,
+      },
+    )]])
+    .expect("valid");
+    let run = run_plan(&mut engine, &schedule, None, None).expect("runs");
+    assert_eq!(run.stopped_by, "verify");
+    assert_eq!(run.frames, 4);
+    assert_eq!(
+      run.verify_failed,
+      Some(VerifyFail {
+        lane: 0,
+        action: 0,
+        observed: 0x37,
+        baseline: 0x37
+      })
+    );
+  }
+
+  #[test]
+  fn a_held_verify_passes_and_the_schedule_runs_on() {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    engine.write(0xC000, 0x2A);
+    let schedule = plan(&[vec![
+      verified(
+        3,
+        Memory {
+          address: 0xC000,
+          op: MemoryOp::Eq,
+          value: Some(0x2A),
+          frames: None,
+        },
+      ),
+      wait(2),
+    ]])
+    .expect("valid");
+    let run = run_plan(&mut engine, &schedule, None, None).expect("runs");
+    assert_eq!(run.frames, 5);
+    assert_eq!(run.stopped_by, "end");
+    assert!(run.verify_failed.is_none());
+  }
+
+  #[test]
+  fn each_verified_action_carries_its_own_baseline_and_index() {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    engine.write(0xC000, 0x2A); // what the first action expects
+    engine.write(0xC001, 0x07); // what the second action finds instead
+    let schedule = plan(&[vec![
+      verified(
+        2,
+        Memory {
+          address: 0xC000,
+          op: MemoryOp::Eq,
+          value: Some(0x2A),
+          frames: None,
+        },
+      ),
+      verified(
+        3,
+        Memory {
+          address: 0xC001,
+          op: MemoryOp::Eq,
+          value: Some(0x2A),
+          frames: None,
+        },
+      ),
+    ]])
+    .expect("valid");
+    let run = run_plan(&mut engine, &schedule, None, None).expect("runs");
+    // The first span (frames 0-1) passes; the second (frames 2-4) is
+    // decided at frame 4.
+    assert_eq!(run.frames, 5);
+    assert_eq!(run.stopped_by, "verify");
+    assert_eq!(
+      run.verify_failed,
+      Some(VerifyFail {
+        lane: 0,
+        action: 1,
+        observed: 0x07,
+        baseline: 0x07
+      })
+    );
+  }
+
+  #[test]
+  fn an_until_fire_on_the_same_boundary_as_a_verify_failure_reports_both() {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    engine.write(0xC000, 0x2A); // until watches this: fires at frame 0
+    engine.write(0xC001, 0x00); // verify watches this: fails at frame 0
+    let schedule = plan(&[vec![verified(
+      1,
+      Memory {
+        address: 0xC001,
+        op: MemoryOp::Eq,
+        value: Some(0x2A),
+        frames: None,
+      },
+    )]])
+    .expect("valid");
+    let until = Some(Until::Memory(Memory {
+      address: 0xC000,
+      op: MemoryOp::Eq,
+      value: Some(0x2A),
+      frames: None,
+    }));
+    let run = run_plan(&mut engine, &schedule, until, None).expect("runs");
+    assert_eq!(run.frames, 1);
+    assert_eq!(run.stopped_by, "memory", "until takes the stop reason");
+    assert_eq!(
+      run.verify_failed,
+      Some(VerifyFail {
+        lane: 0,
+        action: 0,
+        observed: 0x00,
+        baseline: 0x00
+      })
+    );
+  }
+
+  #[test]
+  fn buttons_are_released_when_verify_stops_the_call() {
+    let mut engine = Engine::new(test_rom()).expect("valid test ROM");
+    engine.write(0xC000, 0x00);
+    // A stays held through frames 1-4 of lane 0 while lane 1's verify
+    // fails at frame 0 and stops the call.
+    let schedule = plan(&[
+      vec![tap(ButtonName::A, 5)],
+      vec![verified(
+        1,
+        Memory {
+          address: 0xC000,
+          op: MemoryOp::Eq,
+          value: Some(0x2A),
+          frames: None,
+        },
+      )],
+    ])
+    .expect("valid");
+    let run = run_plan(&mut engine, &schedule, None, None).expect("runs");
+    assert_eq!(run.stopped_by, "verify");
+    assert_eq!(run.frames, 1);
+    // Select the action buttons (P15 low): bit 0 is A, and it reads high
+    // once released.
+    engine.write(0xFF00, 0x10);
+    assert_eq!(engine.read(0xFF00) & 0x01, 0x01, "A was left held");
+  }
+
+  #[test]
+  fn memory_conditions_check_their_companions() {
+    let ok = |op: MemoryOp, value: Option<u8>, frames: Option<u8>| {
+      Memory {
+        address: 0xC000,
+        op,
+        value,
+        frames,
+      }
+      .check()
+    };
+    assert!(ok(MemoryOp::Eq, Some(1), None).is_ok());
+    assert!(ok(MemoryOp::Ne, Some(1), None).is_ok());
+    assert!(ok(MemoryOp::Changed, None, None).is_ok());
+    assert!(ok(MemoryOp::Stable, None, Some(1)).is_ok());
+    assert!(
+      ok(MemoryOp::Eq, None, None)
+        .unwrap_err()
+        .contains("requires value")
+    );
+    assert!(
+      ok(MemoryOp::Eq, Some(1), Some(2))
+        .unwrap_err()
+        .contains("takes no frames")
+    );
+    assert!(ok(MemoryOp::Ne, Some(1), Some(2)).is_err());
+    assert!(ok(MemoryOp::Changed, Some(1), None).is_err());
+    assert!(ok(MemoryOp::Changed, None, Some(1)).is_err());
+    assert!(
+      ok(MemoryOp::Stable, None, None)
+        .unwrap_err()
+        .contains("requires frames")
+    );
+    assert!(
+      ok(MemoryOp::Stable, None, Some(0))
+        .unwrap_err()
+        .contains("at least 1")
+    );
+    assert!(
+      ok(MemoryOp::Stable, Some(1), Some(1))
+        .unwrap_err()
+        .contains("takes no value")
+    );
+  }
+
+  #[test]
+  fn the_until_wire_accepts_one_form_and_names_each_mistake() {
+    assert!(matches!(
+      resolve_until(wire(Some(0x123), None, None, None, None, None)),
+      Ok(Some(Until::Pc { pc: 0x123 }))
+    ));
+    assert!(matches!(
+      resolve_until(wire(None, Some(true), None, None, None, None)),
+      Ok(Some(Until::Magic))
+    ));
+    assert!(matches!(
+      resolve_until(wire(None, Some(false), None, None, None, None)),
+      Err(ScheduleError::MagicFalse)
+    ));
+    let problem = |w: UntilWire| match resolve_until(w) {
+      Err(ScheduleError::BadUntil { problem }) => problem,
+      other => panic!("expected a BadUntil, got {other:?}"),
+    };
+    assert!(problem(none_wire()).contains("needs a form"));
+    assert!(
+      problem(wire(Some(1), Some(true), None, None, None, None))
+        .contains("exactly one form")
+    );
+    // A PC plus memory fields is still two forms.
+    assert!(
+      problem(wire(
+        Some(1),
+        None,
+        Some(0xC000),
+        Some(MemoryOp::Changed),
+        None,
+        None
+      ))
+      .contains("exactly one form")
+    );
+    assert!(
+      problem(wire(None, None, Some(0xC000), None, None, None))
+        .contains("needs address and op")
+    );
+    assert!(
+      problem(wire(None, None, None, Some(MemoryOp::Eq), None, None))
+        .contains("needs address and op")
+    );
+    assert!(
+      problem(wire(
+        None,
+        None,
+        Some(0xC000),
+        Some(MemoryOp::Eq),
+        None,
+        None
+      ))
+      .contains("requires value")
+    );
+    assert!(
+      problem(wire(
+        None,
+        None,
+        Some(0xC000),
+        Some(MemoryOp::Stable),
+        None,
+        Some(0)
+      ))
+      .contains("at least 1")
+    );
+    assert!(matches!(
+      resolve_until(wire(
+        None,
+        None,
+        Some(0xC000),
+        Some(MemoryOp::Eq),
+        Some(0x2A),
+        None
+      )),
+      Ok(Some(Until::Memory(m)))
+        if m.address == 0xC000 && m.op == MemoryOp::Eq && m.value == Some(0x2A)
+    ));
+  }
+
+  #[test]
+  fn spans_record_each_actions_range_lane_major() {
+    let memory = Memory {
+      address: 0xC000,
+      op: MemoryOp::Eq,
+      value: Some(1),
+      frames: None,
+    };
+    let schedule = plan(&[
+      vec![wait(3), verified(2, memory)],
+      vec![tap(ButtonName::A, 5)],
+    ])
+    .expect("valid");
+    assert_eq!(
+      schedule.spans,
+      vec![
+        Span {
+          lane: 0,
+          action: 0,
+          start: 0,
+          end: 2,
+          verify: None
+        },
+        Span {
+          lane: 0,
+          action: 1,
+          start: 3,
+          end: 4,
+          verify: Some(memory)
+        },
+        Span {
+          lane: 1,
+          action: 0,
+          start: 0,
+          end: 4,
+          verify: None
+        },
+      ]
+    );
+  }
+
+  #[test]
+  fn a_bad_verify_names_its_lane_and_action() {
+    let bad = Memory {
+      address: 0xC000,
+      op: MemoryOp::Stable,
+      value: None,
+      frames: None,
+    };
+    assert!(matches!(
+      plan(&[vec![wait(1), verified(1, bad)]]),
+      Err(ScheduleError::BadVerify {
+        lane: 0,
+        action: 1,
+        ..
+      })
+    ));
+    assert!(matches!(
+      plan(&[vec![wait(1)], vec![verified(1, bad)]]),
+      Err(ScheduleError::BadVerify {
+        lane: 1,
+        action: 0,
+        ..
+      })
+    ));
+  }
+
+  #[test]
+  fn actions_and_until_decode_from_their_wire_shapes() {
+    let action: Action = serde_json::from_str(
+      r#"{"button":"A","frames":3,"verify":{"address":49152,"op":"eq","value":42}}"#,
+    )
+    .expect("decodes");
+    assert_eq!(
+      action.verify,
+      Some(Memory {
+        address: 0xC000,
+        op: MemoryOp::Eq,
+        value: Some(0x2A),
+        frames: None
+      })
+    );
+    // `verify` and `frames` default away.
+    let plain: Action =
+      serde_json::from_str(r#"{"button":"A"}"#).expect("decodes with defaults");
+    assert_eq!(plain.frames, 6);
+    assert!(plain.verify.is_none());
+    // Unknown fields are refused, on the action and on its verify.
+    assert!(
+      serde_json::from_str::<Action>(r#"{"button":"A","nope":1}"#).is_err()
+    );
+    assert!(
+      serde_json::from_str::<Action>(
+        r#"{"frames":1,"verify":{"address":1,"op":"eq","value":1,"nope":2}}"#
+      )
+      .is_err()
+    );
+    // The op spelling is lowercase.
+    assert!(
+      serde_json::from_str::<Action>(
+        r#"{"frames":1,"verify":{"address":1,"op":"EQ","value":1}}"#
+      )
+      .is_err()
+    );
+    // The until wire decodes flat, then resolves into a memory condition.
+    let params: InputParams = serde_json::from_str(
+      r#"{"actions":[[{"frames":1}]],"until":{"address":49152,"op":"changed"}}"#,
+    )
+    .expect("decodes");
+    assert!(matches!(
+      resolve_until(params.until.expect("until present")),
+      Ok(Some(Until::Memory(m))) if m.op == MemoryOp::Changed
+    ));
+    // A flat record with two forms still decodes; resolve names the clash.
+    assert!(matches!(
+      resolve_until(
+        serde_json::from_str::<UntilWire>(r#"{"pc":1,"magic":true}"#)
+          .expect("flat decode")
+      ),
+      Err(ScheduleError::BadUntil { .. })
+    ));
+    // Unknown until fields are refused at decode.
+    assert!(serde_json::from_str::<UntilWire>(r#"{"pc":1,"nope":2}"#).is_err());
   }
 }

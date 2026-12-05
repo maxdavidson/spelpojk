@@ -215,6 +215,76 @@ fn drives_every_tool_over_stdio() {
   let dump = c.call("dump", &json!({}));
   assert_eq!(dump["pc"], 0x0100);
 
+  // Memory conditions over the wire. halt_bug relocates its own code into
+  // WRAM 0xC000-0xD3FF and runs from there, so the watched byte lives above
+  // the copy region, at 0xD500.
+  c.call("write_memory", &json!({"address": 0xD500, "data": [0x2A]}));
+  let mem_until = c.call(
+    "input",
+    &json!({
+      "actions": [[{"frames": 5}]],
+      "until": {"address": 0xD500, "op": "eq", "value": 0x2A},
+    }),
+  );
+  assert_eq!(mem_until["stopped_by"], "memory");
+  assert_eq!(
+    mem_until["frames"], 1,
+    "the first completed boundary: {mem_until}"
+  );
+  assert_eq!(mem_until["byte"], 0x2A);
+  // Omitted, not null: skip_serializing_if drops the field when absent.
+  assert!(
+    mem_until.get("verify_failed").is_none(),
+    "verify_failed omitted when absent: {mem_until}"
+  );
+
+  // A failed `verify` stops the call and names its place. One frame, so the
+  // decision lands on frame 0's boundary.
+  c.call("write_memory", &json!({"address": 0xD500, "data": [0x11]}));
+  let verified = c.call(
+    "input",
+    &json!({
+      "actions": [[{
+        "frames": 1,
+        "verify": {"address": 0xD500, "op": "eq", "value": 0x2A},
+      }]],
+    }),
+  );
+  assert_eq!(verified["stopped_by"], "verify");
+  assert_eq!(verified["verify_failed"]["lane"], 0);
+  assert_eq!(verified["verify_failed"]["action"], 0);
+  assert_eq!(verified["verify_failed"]["observed"], 0x11);
+  assert_eq!(verified["verify_failed"]["baseline"], 0x11);
+
+  // A malformed `until` comes back as an INVALID_PARAMS error naming the
+  // mistake (a JSON-RPC level error, not a tool-level `isError`).
+  let bad_id = c.next_id;
+  c.next_id += 1;
+  c.send(&json!({
+    "jsonrpc": "2.0",
+    "id": bad_id,
+    "method": "tools/call",
+    "params": {
+      "name": "input",
+      "arguments": {
+        "actions": [[{"frames": 1}]],
+        "until": {},
+      },
+    },
+  }));
+  let mut line = String::new();
+  c.out.read_line(&mut line).expect("read error response");
+  let bad: Value = serde_json::from_str(line.trim()).expect("valid JSON-RPC");
+  assert_eq!(bad["id"], bad_id);
+  assert_eq!(bad["error"]["code"], -32602, "{bad}");
+  assert!(
+    bad["error"]["message"]
+      .as_str()
+      .unwrap_or_default()
+      .contains("until needs a form"),
+    "{bad}"
+  );
+
   // Capture writes a PNG per frame run.
   let rec_dir = std::env::temp_dir().join("mcp-spelpojk-smoke-frames");
   let rec = c.call(
