@@ -28,7 +28,7 @@ import {
   type StoredRom,
 } from "../emulator/storage";
 import { canInflateZips, readRomFromFile } from "../emulator/zip";
-import { formatClock, formatSize } from "./format";
+import { formatSavedAt, formatSize } from "./format";
 import { BatteryIcon, ClockIcon, InfoIcon, VibrateIcon } from "./icons";
 import { SwipeRow } from "./SwipeRow";
 
@@ -114,7 +114,7 @@ function RomRow({
 }) {
   const cart = rom.cartridge ?? null;
   const saved = picture
-    ? `Saved ${formatClock(picture.savedAt)}`
+    ? `Saved ${formatSavedAt(picture.savedAt)}`
     : "No save yet";
   return (
     <div className="rom">

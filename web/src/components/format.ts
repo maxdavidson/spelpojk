@@ -10,10 +10,23 @@ export function formatSize(bytes: number): string {
   return `${Number((bytes / (1024 * 1024)).toFixed(1))} MB`;
 }
 
-/** A clock time in the user's locale, such as "14:32". */
-export function formatClock(time: number): string {
-  return new Date(time).toLocaleTimeString([], {
+/**
+ * When a save was made, in the user's locale: "14:32" for today, and with the
+ * date for any other day, such as "Dec 24, 14:32".
+ */
+export function formatSavedAt(time: number): string {
+  const date = new Date(time);
+  const now = new Date();
+  const options: Intl.DateTimeFormatOptions = {
     hour: "2-digit",
     minute: "2-digit",
-  });
+  };
+  if (date.toDateString() !== now.toDateString()) {
+    options.month = "short";
+    options.day = "numeric";
+  }
+  if (date.getFullYear() !== now.getFullYear()) {
+    options.year = "numeric";
+  }
+  return date.toLocaleString([], options);
 }

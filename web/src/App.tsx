@@ -52,7 +52,7 @@ import {
   type StoredProgress,
 } from "./emulator/storage";
 import { frameThumbnail } from "./emulator/thumbnail";
-import { formatClock } from "./components/format";
+import { formatSavedAt } from "./components/format";
 import { RomPicker } from "./components/RomPicker";
 import { Screen } from "./components/Screen";
 import { DebugIcon, MenuIcon, SpeakerIcon } from "./components/icons";
@@ -839,7 +839,7 @@ export function App() {
               </button>
               {autoSavedAt !== null && (
                 <button className="btn-row" onClick={() => void loadSlot()}>
-                  Load auto save · {formatClock(autoSavedAt)}
+                  Load auto save · {formatSavedAt(autoSavedAt)}
                 </button>
               )}
               <button className="btn-row" onClick={() => void resetGame()}>
