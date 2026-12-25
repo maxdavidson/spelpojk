@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../emulator/buttons";
 import type { InputManager } from "../emulator/input";
 import { tick } from "../haptics";
+import { ArrowIcon } from "./icons";
 
 /**
  * The D-pad's dead zone: within this distance of its centre, as a share of its
@@ -349,7 +350,7 @@ export function TouchControls({
           className="up"
           held={isHeld(Button.Up)}
         >
-          ▲
+          <ArrowIcon />
         </Pad>
         <Pad
           button={Button.Left}
@@ -357,7 +358,7 @@ export function TouchControls({
           className="left"
           held={isHeld(Button.Left)}
         >
-          ◀
+          <ArrowIcon />
         </Pad>
         <Pad
           button={Button.Right}
@@ -365,7 +366,7 @@ export function TouchControls({
           className="right"
           held={isHeld(Button.Right)}
         >
-          ▶
+          <ArrowIcon />
         </Pad>
         <Pad
           button={Button.Down}
@@ -373,7 +374,7 @@ export function TouchControls({
           className="down"
           held={isHeld(Button.Down)}
         >
-          ▼
+          <ArrowIcon />
         </Pad>
       </div>
 

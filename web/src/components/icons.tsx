@@ -115,3 +115,17 @@ export function DebugIcon() {
     </svg>
   );
 }
+
+/** A triangle pointing up: the D-pad's arrows, turned in styles.css. */
+export function ArrowIcon() {
+  return (
+    <svg
+      className="arrow"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M12 6l8 12H4z" />
+    </svg>
+  );
+}

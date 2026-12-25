@@ -417,7 +417,28 @@ button {
 
 .dpad .pad {
   border-radius: 14px;
-  font-size: calc(var(--key) * 0.34);
+}
+
+/* Drawn, not typed: iOS shows some arrow characters as emoji. */
+.arrow {
+  width: calc(var(--key) * 0.34);
+  height: calc(var(--key) * 0.34);
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.left .arrow {
+  transform: rotate(-90deg);
+}
+
+.right .arrow {
+  transform: rotate(90deg);
+}
+
+.down .arrow {
+  transform: rotate(180deg);
 }
 
 .dpad .up {
