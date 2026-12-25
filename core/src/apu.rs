@@ -1,10 +1,10 @@
-//! Game Boy APU (audio processing unit) — DMG behavior.
+//! Game Boy APU (audio processing unit), for DMG and CGB.
 //!
-//! This is a register/timing model, not a synthesizer: it tracks the APU
+//! It tracks the APU
 //! register file, the power flag, the DIV-APU frame sequencer, length
 //! counters (with the DMG extra-clocking quirks), the CH1 sweep, volume
 //! envelopes, and the wave channel's playback position. The channel outputs
-//! are mixed into 44.1 kHz stereo samples (`mixer.rs`). The Blargg
+//! are mixed into stereo samples at the rate the host sets (`mixer.rs`). The Blargg
 //! `dmg_sound` test ROMs check register read-back, `NR52` status bits, and
 //! wave-RAM access behavior.
 //!
@@ -16,14 +16,14 @@ use crate::SystemMode;
 use crate::time::TCycles;
 use std::debug_assert_matches;
 
-/// Read-back masks for `$FF10`-`$FF3F` (indexed by `addr - 0xFF10`).
-/// APU register reads return `stored | mask`; wave RAM reads back freely.
 mod channel;
 mod frame;
 mod mixer;
 #[cfg(test)]
 mod tests;
 
+/// Read-back masks for `$FF10`-`$FF3F` (indexed by `addr - 0xFF10`).
+/// APU register reads return `stored | mask`; wave RAM reads back freely.
 const READ_MASK: [u8; 0x30] = [
   // $FF10-$FF14: NR10-NR14
   0x80, 0x3F, 0x00, 0xFF, 0xBF, // $FF15 (unused)
@@ -152,7 +152,7 @@ pub(crate) struct APU {
   /// advance, so the game behaves the same, but no samples are made. Not saved:
   /// the host sets it.
   audio_on: bool,
-  /// Mixed stereo frames (44.1 kHz `i16` L,R interleaved) since the
+  /// Mixed stereo frames (`i16`, L,R interleaved) since the
   /// last drain.
   samples: Vec<i16>,
 
@@ -163,8 +163,8 @@ pub(crate) struct APU {
   synth_valid: bool,
   /// [`APU::mix_gains`] for the current state.
   synth_gains: (u32, u32),
-  /// T-cycles that can be mixed in one step with no timer event inside and
-  /// no more than one resampler emit, at the end. Counts down as they run.
+  /// T-cycles that can be mixed in one step with no timer event inside.
+  /// Counts down as they run.
   synth_budget: u32,
   /// T-cycles ticked but not yet synthesised. The oscillators and the mixer
   /// only affect the rest of the machine through the samples, so they catch
@@ -339,12 +339,8 @@ impl APU {
           self.wave_buf = 0;
           // The square channels' duty positions reset here, not on trigger.
           self.sq_step = [0; 2];
-          // Drop any unsent mixed audio; the mixer restarts from silence.
-          self.samples.clear();
-          self.mix_sum_l = 0;
-          self.mix_sum_r = 0;
-          self.mix_count = 0;
-          self.res_acc = 0;
+          // The mixer runs on: hosts pace themselves by the sample count, so
+          // neither the samples not yet read nor its phase may be dropped.
         }
       }
       0xFF10..=0xFF25 => {
@@ -742,11 +738,8 @@ pub struct ApuSaveState {
   len_enabled: Box<[bool]>,
   chan_on: Box<[bool]>,
   frame_step: u8,
-  /// The DIV-APU input level: 1 when nonzero. The wire slot is a `u32`
-  /// because it held the old free-running accumulator: keeping the type keeps
-  /// the postcard layout, so a state written before this change still
-  /// decodes. Such a state restores with an arbitrary level, which can cost
-  /// one extra frame-sequencer step on its first tick.
+  /// The DIV-APU input level: 1 when nonzero. A `u32` for no reason but that
+  /// changing the type changes the layout, and so voids every save state.
   div_bit: u32,
   t_cycles: u64,
   sweep_timer: u8,

@@ -119,7 +119,7 @@ impl APU {
 
   /// Mix `cycles` T-cycles (at most [`MAX_SPAN`]) that all share the `gains`
   /// from [`APU::mix_gains`], emitting a stereo sample for each time the
-  /// 44.1 kHz clock crosses one inside the span. The first emit averages
+  /// output rate's clock crosses one inside the span. The first emit averages
   /// over what the window had already gathered; the next ones are whole
   /// windows of constant gain, so they equal the gain itself; the tail
   /// restarts the window.
@@ -205,12 +205,10 @@ impl APU {
       .div_ceil(self.rate_hz)
   }
 
-  /// Run oscillators and mixer for `cycles` T-cycles. Gated on power:
-  /// unpowered output is silence and accumulates nothing.
-  /// Oscillators + mixer, one mixer step per T-cycle. The channels only
-  /// advance while powered, but the mixer always does: the DAC keeps
-  /// emitting samples at 44.1 kHz while off (as silence), and hosts
-  /// pace emulation off that sample rate. Starving it would make the
+  /// Run oscillators and mixer for `cycles` T-cycles, with the result of one
+  /// mixer step per T-cycle. The channels only advance while powered, but the
+  /// mixer always does: the DAC keeps emitting samples at the output rate
+  /// while off (as silence), and hosts pace emulation off that sample rate. Starving it would make the
   /// emulator's speed a function of how fast the host drains its queue
   /// instead of real time.
   pub(super) fn run_synth(&mut self, cycles: u32) {
@@ -285,7 +283,7 @@ impl APU {
     }
   }
 
-  /// Drain mixed stereo frames (44.1 kHz `i16`, L,R interleaved)
+  /// Drain mixed stereo frames (`i16`, L,R interleaved)
   /// accumulated since the last call. Frontends call this once per frame
   /// (~735 frames).
   pub fn take_samples(&mut self) -> Vec<i16> {

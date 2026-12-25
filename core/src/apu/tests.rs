@@ -369,6 +369,23 @@ fn wave_channel_plays_ram_ramp() {
   );
 }
 
+/// Hosts pace emulation off the sample count, so a game that turns the APU off
+/// must not cost any samples.
+#[test]
+fn power_off_keeps_the_samples_already_mixed() {
+  let samples = |power_off: bool| {
+    let mut apu = APU::new(SystemMode::Dmg);
+    apu.write(0xFF26, 0x80);
+    apu.tick(TCycles(1_000), false);
+    if power_off {
+      apu.write(0xFF26, 0x00);
+    }
+    apu.tick(TCycles(1_000), false);
+    apu.take_samples().len()
+  };
+  assert_eq!(samples(true), samples(false));
+}
+
 #[test]
 fn silence_when_unpowered_or_idle() {
   let mut h = harness();
