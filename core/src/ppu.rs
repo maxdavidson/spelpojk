@@ -266,6 +266,9 @@ impl PPU {
       self.tail = TailCache::NONE;
       mem.set_ppu_locks(PpuLocks::default());
       mem.set_oam_bug_row(None);
+      // The DMG STAT write bug raises nothing with the LCD off, and is over
+      // before it turns on (SameBoy `GB_STAT_update`).
+      mem.take_stat_write_glitch();
       self.first_line_after_on = true;
       // The screen is white while the LCD is off, so the last picture is
       // blanked once, rather than left on the screen.

@@ -166,7 +166,7 @@ LY=LYC on line 153 compares against 153, then no line, then 0. With the
 LCD off, LY reads 0, the mode bits read 0, and the LY=LYC flag and its part
 of the interrupt line keep their value; turning the LCD on compares LY=0
 with LYC at once. On DMG a STAT write briefly enables every source (the
-STAT write bug).
+STAT write bug), which does nothing with the LCD off.
 
 ### The pixel pipeline (mode 3)
 

@@ -222,3 +222,19 @@ fn a_corrupt_state_never_panics() {
   }
   assert!(refused > 0, "no change was refused");
 }
+
+/// The DMG STAT write bug lasts a moment, and raises nothing with the LCD
+/// off (`SameBoy` `GB_STAT_update`), so it must not wait for the LCD to turn on.
+#[test]
+fn a_stat_write_with_the_lcd_off_raises_nothing_when_it_turns_on() {
+  let mut emu =
+    Engine::new_in_mode(test_rom(), SystemMode::Dmg).expect("valid ROM");
+  emu.write(0xFF40, 0x00); // LCD off
+  emu.tick_cycles(100);
+  emu.write(0xFF41, 0x00); // STAT: no source enabled
+  emu.tick_cycles(100);
+  emu.write(0xFF0F, 0x00);
+  emu.write(0xFF40, 0x80); // LCD on, with LY = LYC = 0
+  emu.tick_cycles(100);
+  assert_eq!(emu.read(0xFF0F) & 0x02, 0, "a STAT interrupt was requested");
+}
