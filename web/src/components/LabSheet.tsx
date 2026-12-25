@@ -2,7 +2,7 @@
  * The audio lab: runs the timed trials in `emulator/lab.ts` and shows the report
  * to copy. It is opened from the debug view, on the phone or the desktop.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   buildReport,
   LAB_DEFAULT_TARGET,
@@ -43,6 +43,13 @@ export function LabSheet({
   const results = useRef<TrialResult[]>([]);
   const stopped = useRef(false);
   const reportText = useRef<HTMLTextAreaElement>(null);
+  // A lab that is closed under a run stops it, so the settings are put back.
+  useEffect(
+    () => () => {
+      stopped.current = true;
+    },
+    [],
+  );
 
   async function run(indices: readonly number[]): Promise<void> {
     if (api.stats() === null) {
@@ -51,6 +58,7 @@ export function LabSheet({
     }
     setRunning(true);
     stopped.current = false;
+    let failure: string | null = null;
     for (const index of indices) {
       const trial = LAB_TRIALS[index];
       if (trial === undefined) {
@@ -76,7 +84,7 @@ export function LabSheet({
           }),
         );
       } catch (cause) {
-        setStatus(cause instanceof Error ? cause.message : String(cause));
+        failure = cause instanceof Error ? cause.message : String(cause);
         break;
       }
     }
@@ -84,7 +92,10 @@ export function LabSheet({
     api.setClock(sound, speedFactor(speed));
     api.setTuning(LAB_DEFAULT_TARGET, LAB_DEFAULT_TIMER_MS);
     api.setPresenter("page");
-    setStatus(stopped.current ? "Stopped." : "Done. Copy the report below.");
+    setStatus(
+      failure ??
+        (stopped.current ? "Stopped." : "Done. Copy the report below."),
+    );
     setRunning(false);
   }
 
@@ -121,18 +132,10 @@ export function LabSheet({
           Keep the game running and the screen on.
         </p>
         <div className="menu-list">
-          <button
-            className="btn-row"
-            disabled={running}
-            onClick={() => setLowPower((on) => !on)}
-          >
+          <button className="btn-row" onClick={() => setLowPower((on) => !on)}>
             Low Power Mode: {lowPower ? "on" : "off"}
           </button>
-          <button
-            className="btn-row"
-            disabled={running}
-            onClick={() => setUnlocked((on) => !on)}
-          >
+          <button className="btn-row" onClick={() => setUnlocked((on) => !on)}>
             Unlocked rAF (Safari experimental): {unlocked ? "on" : "off"}
           </button>
           <div className="lab-durations">
@@ -140,7 +143,6 @@ export function LabSheet({
               <button
                 key={d}
                 className={d === seconds ? "btn-primary" : "btn-row"}
-                disabled={running}
                 onClick={() => setSeconds(d)}
               >
                 {d} s
@@ -149,7 +151,6 @@ export function LabSheet({
           </div>
           <button
             className="btn-primary"
-            disabled={running}
             onClick={() => void run(LAB_TRIALS.map((_, i) => i))}
           >
             Run all {LAB_TRIALS.length} trials
@@ -158,23 +159,13 @@ export function LabSheet({
             <button
               key={trial.name}
               className="btn-row"
-              disabled={running}
               onClick={() => void run([i])}
             >
               {trial.name}
             </button>
           ))}
-          {running && (
-            <button
-              className="btn-row"
-              onClick={() => (stopped.current = true)}
-            >
-              Stop
-            </button>
-          )}
           <button
             className="btn-row"
-            disabled={running}
             onClick={() => {
               results.current = [];
               setReport("");
@@ -183,7 +174,7 @@ export function LabSheet({
           >
             Clear results
           </button>
-          <button className="btn-row" disabled={running} onClick={onClose}>
+          <button className="btn-row" onClick={onClose}>
             Close
           </button>
         </div>

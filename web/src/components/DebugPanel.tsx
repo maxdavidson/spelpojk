@@ -65,6 +65,7 @@ function usePageRefresh(): number {
   useEffect(() => {
     const samples: number[] = [];
     let last = 0;
+    let sinceUpdate = 0;
     let frame = 0;
     let alive = true;
     const loop = (time: number) => {
@@ -73,12 +74,15 @@ function usePageRefresh(): number {
       }
       if (last > 0 && time > last) {
         samples.push(time - last);
+        sinceUpdate += 1;
         if (samples.length > 60) {
           samples.shift();
         }
       }
       last = time;
-      if (samples.length >= 60 && samples.length % 15 === 0) {
+      // A few times a second: each update sorts the samples and re-renders.
+      if (samples.length >= 60 && sinceUpdate >= 15) {
+        sinceUpdate = 0;
         const sorted = [...samples].sort((a, b) => a - b);
         setHz(1000 / (sorted[30] ?? 16.7));
       }
