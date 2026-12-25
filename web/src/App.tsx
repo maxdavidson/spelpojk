@@ -24,11 +24,7 @@
  *     come from different moments.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  AudioController,
-  type AudioState,
-  type DeviceTiming,
-} from "./emulator/audio";
+import { AudioController, type AudioState } from "./emulator/audio";
 import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
 import { BLEND_MODES } from "./emulator/blend";
@@ -36,12 +32,7 @@ import { getHistory, getStats, publishStats } from "./emulator/debugStore";
 import type { LabApi } from "./emulator/lab";
 import { InputManager } from "./emulator/input";
 import type { AudioEndpoint } from "./emulator/protocol";
-import {
-  SPEEDS,
-  speedChip,
-  speedFactor,
-  type Speed,
-} from "./emulator/pacingModes";
+import { SPEEDS, speedFactor, type Speed } from "./emulator/pacingModes";
 import { Rumble } from "./haptics";
 import {
   deleteProgress,
@@ -58,6 +49,7 @@ import { Sheet } from "./components/Sheet";
 import { DebugIcon, MenuIcon, SpeakerIcon } from "./components/icons";
 import { DebugPanel } from "./components/DebugPanel";
 import { LabSheet } from "./components/LabSheet";
+import { SpeedButton } from "./components/SpeedButton";
 import { TouchControls } from "./components/TouchControls";
 import { useFullscreen } from "./components/useFullscreen";
 import {
@@ -133,10 +125,6 @@ export function App() {
   const mutedRef = useRef(false);
   const [audioState, setAudioState] = useState<AudioState>("none");
   const [paused, setPaused] = useState(false);
-  const [fps, setFps] = useState(0);
-  // The lock, as the header shows it: "lock (60Hz)", "lock (30Hz)", "free", or a speed.
-  const [chipText, setChipText] = useState("");
-  const [device, setDevice] = useState<DeviceTiming | null>(null);
   // The audio lab, opened from the debug view.
   const [labOpen, setLabOpen] = useState(false);
   // Counts the audio context's state changes, for the lab's report.
@@ -200,13 +188,6 @@ export function App() {
     const next = SPEEDS[(index + 1) % SPEEDS.length] ?? 1;
     speedRef.current = next;
     setSpeed(next);
-    setChipText(
-      speedChip(
-        getStats()?.ticksPerFrame ?? 0,
-        next,
-        hostRef.current?.framesPerSecond ?? 0,
-      ),
-    );
     hostRef.current?.setClock(!mutedRef.current, speedFactor(next));
   }, []);
   // V cycles the speed, B the frame blend and G the pixel grid. The chip shows
@@ -555,47 +536,31 @@ export function App() {
     };
   }, [sheetOpen, romKey]);
 
-  // Frame-rate readout, once a second, over the emulator's last few seconds of
-  // frames: a single second is too coarse to tell 59.7 from 60.
+  // The audio clock's drift is measured over a minute or more, so it is sampled
+  // the whole time a game runs, not only while the debug view shows it.
   useEffect(() => {
     if (status !== "running" || paused) {
-      setFps(0);
-      setChipText("");
-      setDevice(null);
       return;
     }
-    // Show the chip at once, rather than a second from now.
-    setChipText(
-      speedChip(
-        getStats()?.ticksPerFrame ?? 0,
-        speedRef.current,
-        hostRef.current?.framesPerSecond ?? 0,
-      ),
-    );
-    const id = window.setInterval(() => {
-      setFps(hostRef.current?.framesPerSecond ?? 0);
-      setChipText(
-        speedChip(
-          getStats()?.ticksPerFrame ?? 0,
-          speedRef.current,
-          hostRef.current?.framesPerSecond ?? 0,
-        ),
-      );
-      audio.sampleTiming();
-      setDevice(audio.deviceTiming);
-    }, 1000);
+    const id = window.setInterval(() => audio.sampleTiming(), 1000);
     return () => window.clearInterval(id);
   }, [status, paused, audio]);
+
+  const framesPerSecond = useCallback(
+    () => hostRef.current?.framesPerSecond ?? 0,
+    [],
+  );
+  const deviceTiming = useCallback(() => audio.deviceTiming, [audio]);
 
   const labApi: LabApi = {
     setClock: (sound, speed) => hostRef.current?.setClock(sound, speed),
     setTuning: (target, timerMs) => hostRef.current?.setTuning(target, timerMs),
     setPresenter: (fromWorker) => hostRef.current?.setPresenter(fromWorker),
     stats: () => getStats(),
-    framesPerSecond: () => hostRef.current?.framesPerSecond ?? 0,
+    framesPerSecond,
     stateChanges: () => stateChangesRef.current,
     history: (key) => getHistory(key),
-    device: () => audio.deviceTiming,
+    device: deviceTiming,
   };
 
   // ---- render --------------------------------------------------------------
@@ -722,7 +687,6 @@ export function App() {
     const saved = saveGame();
     retireGame();
     setMenuOpen(false);
-    setFps(0);
     await saved;
     setRomKey(null);
     setPaused(false);
@@ -756,13 +720,11 @@ export function App() {
                 </button>
               )}
               {status === "running" && (
-                <button
-                  className="readout-chip"
-                  aria-label="Speed: tap to change"
-                  onClick={cycleSpeed}
-                >
-                  {chipText}
-                </button>
+                <SpeedButton
+                  speed={speed}
+                  framesPerSecond={framesPerSecond}
+                  onCycle={cycleSpeed}
+                />
               )}
               <button
                 className={
@@ -800,8 +762,8 @@ export function App() {
             <DebugPanel
               speed={speed}
               onCycleSpeed={cycleSpeed}
-              framesPerSecond={fps}
-              device={device}
+              framesPerSecond={framesPerSecond}
+              deviceTiming={deviceTiming}
               onOpenLab={() => setLabOpen(true)}
             />
           )}

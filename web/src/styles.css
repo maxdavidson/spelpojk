@@ -1114,23 +1114,16 @@ html:has(.overlay.library) #root {
   overflow: hidden;
 }
 
-/* A small pill for a readout in the header: the lock, or the speed. Its own
-   class, so the sound prompt's .chip rules do not leak into it. */
-.readout-chip {
-  background: none;
-  cursor: pointer;
-  font-family: inherit;
-  display: inline-flex;
-  align-items: center;
-  box-sizing: border-box;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 16px;
-  font-weight: 400;
-  line-height: 1;
+/* The speed on the bar: as tall as the icon buttons beside it, and as easy to tap. */
+.speed-button {
+  height: var(--row);
+  padding: 0 14px;
+  color: var(--text);
+  background: var(--ctrl-bg);
+  border: 1px solid var(--ctrl-line);
+  border-radius: 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -1159,8 +1152,7 @@ html:has(.overlay.library) #root {
   min-width: 0;
 }
 
-/* The debug view on one page: the status on the left, the charts on the right, both
-   aligned to the top. */
+/* The numbers on the left and the charts on the right, both aligned to the top. */
 .debug-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -1173,4 +1165,14 @@ html:has(.overlay.library) #root {
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+}
+
+/* A phone on its side has the width for two columns of charts, not the height for
+   one. */
+@media (orientation: landscape) and (max-height: 600px) {
+  .debug-charts {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    column-gap: 16px;
+  }
 }

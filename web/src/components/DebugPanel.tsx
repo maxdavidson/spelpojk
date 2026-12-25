@@ -24,6 +24,7 @@ import {
   type Speed,
 } from "../emulator/pacingModes";
 import type { Sample } from "../emulator/timeseries";
+import { usePolled } from "./usePolled";
 
 /** The span of time the charts show, in milliseconds. */
 const CHART_MS = 20000;
@@ -161,7 +162,7 @@ function StatusCells({
   readonly s: DebugStats;
   readonly speed: Speed;
   readonly framesPerSecond: number;
-  readonly device: DeviceTiming | null;
+  readonly device: DeviceTiming;
 }) {
   const pageHz = usePageRefresh();
   return (
@@ -196,8 +197,8 @@ function StatusCells({
         {s.sampleRate} Hz · {s.stalled ? "stalled" : "flowing"}
       </Cell>
       <Cell label="device">
-        {device?.latencyMs != null ? device.latencyMs.toFixed(1) : "—"} ms ·{" "}
-        {device?.driftPpm != null
+        {device.latencyMs != null ? device.latencyMs.toFixed(1) : "—"} ms ·{" "}
+        {device.driftPpm != null
           ? `${device.driftPpm >= 0 ? "+" : ""}${device.driftPpm.toFixed(0)}`
           : "—"}{" "}
         ppm
@@ -219,7 +220,7 @@ function ChartsColumn({
   return (
     <div className="debug-charts">
       <TimeChart
-        label="game frames per picture"
+        label="frames/picture"
         points={history.step}
         floor={3}
         reference={s.ticksPerFrame === 0.5 ? 2 : 1}
@@ -256,18 +257,20 @@ export function DebugPanel({
   speed,
   onCycleSpeed,
   framesPerSecond,
-  device,
+  deviceTiming,
   onOpenLab,
 }: {
   readonly speed: Speed;
   readonly onCycleSpeed: () => void;
-  readonly framesPerSecond: number;
-  readonly device: DeviceTiming | null;
+  readonly framesPerSecond: () => number;
+  readonly deviceTiming: () => DeviceTiming;
   readonly onOpenLab: () => void;
 }) {
   // The store hands over a new snapshot on every publish, so the charts update.
   const snapshot = useSyncExternalStore(subscribeStats, getSnapshot);
   const stats = snapshot.stats;
+  const fps = usePolled(framesPerSecond);
+  const device = usePolled(deviceTiming);
   return (
     <div className="debug-panel" aria-label="Debug view">
       <div className="debug-controls">
@@ -290,7 +293,7 @@ export function DebugPanel({
             <StatusCells
               s={stats}
               speed={speed}
-              framesPerSecond={framesPerSecond}
+              framesPerSecond={fps}
               device={device}
             />
           </div>
