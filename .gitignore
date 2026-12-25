@@ -2,6 +2,9 @@
 .DS_Store
 .playwright-*
 /roms-local/
+# Third-party test ROMs that are not redistributed with the repository
+# (the Mooneye suite, GPLv3+). See core/tests/roms/mooneye/README.md.
+/core/tests/roms-local/
 /screenshots/
 
 # Browser player (npm workspaces: web/ and wasm/)

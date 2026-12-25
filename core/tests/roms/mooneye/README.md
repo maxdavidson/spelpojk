@@ -1,42 +1,43 @@
-# Mooneye Test Suite — licence and provenance
+# Mooneye Test Suite — licence, provenance and how to run it
 
 GPLv3+. Copyright (C) 2014-2020 Joonas Javanainen
 <joonas.javanainen@gmail.com>. See the `LICENSE` file in the upstream
 repository: https://github.com/Gekkio/mooneye-test-suite
 
-**This is a copyleft licence, unlike the Blargg ROMs in `../blargg/`
-(which state no licence at all).** Linking or distributing these ROMs
-with a non-GPL project has implications the Blargg set does not. They
-are vendored here for local testing only; treat any redistribution as
-needing its own review.
+## The ROMs are not vendored in this repository
 
-## What was vendored
+The suite is copyleft, unlike the Blargg set in `../blargg/` (which states
+no licence at all), so its binaries are not redistributed here. The tests
+in `tests/mooneye.rs` read the ROMs at runtime from a gitignored directory
+and **skip themselves when it is absent** — `cargo test` stays green on a
+fresh clone.
 
-The upstream repository ships **sources only** (built with `wla-dx`),
-so these ROMs came from a third-party mirror
-(`yusenthebot/gameboy-emu`, `roms/mooneye/acceptance/`) rather than from
-an official build. They are not byte-identical to the official release.
+To run them, place the acceptance tests under:
 
-ROMs missing from that mirror come from the official release
-`mts-20240926-1737-443f6e1` (https://gekkio.fi/files/mooneye-test-suite/):
-`boot_div-dmgABCmgb`, `boot_hwio-dmgABCmgb`, `boot_regs-dmgABC`,
-`interrupts/ie_push`, `oam_dma_start`, `oam_dma/sources-GS`, `rapid_di_ei`,
-`serial/boot_sclk_align-dmgABCmgb`, `timer/rapid_toggle`,
-`ppu/hblank_ly_scx_timing-GS`, `ppu/lcdon_timing-GS`,
-`ppu/lcdon_write_timing-GS`, `ppu/stat_lyc_onoff` and
-`ppu/vblank_stat_intr-GS`. Every DMG ABC acceptance test in that release is
-vendored; the boot tests for other models (dmg0, MGB, SGB, SGB2) are not.
+    core/tests/roms-local/mooneye/acceptance/...
 
-`acceptance/` holds the hardware-accurate subset. The `emulator-only/`
-(MBC banking) and `manual-only/` suites are not vendored: the first is
-a mapper concern and the second needs human judgement.
+The layout the tests expect is the upstream `acceptance/` tree. Get the
+binaries from either:
+
+- the official release `mts-20240926-1737-443f6e1`
+  (https://gekkio.fi/files/mooneye-test-suite/) — upstream ships sources
+  only (built with `wla-dx`), so the release binaries are the authoritative
+  build; or
+- a third-party mirror of a built tree, e.g.
+  `yusenthebot/gameboy-emu` at `roms/mooneye/acceptance/` (not
+  byte-identical to the official release).
+
+What this project checks against: every DMG ABC acceptance test in the
+official release. The boot tests for the other models (dmg0, MGB, SGB,
+SGB2) and the `emulator-only/` (MBC banking) and `manual-only/` suites are
+not covered by `mooneye.rs`; the MBC concern is tested separately.
 
 ## How the suite reports
 
 Not text. A test loads its result into B, C, D, E, H and L and executes
-`ld b,b` (opcode `$40`) — a no-op real code never emits — then halts.
-The signature is Fibonacci on success (3, 5, 8, 13, 21, 34) and `$42`
-in every register on failure.
+`ld b,b` (opcode `$40`) — a no-op real code never emits — then halts. The
+signature is Fibonacci on success (3, 5, 8, 13, 21, 34) and `$42` in every
+register on failure.
 
 The core counts breakpoints and stops there; it does not interpret the
 registers. See `Engine::debug_magic_breakpoints`.

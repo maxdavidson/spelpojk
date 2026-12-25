@@ -38,15 +38,15 @@ The MCP server is registered for Claude Code in `.mcp.json`; see
 
 ## Accuracy
 
-Measured on the current `main`. The vendored suites run in `cargo test`; the
-external ones are run from a downloaded release, as described in
-[`docs/accuracy.md`](docs/accuracy.md).
+Measured on the current `main`. The vendored suites run in `cargo test`;
+the others are run from a downloaded release or a gitignored local copy, as
+described in [`docs/accuracy.md`](docs/accuracy.md).
 
 | Suite | Result |
 |---|---|
 | Blargg `cpu_instrs`, `instr_timing`, `mem_timing`, `mem_timing2`, `dmg_sound`, `cgb_sound`, `oam_bug`, `halt_bug`, `interrupt_time` | all pass |
 | dmg-acid2, cgb-acid2 | pixel-exact |
-| Mooneye acceptance (official release, DMG ABC) | every test for the modelled hardware; the rest are boot tests for dmg0, MGB, SGB and SGB2 |
+| Mooneye acceptance (official release, DMG ABC; opt-in, not vendored) | every test for the modelled hardware; the rest are boot tests for dmg0, MGB, SGB and SGB2 |
 | Mooneye emulator-only (MBC1, MBC2, MBC5) | all pass |
 | Gambatte hwtests (c-sp collection, DMG and CGB runs) | most runs pass; run by hand |
 | Mealybug Tearoom, DMG | some pass; run by hand |
@@ -68,5 +68,7 @@ these suites rather than derived, are listed in
 
 ## Licence
 
-MIT, for the code in this repository. The vendored test ROMs keep their own
-terms; see the READMEs under `core/tests/roms/`.
+MIT (see [`LICENSE`](LICENSE)), for the code in this repository. The
+vendored test ROMs keep their own terms: the acid2 ROMs are MIT, the
+Blargg ROMs state no licence, and the Mooneye suite (GPLv3+) is not
+vendored at all — see the READMEs under `core/tests/roms/`.

@@ -8,7 +8,10 @@ were fitted to tests rather than derived, and what is not modelled.
 ### In `cargo test`
 
 `cargo test --release -p spelpojk-core` runs the unit tests and the vendored
-ROMs under `core/tests/roms/`. Everything passes.
+ROMs under `core/tests/roms/`. Everything passes. (The Mooneye suite is not
+vendored — it is GPLv3+ — so `mooneye.rs` skips itself unless its ROMs are
+placed under the gitignored `core/tests/roms-local/`; see
+[`core/tests/roms/mooneye/README.md`](core/tests/roms/mooneye/README.md).)
 
 | Suite | Test file | Notes |
 |---|---|---|
@@ -17,18 +20,18 @@ ROMs under `core/tests/roms/`. Everything passes.
 | Blargg `dmg_sound`, `cgb_sound` | `blargg_dmg_sound.rs`, `blargg_cgb_sound.rs` | Cart-RAM output |
 | Blargg `oam_bug` | `blargg_oam_bug.rs` | Forced to DMG. `7-timing_effect` runs with its cart-RAM text routine patched out: its output overruns cart RAM into its own code, on hardware too, so the ROM's exit status is read instead. |
 | Blargg `halt_bug`, `interrupt_time` | `blargg_screen.rs` | Golden screen hashes |
-| Mooneye acceptance | `mooneye.rs` | Every DMG ABC acceptance test in release `mts-20240926-1737-443f6e1` |
 | dmg-acid2, cgb-acid2 | `dmg_acid2.rs`, `cgb_acid2.rs` | Pixel-exact against the reference frames |
 
-### Run by hand
+### Opt-in, or run by hand
 
-These suites are too large to vendor. They are run from downloaded
-releases with local runners that are not yet in the repository; making
-them an opt-in test target is the next step. Their results change with the
-core, so they are not recorded here; run them to see the current state.
+These suites are not vendored. They are run from downloaded releases with
+local runners; making them an opt-in test target is the next step. Their
+results change with the core, so they are not recorded here; run them to
+see the current state.
 
 | Suite | Source | Result | How it is judged |
 |---|---|---|---|
+| Mooneye acceptance (DMG ABC subset) | `mooneye.rs`, ROMs placed under `core/tests/roms-local/mooneye/` | every test for the modelled hardware passes | Fibonacci registers at `ld b,b` |
 | Mooneye, full release | [gekkio.fi](https://gekkio.fi/files/mooneye-test-suite/) | acceptance: every test for the modelled hardware (the rest are boot tests for dmg0, MGB, SGB, SGB2); emulator-only: all pass | Fibonacci registers at `ld b,b` |
 | Gambatte hwtests | [c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0 | most runs pass (DMG and CGB) | After 15 frames, hex digits on screen against the glyphs in Gambatte's `testrunner.cpp`, or silence for `outaudio` tests |
 | Mealybug Tearoom | same collection | some pass (DMG) | Screenshot against `*_dmg_blob.png` |
