@@ -1,4 +1,4 @@
-//! Phase 2 oracle: the micro-op executor (`CPU::step`) against the legacy
+//! The oracle: the micro-op executor (`CPU::step`) against the legacy
 //! path (`CPU::tick`), and against the M-cycle positions of the expected
 //! traces in `micro_expected.txt`.
 //!
@@ -9,8 +9,8 @@
 //! - the M-cycle count and the register, flag, PC, SP and WRAM state match;
 //! - each access sits in the M-cycle the expected trace gives it.
 //!
-//! HALT, STOP, the undefined opcodes and the halt bug are not checked: halt
-//! and dispatch stay on the legacy path until phase 4, STOP reads IE and IF
+//! HALT, STOP, the undefined opcodes and the halt bug are not checked: the
+//! legacy path has its own halt and dispatch, STOP reads IE and IF
 //! through the bus on the legacy path, and the undefined opcodes are not
 //! instructions.
 
@@ -301,8 +301,7 @@ fn every_opcode_matches_the_legacy_path() {
     .expect("hex opcode");
     let body = rest.split("  # cite").next().expect("body").trim_end();
     // BASE 0xCB is only the prefix: each CB row is checked with it.
-    // HALT and STOP are not in phase 2; the undefined opcodes are not
-    // instructions.
+    // HALT, STOP and the undefined opcodes are not compared (see the top).
     if kind == "BASE"
       && (op == 0xCB || op == 0x10 || op == 0x76 || UNDEFINED.contains(&op))
     {

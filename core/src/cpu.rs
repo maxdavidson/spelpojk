@@ -5,6 +5,7 @@ use crate::bus::Bus;
 use crate::instr::{Alu, CbOp, Cond, Instruction, Reg8, Reg16};
 #[cfg(test)]
 use crate::interrupts::Interrupts;
+#[cfg(test)]
 use crate::time::MCycles;
 
 bitflags! {
@@ -20,7 +21,7 @@ bitflags! {
 
 mod alu;
 // The legacy instruction path is the reference for the micro-op oracle. It is
-// compiled for tests only (phase 5 of the micro-op plan).
+// compiled for tests only.
 #[cfg(test)]
 mod exec;
 #[cfg(test)]
@@ -402,7 +403,7 @@ impl CPU {
   /// read private state without anything being widened to `pub`: `Flags`
   /// becomes its raw bits and every other field is copied verbatim.
   pub(crate) fn snapshot(&self) -> CpuSaveState {
-    // Saves happen at instruction boundaries only (phase 3 keeps them there).
+    // Saves happen at instruction boundaries only.
     CpuSaveState {
       a: self.a,
       f: self.f.bits(),

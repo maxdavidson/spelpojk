@@ -1,10 +1,10 @@
-//! Micro-op tables (micro-op plan, phase 1).
+//! Micro-op tables.
 //!
 //! Each opcode is a static sequence of micro-ops, one per M-cycle. The
 //! table is the bus-access shape of the instruction: where each read and
-//! write falls, and what it carries. The CPU does not read these yet; the
-//! phase 2 executor will. `micro_expected.txt` holds the trace each entry
-//! must produce, and the gate test below checks the two agree.
+//! write falls, and what it carries. The executor in `step.rs` walks them.
+//! `micro_expected.txt` holds the trace each entry must produce, and the gate
+//! test below checks the two agree.
 //!
 //! Cost rule: a micro-op that is not zero-cost takes one M-cycle. Zero-cost
 //! ops (`SetPc`, `CondSkip`, `SampleIrq`, `StopEffect`, `Commit`) sit in the
@@ -14,10 +14,7 @@
 //! (`sm83_cpu.c`), with identical results. CB bodies follow the CB rule (the
 //! register forms have no bus access; the (HL) forms read, and write except
 //! for BIT). Every entry's M-cycle count matches the legacy CPU on both
-//! branch outcomes, except STOP (two M-cycles here, one in the legacy CPU
-//! until phase 4).
-
-#![allow(dead_code)] // Unused until the phase 2 executor reads the tables.
+//! branch outcomes, except STOP (two M-cycles here, one in the legacy CPU).
 
 use crate::instr::Reg8;
 
@@ -128,8 +125,7 @@ pub(crate) enum MicroOp {
 
 use MicroOp::*;
 
-/// Base opcodes. Each table starts at M1, with the opcode fetch.
-/// Interrupt dispatch (micro-op plan, Interrupts): five M-cycles. The high push
+/// Interrupt dispatch: five M-cycles. The high push
 /// is followed by a re-sample of IE, and the low push by an AND with IF.
 pub(crate) static DISPATCH: &[MicroOp] = &[
   Read8(Addr::Pc, Tmp::T0),
@@ -145,6 +141,7 @@ pub(crate) static DISPATCH: &[MicroOp] = &[
 /// fetches (IME clear). Mooneye halt_ime1_timing2 and halt_ime0_nointr_timing.
 pub(crate) static WAKE: &[MicroOp] = &[Internal];
 
+/// Base opcodes. Each table starts at M1, with the opcode fetch.
 pub(crate) static BASE: [&[MicroOp]; 256] = [
   // 0x00 NOP
   &[FetchOpcode, Commit],

@@ -59,10 +59,9 @@ The SM83 is a micro-op machine (`cpu/micro.rs`, `cpu/step.rs`). Each
 opcode has a table of micro-ops, one bus access or idle cycle per M-cycle:
 `FetchOpcode`, `ReadImm8`, `Read8`, `Write8`, `PushHi`/`PushLo`,
 `PopLo`/`PopHi`, `Internal`, plus zero-cost steps that ride along
-(`SetPc`, `CondSkip`, `Commit`, `StopEffect`). `step_mcycle` runs one
-M-cycle and is resumable: an instruction in flight is kept in `in_flight`,
-so the scheduler can tick the devices between its M-cycles. Register and
-flag effects are applied by `commit`, which makes no bus access.
+(`SetPc`, `CondSkip`, `Commit`, `StopEffect`). `step_with` runs one
+instruction and calls back after each M-cycle's bus access, which is where
+the scheduler ticks the devices. Register and flag effects are applied by `commit`, which makes no bus access.
 
 - **Interrupts:** dispatch is its own five-M-cycle table (`DISPATCH`):
   fetch, two idle cycles, push PC high, re-sample IE, push PC low, jump.
@@ -253,8 +252,8 @@ compatibility mode is not modelled.
 ## 10. Save states
 
 `Engine::save_state` collects a snapshot from every component, including
-the instruction in flight and the pixel pipeline mid-line, so a state can
-be taken at any point. The wire format is an envelope (magic, version,
+the pixel pipeline mid-line. The tick functions return between instructions,
+with no VRAM DMA stall left to run, so a state holds neither. The wire format is an envelope (magic, version,
 body length) followed by a `postcard` body. Because `postcard` is not
 self-describing, `SAVE_STATE_VERSION` must be bumped whenever a serialized
 struct changes; a state from another version is rejected, not

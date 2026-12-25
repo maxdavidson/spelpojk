@@ -1,4 +1,4 @@
-//! The micro-op executor (micro-op plan, phase 2).
+//! The micro-op executor.
 //!
 //! `step` runs one instruction by walking its table in `micro.rs`. Each
 //! micro-op that takes an M-cycle makes its bus access in that M-cycle, and
@@ -6,13 +6,13 @@
 //! legacy `tick` is still the reference: `cpu::step_tests` checks that the two
 //! make the same accesses in the same order.
 //!
-//! Halt, the halt bug and interrupt dispatch are micro-ops too (phase 4). The
-//! engine calls `step_mcycle` once per M-cycle.
+//! Halt, the halt bug and interrupt dispatch are micro-ops too. The engine runs
+//! `step_with`, which calls back after each M-cycle to tick the devices.
 
 use super::micro::{
   Addr, BASE, CB, DISPATCH, Gate, MicroOp, PcSrc, Src8, Tmp, WAKE,
 };
-use super::{Bus, CPU, CbOp, Flags, Instruction, MCycles, Reg8, RotDir};
+use super::{Bus, CPU, CbOp, Flags, Instruction, Reg8, RotDir};
 
 /// Index of a temporary in the two-byte temp array.
 fn slot(tmp: Tmp) -> usize {
@@ -122,11 +122,11 @@ fn table_frame(ops: &'static [MicroOp], dispatching: bool) -> InFlight {
 impl CPU {
   /// Run one instruction to its end, and return its M-cycles. The engine runs
   /// `step_with`; this is for the oracle tests.
-  #[allow(dead_code)]
-  pub(crate) fn step(&mut self, bus: &mut Bus) -> MCycles {
+  #[cfg(test)]
+  pub(crate) fn step(&mut self, bus: &mut Bus) -> super::MCycles {
     let mut total = 0;
     self.step_with(bus, |_| total += 1);
-    MCycles(total)
+    super::MCycles(total)
   }
 
   /// Run one instruction to its end. `tick` is called once per M-cycle the

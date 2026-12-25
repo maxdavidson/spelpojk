@@ -28,10 +28,10 @@ in one place, and the borrow checker sees disjoint borrows.
 
 ## CPU
 
-### Micro-op tables and a resumable executor
+### Micro-op tables and a per-M-cycle executor
 
 Each opcode is a table of micro-ops, one bus access per M-cycle, and
-`step_mcycle` runs one M-cycle at a time. The previous executor ran whole
+`step_with` ticks the devices after each one. The previous executor ran whole
 instructions and ticked the devices afterwards, so a write landed at the
 end of its instruction instead of its own M-cycle, and the timing tests
 that read or write mid-instruction failed. Several timing tests failed
