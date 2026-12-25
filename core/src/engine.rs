@@ -67,7 +67,6 @@ pub enum SystemMode {
   Cgb,
 }
 
-/// Snapshot of CPU registers (see [`Engine::cpu_regs`]).
 impl Engine {
   /// Builds an engine from a ROM image, as the hardware the ROM header asks
   /// for: CGB if its CGB flag says the game supports it, DMG otherwise.

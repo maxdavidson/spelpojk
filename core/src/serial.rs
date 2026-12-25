@@ -33,7 +33,6 @@ mod tests {
   use super::*;
   use crate::time::TCycles;
 
-  /// Run the whole transfer in one step.
   /// A counter value just after a serial clock edge, so a transfer started
   /// there takes exactly `TRANSFER_T_CYCLES`.
   const EDGE: u16 = 0u16.wrapping_sub(2);
@@ -42,6 +41,7 @@ mod tests {
     EDGE.wrapping_add(t as u16)
   }
 
+  /// Run the whole transfer in one step.
   fn finish(s: &mut Serial, mem: &mut crate::memory::Memory) {
     s.tick(TCycles(TRANSFER_T_CYCLES), EDGE, mem);
   }

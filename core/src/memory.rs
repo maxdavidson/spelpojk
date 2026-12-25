@@ -1,15 +1,16 @@
+//! Plain memory: VRAM, WRAM, OAM, HRAM, miscellaneous I/O, and the
+//! interrupt registers.
+//!
+//! Address ranges owned by devices (cartridge, APU, timer, serial) are
+//! routed by the bus and never reach here.
+//!
+//! Every field is private. Other modules go through [`Memory::read`] /
+//! [`Memory::write`] for the memory map, or the named accessors below
+//! for the handful of operations that are not plain addressable state
+//! (explicit VRAM bank, OAM as sprite records, palette lookup, IF).
+
 use crate::SystemMode;
 use crate::engine::SaveStateError;
-/// Plain memory: VRAM, WRAM, OAM, HRAM, miscellaneous I/O, and the
-/// interrupt registers.
-///
-/// Address ranges owned by devices (cartridge, APU, timer, serial) are
-/// routed by the bus and never reach here.
-///
-/// Every field is private. Other modules go through [`Memory::read`] /
-/// [`Memory::write`] for the memory map, or the named accessors below
-/// for the handful of operations that are not plain addressable state
-/// (explicit VRAM bank, OAM as sprite records, palette lookup, IF).
 use crate::interrupts::Interrupts;
 use crate::time::Speed;
 

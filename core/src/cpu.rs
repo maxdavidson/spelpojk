@@ -86,6 +86,7 @@ enum RotDir {
   Right,
 }
 
+/// Snapshot of the CPU registers (see `Engine::cpu_regs`).
 #[derive(Clone, Copy, Debug)]
 pub struct CpuRegs {
   /// Program counter.

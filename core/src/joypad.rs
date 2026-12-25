@@ -49,13 +49,13 @@ impl Joypad {
     }
   }
 
-  /// Currently selected status nibble (active low). With both groups
-  /// selected the nibbles mix (AND).
   /// Whether a selected button line is low: the STOP exit (SameBoy `stop()`).
   pub(crate) fn exits_stop(&self) -> bool {
     self.output() & 0x0F != 0x0F
   }
 
+  /// Currently selected status nibble (active low). With both groups
+  /// selected the nibbles mix (AND).
   fn output(&self) -> u8 {
     let mut nibble = 0x0F;
     if self.select & 0x10 == 0 {

@@ -433,8 +433,6 @@ impl Bus<'_> {
     (oam || vram).then_some(0xFF)
   }
 
-  /// Whether a CPU write is dropped during an OAM DMA. The same rule as reads,
-  /// except that $FF46 stays writable so a write can restart the transfer.
   /// Whether `address` is on the bus the OAM DMA reads from: video RAM, or
   /// the cartridge with WRAM. On CGB WRAM has a bus of its own.
   fn same_bus_as_dma(&self, address: u16) -> bool {
@@ -486,6 +484,8 @@ impl Bus<'_> {
     }
   }
 
+  /// Whether a CPU write is dropped during an OAM DMA. The same rule as reads,
+  /// except that $FF46 stays writable so a write can restart the transfer.
   fn write_dropped(&self, address: u16) -> bool {
     address != reg::OAM_DMA && self.dma_conflict(address, true).is_some()
   }

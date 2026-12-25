@@ -1,14 +1,10 @@
 //! Game Boy PPU (picture processing unit) — DMG and CGB rendering.
 //!
-//! A timing model plus a per-line renderer: one STAT mode machine, the
-//! LY/LYC counters, the STAT interrupt edge, HDMA's `HBlank` pacing, and
-//! the window line counter, with each line rendered as it ends. Mode 3
-//! has a fixed length here, so tests that measure the hardware's
-//! variable mode 3 fail; the framebuffer output is otherwise as
-//! described in the sections below. Mode 3's blocking of VRAM/OAM
-//! accesses is likewise **not modelled** (marked at the mode machine in
-//! [`PPU::tick`]); the bus owns the blocking and this file only publishes
-//! the mode a bus would consult.
+//! The STAT mode machine, the LY/LYC counters, the STAT interrupt edge,
+//! HDMA's `HBlank` pacing and the window line counter. Mode 3 runs dot by
+//! dot in `fifo.rs`, and its length comes from the work done there. The
+//! VRAM and OAM locks of modes 2 and 3 are published here
+//! (`PPU::publish`), and the bus applies them.
 //!
 //! Reference: Pan Docs "LCD Control Register", "LCD Status Register",
 //! "Tile Data", "Tile Maps", "Tile Attributes", "Window", "Sprites",
@@ -24,25 +20,19 @@ use crate::interrupts::Interrupts;
 use crate::memory::{Memory, PpuLocks, reg};
 use crate::time::TCycles;
 
-/// One scanline in T-cycles at the master clock (4.194304 MHz): 114
-/// M-cycles x 4 T = 456 dots. The PPU's dot clock IS the master clock,
-/// so 1 T-cycle = 1 dot and no dot/T conversion belongs here (Pan Docs
-/// "Clock speeds"). Read the 456 as dots, not as 114 — the mode timings
-/// in `tick` are counted in dots, so an M-cycle reading puts the whole
-/// STAT machine a factor of four early.
 mod fifo;
 #[cfg(test)]
 mod tests;
 
 /// Display framebuffer: one BGR555 pixel per screen dot, row-major.
-/// Written progressively, one scanline at a time, so mid-frame register
-/// changes only affect later lines (as on hardware).
+/// Written pixel by pixel as mode 3 runs, so a mid-frame register change only
+/// affects the pixels still to come (as on hardware).
 ///
 /// Two buffers, not one. The PPU renders into `back`; at each `VBlank` the
 /// two are swapped, which moves the just-completed frame into `front`.
 /// `back` is therefore always the buffer in progress and may be half of
 /// one frame and half of the next, while `front` is always a whole frame.
-/// Frontends must read {@link `Framebuffer::front`} — the live one is the
+/// Frontends must read [`Framebuffer::front`] — the live one is the
 /// buffer that produces tearing.
 #[derive(Default)]
 pub struct Framebuffer {
@@ -91,6 +81,12 @@ impl Framebuffer {
   }
 }
 
+/// One scanline in T-cycles at the master clock (4.194304 MHz): 114
+/// M-cycles x 4 T = 456 dots. The PPU's dot clock IS the master clock,
+/// so 1 T-cycle = 1 dot and no dot/T conversion belongs here (Pan Docs
+/// "Clock speeds"). Read the 456 as dots, not as 114 — the mode timings
+/// in `tick` are counted in dots, so an M-cycle reading puts the whole
+/// STAT machine a factor of four early.
 const CYCLES_PER_SCANLINE: u32 = 456;
 
 /// Total lines per frame: 144 visible + 10 VBL. LY runs 0-153 and wraps
@@ -100,10 +96,9 @@ const CYCLES_PER_SCANLINE: u32 = 456;
 const LINES_PER_FRAME: u8 = 154;
 
 /// DMG shades as BGR555 (white/light/dark/black). The framebuffer always
-/// holds BGR555, even in DMG mode, so CGB color later needs no rework.
-/// The four levels are the DMG LCD's own green shade ramp expressed in
-/// BGR555, not arbitrary greys: DMG has no palette RAM, so this array
-/// *is* the whole DMG palette implementation (Pan Docs "Palettes").
+/// holds BGR555, even in DMG mode. The levels are neutral greys: DMG has no
+/// palette RAM, so this array *is* the whole DMG palette (Pan Docs
+/// "Palettes").
 pub const DMG_GRAY: [u16; 4] = [0x7FFF, 0x56B5, 0x294A, 0x0000];
 
 #[allow(clippy::upper_case_acronyms)] // The name is the hardware's.
@@ -240,7 +235,7 @@ impl PPU {
   }
 
   /// Completed frames since power-on. Advancing by one means a whole new
-  /// frame is in {@link `PPU::completed_frame`}.
+  /// frame is in [`PPU::completed_frame`].
   pub fn vblanks(&self) -> u64 {
     self.vblanks
   }
@@ -585,9 +580,7 @@ impl PPU {
   /// Snapshot the PPU's timing and line-buffer state.
   ///
   /// Defined here so it can read the private fields; the framebuffer is
-  /// cloned into the snapshot as owned `Vec`s, because `Box<[u16]>` in a
-  /// snapshot would alias the live one and any later render would write
-  /// through it.
+  /// cloned into the snapshot.
   pub(crate) fn snapshot(&self) -> PpuSaveState {
     PpuSaveState {
       line: self.line,

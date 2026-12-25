@@ -76,9 +76,7 @@ the tests that pin it.
   page's bit 4, VRAM-source reads clearing OAM) is only partly ported.
 - **HDMA:** interactions with HALT, speed switches and LCD on/off are
   incomplete (Gambatte `dma/hdma_late_*`).
-- **APU:** the frame sequencer runs free rather than from DIV bit 4 (bit 5
-  in double speed), so DIV writes and speed switches do not shift it; trigger
-  timing on a running channel is not exact.
-- **CGB object priority** is always by OAM index; OPRI (`$FF6C`) is not
-  implemented.
+- **APU:** trigger timing on a running channel is not exact.
+- **CGB object priority** is always by OAM index; OPRI (`$FF6C`) reads
+  back but has no effect.
 - **Other models:** DMG0, MGB, SGB and AGB differences are not modelled.

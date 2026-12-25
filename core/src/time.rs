@@ -52,8 +52,8 @@ impl Speed {
   /// so DIV and TAC) and serial take a `cpu_scaled` count,
   /// while the PPU, APU and HDMA stay on the master clock and take
   /// plain [`TCycles`] (Pan Docs "Clock speeds"). That split is why
-  /// `engine/tick.rs` calls `timer.tick(t.cpu_scaled(speed), mem)` while
-  /// `apu.tick(t)` and `ppu.tick(t)` one line away do not.
+  /// `Bus::tick_devices` gives the timer and serial `t.cpu_scaled(speed)`,
+  /// and the APU and PPU plain `t`.
   ///
   /// In double speed DIV therefore runs at 32768 Hz rather than 16384,
   /// and TAC 00 at 8192 Hz rather than 4096 (Pan Docs $FF04, the

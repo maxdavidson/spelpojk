@@ -5,12 +5,14 @@
 //!   ROM header and throws an `EngineError` (an `Error` with a stable `code`,
 //!   see `error.rs`) instead of panicking. A panic that does happen is logged
 //!   to `console.error` (see [`start`]).
-//! - Video is BGR555 words. [`Engine::copy_completed_frame_bgr555`] copies the
-//!   frame into a `Uint16Array`; wasm-bindgen copies that array into wasm
-//!   memory and back on each call.
-//! - Audio is 44.1 kHz stereo `i16` (L,R interleaved). Drain it once per
-//!   emulated frame with [`Engine::audio_frames_available`],
-//!   [`Engine::copy_audio_stereo`] and [`Engine::consume_audio`].
+//! - Video is BGR555 words. [`Engine::completed_frame_ptr`] gives the frame's
+//!   place in wasm memory, to read without a copy;
+//!   [`Engine::copy_completed_frame_bgr555`] copies it into a `Uint16Array`.
+//! - Audio is stereo `i16` (L,R interleaved), at the rate
+//!   [`Engine::set_output_rate`] sets (44.1 kHz by default). Read
+//!   [`Engine::audio_frames_available`] frames at [`Engine::audio_ptr`], or copy
+//!   them with [`Engine::copy_audio_stereo`], and release them with
+//!   [`Engine::consume_audio`].
 //! - Time: the MBC3 real-time clock reads the browser's own wall clock via
 //!   `Date::now()` (see `JsClock`), so RTC games keep real time with no
 //!   frontend involvement.

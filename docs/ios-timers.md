@@ -33,7 +33,7 @@ because they change with each build; the decisions and the open questions are.
   and unlocked-rAF settings.
 - Debug view: pacing, rate control, video delay (one extra frame of picture
   delay, to compare with the sound), and the lab.
-- Tools: `web/public/cadence.html` flips the screen on a known schedule, and
+- Tools: `web/research/cadence.html` flips the screen on a known schedule, and
   `web/scripts/screen-holds.mjs` measures the holds in a screen recording
   (`--levels` for black-and-white flips).
 

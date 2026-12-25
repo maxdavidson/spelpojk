@@ -32,9 +32,9 @@ loop over instructions (Engine::tick_cycles):
   run_instruction:
     if a VRAM DMA holds the CPU: tick the devices for those M-cycles, return
     loop over M-cycles:
-      cpu.step_mcycle(bus)        # the CPU's bus access for this M-cycle
-      apu.tick(t)                 # master clocks
+      cpu.step_with(bus, ..)      # the CPU's bus access for this M-cycle
       timer.tick(t_cpu)           # CPU clocks
+      apu.tick(t, div_bit)        # master clocks; DIV's bit clocks the sequencer
       serial.tick(t_cpu, counter) # clocked from the timer's counter
       ppu.tick(t)                 # dot by dot
       oam_dma_tick()              # one byte per M-cycle
@@ -73,7 +73,9 @@ flag effects are applied by `commit`, which makes no bus access.
   pending, HALT triggers the halt bug (the next byte is read twice).
 - **STOP:** resets DIV and performs an armed CGB speed switch. After a
   switch the CPU halts for about 0x20008 T-cycles unless an interrupt
-  arrives. A held button exits STOP at once.
+  arrives. Without a switch it idles until a button line goes low; the
+  devices keep running meanwhile, which hardware's do not. A held button
+  exits STOP at once.
 - **Undefined opcodes** hang the CPU; nothing wakes it.
 - The legacy executor (`cpu/exec.rs`, `cpu/flow.rs`) is compiled for tests
   only. `cpu/step_tests.rs` uses it as an oracle: every opcode, at random
@@ -223,13 +225,13 @@ phase when SC was written.
 power, the frame sequencer (length counters at 256 Hz, sweep at 128 Hz,
 envelopes at 64 Hz), the two square channels, the wave channel and the
 noise LFSR. Channel outputs are mixed through NR50 and NR51 into stereo
-and resampled to 44.1 kHz `i16`.
+and resampled to `i16` at the rate the host sets (44.1 kHz by default).
 
 Hardware details that are modelled: DMG length counters running while the
 APU is off, the trigger and length quirks, wave RAM access while
 the channel plays, and the square duty position surviving a trigger. The
-frame sequencer is free-running rather than clocked from DIV (a known gap,
-see [`accuracy.md`](accuracy.md)).
+frame sequencer steps on the falling edge of DIV bit 4 (bit 5 in double
+speed), so a DIV write can step it early.
 
 ## 8. Cartridges
 
