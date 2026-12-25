@@ -2,8 +2,9 @@
  * Draws the logo and writes every file made from it: the tab icon, the home-screen
  * icons and the library's wordmark. Run `npm run logo` after changing it.
  *
- * "Spelpojk" is Swedish for "game boy", so the mark is a boy: a fringe of hair,
- * and a D-pad and an A button for eyes. It is drawn on a 32 by 32 grid, so 512
+ * "Spelpojk" is Swedish for "game boy", so the mark is a smiling face with a
+ * D-pad and an A button for eyes. It has no hair on purpose: a dark
+ * fringe makes it look like a real person, and not a nice one. It is drawn on a 32 by 32 grid, so 512
  * and 192 pixels are whole multiples and every pixel stays square. The face is
  * inside the middle circle that Android keeps of a maskable icon.
  */
@@ -12,7 +13,7 @@ import { deflateSync } from "node:zlib";
 
 const SKIN = "#7cc4ff";
 const INK = "#04121f";
-const BUTTON = "#ff5470";
+const BUTTON = "#ffd23f";
 const TEXT = "#e6e9ee";
 
 const GRID = 32;
@@ -21,25 +22,21 @@ const out = (path) => new URL(`../public/${path}`, import.meta.url);
 /** The mark, as [color, x, y, width, height], painted in order. */
 const mark = [
   [SKIN, 0, 0, 32, 32],
-  // The hair: a fringe swept to the right, longer at the sides.
-  [INK, 0, 0, 32, 6],
-  [INK, 0, 6, 4, 6],
-  [INK, 4, 6, 4, 3],
-  [INK, 8, 6, 5, 1],
-  [INK, 13, 6, 5, 2],
-  [INK, 18, 6, 5, 3],
-  [INK, 23, 6, 5, 4],
-  [INK, 28, 6, 4, 6],
   // The left eye: the D-pad.
-  [INK, 9, 12, 3, 9],
-  [INK, 6, 15, 9, 3],
-  // The right eye: the A button.
-  [BUTTON, 19, 13, 5, 7],
-  [BUTTON, 18, 14, 7, 5],
+  [INK, 8, 8, 3, 9],
+  [INK, 5, 11, 9, 3],
+  // The right eye: the A button, lit.
+  [INK, 20, 8, 5, 9],
+  [INK, 19, 9, 7, 7],
+  [INK, 18, 10, 9, 5],
+  [BUTTON, 21, 10, 3, 5],
+  [BUTTON, 20, 11, 5, 3],
   // The smile.
-  [INK, 11, 23, 2, 2],
-  [INK, 13, 25, 6, 2],
-  [INK, 19, 23, 2, 2],
+  [INK, 8, 20, 2, 2],
+  [INK, 10, 22, 2, 2],
+  [INK, 12, 24, 8, 2],
+  [INK, 20, 22, 2, 2],
+  [INK, 22, 20, 2, 2],
 ];
 
 /** The letters of the wordmark. `o` is a pixel in the button's color. */
