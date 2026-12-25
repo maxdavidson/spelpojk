@@ -1,5 +1,5 @@
 use super::*;
-use crate::bus::Bus;
+use crate::bus::{Bus, Devices};
 use crate::cartridge::Cartridge;
 use crate::engine::SaveStateError;
 use crate::joypad::Joypad;
@@ -20,18 +20,8 @@ fn test_cartridge() -> Cartridge {
   Cartridge::new(static_rom).expect("valid test ROM")
 }
 
-/// Owned devices for a bus-level test.
-struct Harness {
-  cartridge: Cartridge,
-  apu: APU,
-  timer: Timer,
-  serial: Serial,
-  joypad: Joypad,
-  mem: Memory,
-}
-
-fn harness() -> Harness {
-  Harness {
+fn harness() -> Devices {
+  Devices {
     cartridge: test_cartridge(),
     apu: APU::new(SystemMode::Dmg),
     timer: Timer::new_in_mode(SystemMode::Dmg),
@@ -41,8 +31,8 @@ fn harness() -> Harness {
   }
 }
 
-fn cgb_harness() -> Harness {
-  Harness {
+fn cgb_harness() -> Devices {
+  Devices {
     cartridge: test_cartridge(),
     apu: APU::new(SystemMode::Cgb),
     timer: Timer::new_in_mode(SystemMode::Cgb),
@@ -63,19 +53,6 @@ impl DivClock {
   fn tick(&mut self, apu: &mut APU, cycles: u32) {
     self.0 += cycles;
     apu.tick(TCycles(cycles), self.0 & (1 << 12) != 0);
-  }
-}
-
-impl Harness {
-  fn bus(&mut self) -> Bus<'_> {
-    Bus::new(
-      &mut self.joypad,
-      &mut self.apu,
-      &mut self.timer,
-      &mut self.serial,
-      &mut self.cartridge,
-      &mut self.mem,
-    )
   }
 }
 
@@ -154,20 +131,8 @@ fn reg_index_is_const() {
 /// written value `ORed` with its fixed mask.
 #[test]
 fn apu_register_readback_masks() {
-  let mut cartridge = test_cartridge();
-  let mut apu = APU::new(SystemMode::Dmg);
-  let mut timer = Timer::new_in_mode(SystemMode::Dmg);
-  let mut serial = Serial::new_in_mode(crate::SystemMode::Dmg);
-  let mut joypad = Joypad::new();
-  let mut mem = Memory::new();
-  let mut bus = Bus::new(
-    &mut joypad,
-    &mut apu,
-    &mut timer,
-    &mut serial,
-    &mut cartridge,
-    &mut mem,
-  );
+  let mut h = harness();
+  let mut bus = h.bus();
   // shell init: sound off then on
   bus.write(0xFF26, 0);
   bus.write(0xFF26, 0x80);
@@ -562,7 +527,7 @@ fn audio_off_makes_no_samples_and_on_again_does() {
 
 /// Runs the bus until the timer counter reaches `until`. The counter starts
 /// on a whole-M-cycle grid, so it lands on `until` exactly.
-fn run_until_counter(h: &mut Harness, ppu: &mut PPU, until: u16) {
+fn run_until_counter(h: &mut Devices, ppu: &mut PPU, until: u16) {
   while h.timer.counter() < until {
     h.bus().tick_devices(ppu);
   }

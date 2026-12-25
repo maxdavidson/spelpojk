@@ -5,6 +5,7 @@ use crate::test_support::fix_header_checksum;
 mod stop_speed {
   use super::*;
   use crate::apu::APU;
+  use crate::bus::Devices;
   use crate::cartridge::Cartridge;
   use crate::joypad::Joypad;
   use crate::memory::Memory;
@@ -21,19 +22,18 @@ mod stop_speed {
     fix_header_checksum(&mut rom);
     let static_rom: &'static [u8] = Box::leak(rom.into_boxed_slice());
 
-    let mem = Box::leak(Box::new(Memory::new_in_mode(SystemMode::Cgb)));
+    let mut mem = Memory::new_in_mode(SystemMode::Cgb);
     mem.write(0xC000, 0x10); // STOP
     mem.write(0xC001, 0x00); // its operand byte
-    Bus::new(
-      Box::leak(Box::new(Joypad::new())),
-      Box::leak(Box::new(APU::new(SystemMode::Cgb))),
-      Box::leak(Box::new(Timer::new_in_mode(SystemMode::Cgb))),
-      Box::leak(Box::new(Serial::new_in_mode(crate::SystemMode::Dmg))),
-      Box::leak(Box::new(
-        Cartridge::new(static_rom).expect("valid test ROM"),
-      )),
+    let devices = Devices {
+      joypad: Joypad::new(),
+      apu: APU::new(SystemMode::Cgb),
+      timer: Timer::new_in_mode(SystemMode::Cgb),
+      serial: Serial::new_in_mode(SystemMode::Dmg),
+      cartridge: Cartridge::new(static_rom).expect("valid test ROM"),
       mem,
-    )
+    };
+    Box::leak(Box::new(devices)).bus()
   }
 
   fn cgb_cpu() -> CPU {
@@ -130,6 +130,7 @@ mod post_boot {
 mod halt_bug {
   use super::*;
   use crate::apu::APU;
+  use crate::bus::Devices;
   use crate::cartridge::Cartridge;
   use crate::joypad::Joypad;
   use crate::memory::Memory;
@@ -146,11 +147,6 @@ mod halt_bug {
   fn run_step(code: &[u8], bugged: bool) -> (CPU, Vec<u16>) {
     let mut rom = vec![0u8; 32 * 1024];
     fix_header_checksum(&mut rom);
-    let mut cartridge = Cartridge::new(rom).expect("valid test ROM");
-    let mut joypad = Joypad::new();
-    let mut apu = APU::new(SystemMode::Dmg);
-    let mut timer = Timer::new_in_mode(SystemMode::Dmg);
-    let mut serial = Serial::new_in_mode(crate::SystemMode::Dmg);
     let mut mem = Memory::new_in_mode(SystemMode::Dmg);
     for (i, byte) in code.iter().enumerate() {
       mem.write(0xC000 + i as u16, *byte);
@@ -162,15 +158,15 @@ mod halt_bug {
     cpu.halt_bug = bugged;
 
     let log = RefCell::new(Vec::new());
-    let mut bus = Bus::new(
-      &mut joypad,
-      &mut apu,
-      &mut timer,
-      &mut serial,
-      &mut cartridge,
-      &mut mem,
-    )
-    .logging(&log);
+    let mut devices = Devices {
+      joypad: Joypad::new(),
+      apu: APU::new(SystemMode::Dmg),
+      timer: Timer::new_in_mode(SystemMode::Dmg),
+      serial: Serial::new_in_mode(SystemMode::Dmg),
+      cartridge: Cartridge::new(rom).expect("valid test ROM"),
+      mem,
+    };
+    let mut bus = devices.bus().logging(&log);
     cpu.tick(&mut bus);
     (cpu, log.into_inner().into_iter().map(|a| a.addr).collect())
   }
@@ -220,6 +216,7 @@ mod halt_bug {
 mod stop_idle {
   use super::*;
   use crate::apu::APU;
+  use crate::bus::Devices;
   use crate::cartridge::Cartridge;
   use crate::interrupts::Interrupts;
   use crate::joypad::{Button, Joypad};
@@ -234,12 +231,7 @@ mod stop_idle {
   /// A DMG machine with `code` at $C000, where the CPU starts.
   struct Machine {
     cpu: CPU,
-    joypad: Joypad,
-    apu: APU,
-    timer: Timer,
-    serial: Serial,
-    cartridge: Cartridge,
-    mem: Memory,
+    dev: Devices,
   }
 
   impl Machine {
@@ -254,12 +246,14 @@ mod stop_idle {
       cpu.pc = 0xC000;
       Self {
         cpu,
-        joypad: Joypad::new(),
-        apu: APU::new(SystemMode::Dmg),
-        timer: Timer::new_in_mode(SystemMode::Dmg),
-        serial: Serial::new_in_mode(SystemMode::Dmg),
-        cartridge: Cartridge::new(rom).expect("valid test ROM"),
-        mem,
+        dev: Devices {
+          joypad: Joypad::new(),
+          apu: APU::new(SystemMode::Dmg),
+          timer: Timer::new_in_mode(SystemMode::Dmg),
+          serial: Serial::new_in_mode(SystemMode::Dmg),
+          cartridge: Cartridge::new(rom).expect("valid test ROM"),
+          mem,
+        },
       }
     }
 
@@ -267,23 +261,18 @@ mod stop_idle {
     /// instruction each, or one idle M-cycle while the CPU is stopped.
     fn steps(&mut self, n: usize) {
       for _ in 0..n {
-        let mut bus = Bus::new(
-          &mut self.joypad,
-          &mut self.apu,
-          &mut self.timer,
-          &mut self.serial,
-          &mut self.cartridge,
-          &mut self.mem,
-        );
-        self.cpu.step(&mut bus);
+        self.cpu.step(&mut self.dev.bus());
       }
     }
 
     /// Select the button group and press or release `button`.
     fn set_button(&mut self, button: Button, pressed: bool) {
       // Bit 5 low selects the buttons, bit 4 high leaves the d-pad out.
-      self.joypad.write(0x10, &mut self.mem);
-      self.joypad.set_pressed(button, pressed, &mut self.mem);
+      self.dev.joypad.write(0x10, &mut self.dev.mem);
+      self
+        .dev
+        .joypad
+        .set_pressed(button, pressed, &mut self.dev.mem);
     }
   }
 
@@ -324,10 +313,10 @@ mod stop_idle {
   fn stop_idle_ignores_other_interrupts() {
     let mut m = Machine::new(&PROGRAM);
     // The boot state leaves VBlank pending, which would stop STOP at once.
-    m.mem.acknowledge_interrupt(0x1F);
-    m.mem.write(0xFFFF, 0x1F);
+    m.dev.mem.acknowledge_interrupt(0x1F);
+    m.dev.mem.write(0xFFFF, 0x1F);
     m.steps(1);
-    m.mem.request_interrupt(Interrupts::TIMER);
+    m.dev.mem.request_interrupt(Interrupts::TIMER);
     m.steps(100);
     assert_eq!(m.cpu.b, 0);
   }

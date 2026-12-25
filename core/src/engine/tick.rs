@@ -4,33 +4,26 @@ use super::*;
 /// the CPU reads and writes the devices in the M-cycle they are at, not at the
 /// end of the instruction. Returns the instruction's M-cycles and its
 /// master-clock T-cycles. The HDMA drain stays at the instruction end.
-#[allow(clippy::too_many_arguments)]
 fn run_instruction(
   cpu: &mut CPU,
-  joypad: &mut Joypad,
-  apu: &mut APU,
-  timer: &mut Timer,
-  serial: &mut Serial,
-  cartridge: &mut Cartridge,
-  mem: &mut Memory,
   ppu: &mut PPU,
+  dev: &mut Devices,
 ) -> (u32, u32) {
   let mut m_total = 0;
   let mut t_total = 0;
   // A GDMA or HDMA block holds the CPU while the devices run on (Pan Docs
   // "VRAM DMA": 8 M-cycles a block, 16 in double speed).
-  let stall = mem.take_dma_stall();
+  let stall = dev.mem.take_dma_stall();
   for _ in 0..stall {
     // The same M-cycle the CPU's own ticks run, so every device sees the
     // same counter whichever path ran the cycle.
-    t_total +=
-      Bus::new(joypad, apu, timer, serial, cartridge, mem).tick_devices(ppu);
+    t_total += dev.bus().tick_devices(ppu);
     m_total += 1;
   }
   if stall > 0 {
     return (m_total, t_total);
   }
-  let mut bus = Bus::new(joypad, apu, timer, serial, cartridge, mem);
+  let mut bus = dev.bus();
   cpu.step_with(&mut bus, |bus| {
     t_total += bus.tick_devices(ppu);
     m_total += 1;
@@ -39,6 +32,17 @@ fn run_instruction(
 }
 
 impl Engine {
+  /// Run one instruction, or a pending DMA stall, and then the `HBlank` DMA
+  /// block it left due. Returns its M-cycles and its master-clock T-cycles.
+  ///
+  /// The engine drains the block, not the PPU, so its source may be ROM or
+  /// SRAM, which only the bus reaches.
+  fn step(&mut self) -> (u32, u32) {
+    let ran = run_instruction(&mut self.cpu, &mut self.ppu, &mut self.dev);
+    drain_hdma_block(&mut self.dev);
+    ran
+  }
+
   /// Advance emulation by at least `cycles_to_run` T-cycles, and return how
   /// many actually ran.
   ///
@@ -46,28 +50,9 @@ impl Engine {
   /// end, so the count can overshoot. No CPU stall is left pending between
   /// calls: a save state has no field for one.
   pub fn tick_cycles(&mut self, cycles_to_run: u64) -> u64 {
-    let Self {
-      cpu,
-      ppu,
-      joypad,
-      apu,
-      timer,
-      serial,
-      cartridge,
-      mem,
-      ..
-    } = self;
-
     let mut cycles_advanced = 0;
-
-    while cycles_advanced < cycles_to_run || mem.dma_stall_pending() {
-      let (_, t) =
-        run_instruction(cpu, joypad, apu, timer, serial, cartridge, mem, ppu);
-      // HDMA HBlank pacing: drain one sixteen-byte block the PPU entered.
-      // The engine does it, not the PPU, so the source may be ROM/SRAM
-      // (the bus, which the PPU lacks). One block per detected HBlank.
-      drain_hdma_block(joypad, apu, timer, serial, cartridge, mem);
-
+    while cycles_advanced < cycles_to_run || self.dev.mem.dma_stall_pending() {
+      let (_, t) = self.step();
       cycles_advanced += u64::from(t);
     }
 
@@ -90,17 +75,7 @@ impl Engine {
     // without matching the just-executed instruction's natural fallthrough
     // means an interrupt was serviced.
     const VECTORS: [u16; 5] = [0x0040, 0x0048, 0x0050, 0x0058, 0x0060];
-    let Self {
-      cpu,
-      ppu,
-      joypad,
-      apu,
-      timer,
-      serial,
-      cartridge,
-      mem,
-      ..
-    } = self;
+    let Self { cpu, ppu, dev, .. } = self;
 
     let mut out = String::new();
 
@@ -110,26 +85,21 @@ impl Engine {
     for _ in 0..count {
       // A pending DMA stall runs no instruction: burn it first so the line
       // below is the instruction that follows.
-      if mem.dma_stall_pending() {
-        run_instruction(cpu, joypad, apu, timer, serial, cartridge, mem, ppu);
+      if dev.mem.dma_stall_pending() {
+        run_instruction(cpu, ppu, dev);
       }
       let pc_start = cpu.regs().pc();
 
       // Decode the instruction we are about to run so we can label it.
       // Read the opcode and operands through a read-only bus borrow, then
       // drop it before the mutable tick below.
-      let op =
-        Bus::new(joypad, apu, timer, serial, cartridge, mem).read(pc_start);
-      let o1 = Bus::new(joypad, apu, timer, serial, cartridge, mem)
-        .read(pc_start.wrapping_add(1));
-      let o2 = Bus::new(joypad, apu, timer, serial, cartridge, mem)
-        .read(pc_start.wrapping_add(2));
+      let op = dev.bus().read(pc_start);
+      let o1 = dev.bus().read(pc_start.wrapping_add(1));
+      let o2 = dev.bus().read(pc_start.wrapping_add(2));
       let instr = crate::instr::Instruction::decode(op, [o1, o2]);
 
-      let iflag =
-        Bus::new(joypad, apu, timer, serial, cartridge, mem).read(0xFF0F);
-      let ie =
-        Bus::new(joypad, apu, timer, serial, cartridge, mem).read(0xFFFF);
+      let iflag = dev.bus().read(0xFF0F);
+      let ie = dev.bus().read(0xFFFF);
       let pending = iflag & ie & 0x1F;
 
       // HALT stall: with no pending interrupt the CPU burns one M-cycle per
@@ -144,8 +114,7 @@ impl Engine {
       }
 
       let ime_before = cpu.regs().ime();
-      let (m, _) =
-        run_instruction(cpu, joypad, apu, timer, serial, cartridge, mem, ppu);
+      let (m, _) = run_instruction(cpu, ppu, dev);
 
       let after = cpu.regs();
       let pc_end = after.pc();
@@ -221,33 +190,18 @@ impl Engine {
   /// its end first. That is much shorter than a frame, so the frame that was
   /// waited for is still the completed one.
   pub fn tick_to_vblank(&mut self, max_cycles: u64) -> u64 {
-    let Self {
-      cpu,
-      ppu,
-      joypad,
-      apu,
-      timer,
-      serial,
-      cartridge,
-      mem,
-      ..
-    } = self;
-
     // One past the current count: the *next* boundary. Starting a tick while
     // already inside VBlank therefore waits for the following frame rather
     // than returning immediately with a half-drawn one.
-    let target = ppu.vblanks().wrapping_add(1);
+    let target = self.ppu.vblanks().wrapping_add(1);
     let mut run = 0u64;
-    while mem.dma_stall_pending()
-      || (run < max_cycles && ppu.vblanks() != target)
+    while self.dev.mem.dma_stall_pending()
+      || (run < max_cycles && self.ppu.vblanks() != target)
     {
-      let (_, t) =
-        run_instruction(cpu, joypad, apu, timer, serial, cartridge, mem, ppu);
+      let (_, t) = self.step();
       // Every CPU step costs at least one M-cycle, so `run` always grows and
       // the `max_cycles` bound terminates the loop, LCD on or off.
       debug_assert!(t > 0, "a CPU step must advance time");
-
-      drain_hdma_block(joypad, apu, timer, serial, cartridge, mem);
 
       run += u64::from(t);
     }
@@ -260,30 +214,22 @@ impl Engine {
 /// cannot reach. Advancing by one block per drain lets a multi-block run copy
 /// contiguous regions rather than overwriting the same sixteen bytes. Overflow
 /// past VRAM stops the transfer early (Pan Docs).
-fn drain_hdma_block(
-  joypad: &mut Joypad,
-  apu: &mut APU,
-  timer: &mut Timer,
-  serial: &mut Serial,
-  cartridge: &mut Cartridge,
-  mem: &mut Memory,
-) {
-  if !mem.hdma_hblank_pending() {
+fn drain_hdma_block(dev: &mut Devices) {
+  if !dev.mem.hdma_hblank_pending() {
     return;
   }
-  mem.clear_hdma_hblank_pending();
-  let (src, dst) = mem.hdma_block();
+  dev.mem.clear_hdma_hblank_pending();
+  let (src, dst) = dev.mem.hdma_block();
   if dst.wrapping_add(16) > 0xA000 {
-    mem.finish_gdma(0);
+    dev.mem.finish_gdma(0);
     return;
   }
   for j in 0..16u16 {
-    let byte = Bus::new(joypad, apu, timer, serial, cartridge, mem)
-      .read(src.wrapping_add(j));
-    mem.write(dst.wrapping_add(j), byte);
+    let byte = dev.bus().read(src.wrapping_add(j));
+    dev.mem.write(dst.wrapping_add(j), byte);
   }
-  mem.add_dma_stall(1);
-  mem.advance_hdma_block();
+  dev.mem.add_dma_stall(1);
+  dev.mem.advance_hdma_block();
 }
 
 #[cfg(test)]
@@ -310,13 +256,16 @@ mod tests {
   fn sb_after_two_m_cycles(counter: u16, stall: bool) -> u8 {
     let mut emu =
       Engine::new_in_mode(rom(), SystemMode::Cgb).expect("valid ROM");
-    emu.timer.tick(TCycles(u32::from(counter)), &mut emu.mem);
-    emu.serial.write(0xFF02, 0x81, &mut emu.mem);
+    emu
+      .dev
+      .timer
+      .tick(TCycles(u32::from(counter)), &mut emu.dev.mem);
+    emu.dev.serial.write(0xFF02, 0x81, &mut emu.dev.mem);
     if stall {
-      emu.mem.add_dma_stall(0);
+      emu.dev.mem.add_dma_stall(0);
     }
     emu.tick_cycles(8);
-    emu.serial.read(0xFF01)
+    emu.dev.serial.read(0xFF01)
   }
 
   /// The stall path and the CPU path must hand serial the same counter. Serial

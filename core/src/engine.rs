@@ -14,7 +14,7 @@ use crate::serial::SerialSaveState;
 use crate::timer::TimerSaveState;
 
 use crate::apu::APU;
-use crate::bus::Bus;
+use crate::bus::Devices;
 use crate::cartridge::Cartridge;
 use crate::cartridge::CartridgeHeader;
 use crate::cartridge::{
@@ -48,12 +48,7 @@ pub enum EngineError {
 pub struct Engine {
   cpu: CPU,
   ppu: PPU,
-  joypad: Joypad,
-  apu: APU,
-  timer: Timer,
-  serial: Serial,
-  cartridge: Cartridge,
-  mem: Memory,
+  dev: Devices,
   mode: SystemMode,
 }
 
@@ -105,12 +100,14 @@ impl Engine {
     Self {
       cpu: CPU::new_in_mode(mode),
       ppu: PPU::new(),
-      joypad: Joypad::new(),
-      apu: APU::post_boot(mode),
-      timer: Timer::new_in_mode(mode),
-      serial: Serial::new_in_mode(mode),
-      cartridge,
-      mem,
+      dev: Devices {
+        joypad: Joypad::new(),
+        apu: APU::post_boot(mode),
+        timer: Timer::new_in_mode(mode),
+        serial: Serial::new_in_mode(mode),
+        cartridge,
+        mem,
+      },
       mode,
     }
   }
@@ -133,13 +130,13 @@ impl Engine {
   ///
   /// Returns [`HeaderError`] when the header does not parse.
   pub fn header(&self) -> Result<CartridgeHeader<'_>, HeaderError> {
-    self.cartridge.header()
+    self.dev.cartridge.header()
   }
 
   /// Install the wall clock driving MBC3's RTC (hosts with their own
   /// time source; a no-op for mappers without an RTC).
   pub fn set_clock(&mut self, clock: Box<dyn RealTimeClock>) {
-    self.cartridge.set_clock(clock);
+    self.dev.cartridge.set_clock(clock);
   }
 
   /// Tell the resampler the clock the host runs the core at, in T-cycles per
@@ -147,24 +144,24 @@ impl Engine {
   /// host can speed the game up or slow it down a little without the audio
   /// buffer filling or draining.
   pub fn set_audio_clock(&mut self, hz: u32) {
-    self.apu.set_clock_hz(hz);
+    self.dev.apu.set_clock_hz(hz);
   }
 
   /// Set the output sample rate, in Hz: the rate the host's audio device runs
   /// at. Samples come out at this rate per second of the host's time.
   pub fn set_output_rate(&mut self, hz: u32) {
-    self.apu.set_rate_hz(hz);
+    self.dev.apu.set_rate_hz(hz);
   }
 
   /// Turn the audio on or off. Off, the core runs the same instructions and
   /// timers but makes no samples, which is faster.
   pub fn set_audio_enabled(&mut self, on: bool) {
-    self.apu.set_audio_enabled(on);
+    self.dev.apu.set_audio_enabled(on);
   }
 
   pub fn take_serial(&mut self) -> Box<[u8]> {
     let mut out = Vec::new();
-    self.serial.take_output_into(&mut out);
+    self.dev.serial.take_output_into(&mut out);
     out.into()
   }
 
@@ -172,7 +169,7 @@ impl Engine {
   /// accumulated since the last call. Frontends call this once per frame
   /// (~735 frames).
   pub fn take_audio(&mut self) -> Box<[i16]> {
-    self.apu.take_samples().into()
+    self.dev.apu.take_samples().into()
   }
 
   /// Borrow pending stereo audio (L,R interleaved) without draining.
@@ -180,18 +177,18 @@ impl Engine {
   /// [`Engine::consume_audio`]. Steady-state cost is one host copy and
   /// no core allocation (the APU buffer persists and is bounded).
   pub fn audio_buffer(&mut self) -> &[i16] {
-    self.apu.audio_buffer()
+    self.dev.apu.audio_buffer()
   }
 
   /// Pending stereo frames (pairs) in [`Engine::audio_buffer`].
   pub fn audio_frames_available(&mut self) -> usize {
-    self.apu.audio_buffer().len() / 2
+    self.dev.apu.audio_buffer().len() / 2
   }
 
   /// Drop the first `frames` pending stereo frames (saturates).
   /// Pairs with [`Engine::audio_buffer`].
   pub fn consume_audio(&mut self, frames: usize) {
-    self.apu.consume_samples(frames);
+    self.dev.apu.consume_samples(frames);
   }
 
   /// The buffer the PPU is still drawing into, as BGR555 words. Mid-frame it
@@ -223,20 +220,23 @@ impl Engine {
 
   /// Host input: press or release a joypad button.
   pub fn set_button_pressed(&mut self, button: Button, pressed: bool) {
-    self.joypad.set_pressed(button, pressed, &mut self.mem);
+    self
+      .dev
+      .joypad
+      .set_pressed(button, pressed, &mut self.dev.mem);
   }
 
   /// Host input: the whole held set at once, with each held button's
   /// [`Button::bit`] set. Replaces every button's state.
   pub fn set_button_mask(&mut self, held: u8) {
-    self.joypad.set_mask(held, &mut self.mem);
+    self.dev.joypad.set_mask(held, &mut self.dev.mem);
   }
 
   /// Host write to any address: routed through the bus so device
   /// side effects (mapper regs, APU, timer, joypad select) apply,
   /// exactly as for CPU writes.
   pub fn write(&mut self, address: u16, value: u8) {
-    Bus::from(self).write(address, value);
+    self.dev.bus().write(address, value);
   }
 
   /// Cartridge RAM snapshot for hosts that persist it themselves
@@ -245,8 +245,8 @@ impl Engine {
   /// 48-byte RTC footer. Filesystem-free: the portable path every frontend uses.
   /// File-backed wrappers live in the play crate's `platform` module.
   pub fn save_battery_bytes(&self) -> Box<[u8]> {
-    if self.cartridge.has_battery() {
-      self.cartridge.battery_bytes().into()
+    if self.dev.cartridge.has_battery() {
+      self.dev.cartridge.battery_bytes().into()
     } else {
       Vec::new().into()
     }
@@ -255,8 +255,8 @@ impl Engine {
   /// Restore cartridge RAM from a snapshot. Short snapshots zero-pad
   /// the remainder; overlong ones truncate. No-op without a battery.
   pub fn load_battery_bytes(&mut self, data: &[u8]) {
-    if self.cartridge.has_battery() {
-      self.cartridge.load_ram(data);
+    if self.dev.cartridge.has_battery() {
+      self.dev.cartridge.load_ram(data);
     }
   }
 
@@ -265,13 +265,13 @@ impl Engine {
   /// flush. Counts writes to the cartridge RAM window and RAM restores, and
   /// can over-count. It wraps, so compare for inequality only.
   pub fn battery_writes(&self) -> u32 {
-    self.cartridge.battery_writes()
+    self.dev.cartridge.battery_writes()
   }
 
   /// Rumble motor state (MBC5 rumble carts only). Frontends poll
   /// this per frame and drive host haptics.
   pub fn rumble(&self) -> bool {
-    self.cartridge.rumble()
+    self.dev.cartridge.rumble()
   }
 
   /// Magic breakpoints hit so far. `ld b,b` is a no-op real code never
@@ -284,30 +284,12 @@ impl Engine {
 
   /// Live mapper bank selection for debuggers (see [`MapperState`]).
   pub fn debug_mapper(&self) -> MapperState {
-    self.cartridge.debug_state()
+    self.dev.cartridge.debug_state()
   }
 
   /// Read memory as a host or debugger sees it: the bus map, without the CPU's
   /// access locks (OAM DMA and the PPU's OAM and VRAM locks).
   pub fn read(&mut self, address: u16) -> u8 {
-    Bus::from(self).read_unlocked(address)
-  }
-}
-
-/// The CPU's view of the machine, over an engine's devices. The scheduler
-/// builds its bus from the fields instead, since it holds the CPU and PPU
-/// at the same time.
-impl<'a> From<&'a mut Engine> for Bus<'a> {
-  fn from(engine: &'a mut Engine) -> Self {
-    let Engine {
-      joypad,
-      apu,
-      timer,
-      serial,
-      cartridge,
-      mem,
-      ..
-    } = engine;
-    Bus::new(joypad, apu, timer, serial, cartridge, mem)
+    self.dev.bus().read_unlocked(address)
   }
 }

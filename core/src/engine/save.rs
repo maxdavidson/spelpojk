@@ -221,15 +221,15 @@ impl Engine {
     // which mapper implements it. Only the active one is Some, which is
     // what the restore below matches on.
     SaveState {
-      rom: self.cartridge.rom_identity(),
+      rom: self.dev.cartridge.rom_identity(),
       cpu: self.cpu.snapshot(),
       ppu: self.ppu.snapshot(),
-      timer: self.timer.snapshot(),
-      apu: self.apu.snapshot(),
-      serial: self.serial.snapshot(),
-      joypad: self.joypad.snapshot(),
-      memory: self.mem.snapshot(),
-      cartridge: self.cartridge.snapshot(),
+      timer: self.dev.timer.snapshot(),
+      apu: self.dev.apu.snapshot(),
+      serial: self.dev.serial.snapshot(),
+      joypad: self.dev.joypad.snapshot(),
+      memory: self.dev.mem.snapshot(),
+      cartridge: self.dev.cartridge.snapshot(),
       mode: self.mode,
     }
   }
@@ -255,7 +255,7 @@ impl Engine {
         expected: self.mode,
       });
     }
-    let expected = self.cartridge.rom_identity();
+    let expected = self.dev.cartridge.rom_identity();
     if state.rom != expected {
       return Err(SaveStateError::RomMismatch {
         found: state.rom,
@@ -263,18 +263,18 @@ impl Engine {
       });
     }
     self.ppu.check_snapshot(&state.ppu)?;
-    self.apu.check_snapshot(&state.apu)?;
-    self.mem.check_snapshot(&state.memory)?;
-    self.cartridge.check_snapshot(&state.cartridge)?;
+    self.dev.apu.check_snapshot(&state.apu)?;
+    self.dev.mem.check_snapshot(&state.memory)?;
+    self.dev.cartridge.check_snapshot(&state.cartridge)?;
 
     self.cpu.restore(&state.cpu);
     self.ppu.restore(&state.ppu);
-    self.timer.restore(&state.timer);
-    self.apu.restore(state.apu);
-    self.serial.restore(&state.serial);
-    self.joypad.restore(&state.joypad);
-    self.mem.restore(&state.memory);
-    self.cartridge.restore_snapshot(&state.cartridge);
+    self.dev.timer.restore(&state.timer);
+    self.dev.apu.restore(state.apu);
+    self.dev.serial.restore(&state.serial);
+    self.dev.joypad.restore(&state.joypad);
+    self.dev.mem.restore(&state.memory);
+    self.dev.cartridge.restore_snapshot(&state.cartridge);
     self.mode = state.mode;
     Ok(())
   }

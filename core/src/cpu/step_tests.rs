@@ -16,7 +16,7 @@
 
 use super::*;
 use crate::apu::APU;
-use crate::bus::Access;
+use crate::bus::{Access, Devices};
 use crate::cartridge::Cartridge;
 use crate::joypad::Joypad;
 use crate::memory::Memory;
@@ -117,15 +117,9 @@ fn random_case(rng: &mut Rng, code: [u8; 3]) -> Case {
   }
 }
 
-/// Every device behind the bus, owned, so one run can borrow them all.
 struct Machine {
   cpu: CPU,
-  cart: Cartridge,
-  joy: Joypad,
-  apu: APU,
-  timer: Timer,
-  serial: Serial,
-  mem: Memory,
+  dev: Devices,
 }
 
 fn machine(case: &Case) -> Machine {
@@ -152,12 +146,14 @@ fn machine(case: &Case) -> Machine {
   cpu.l = r[7];
   Machine {
     cpu,
-    cart: Cartridge::new(rom).expect("valid test ROM"),
-    joy: Joypad::new(),
-    apu: APU::new(SystemMode::Dmg),
-    timer: Timer::new_in_mode(SystemMode::Dmg),
-    serial: Serial::new_in_mode(SystemMode::Dmg),
-    mem,
+    dev: Devices {
+      joypad: Joypad::new(),
+      apu: APU::new(SystemMode::Dmg),
+      timer: Timer::new_in_mode(SystemMode::Dmg),
+      serial: Serial::new_in_mode(SystemMode::Dmg),
+      cartridge: Cartridge::new(rom).expect("valid test ROM"),
+      mem,
+    },
   }
 }
 
@@ -165,15 +161,7 @@ fn machine(case: &Case) -> Machine {
 /// which only RETI reaches here (IE is zero in every case).
 fn run_legacy(m: &mut Machine) -> (Vec<Access>, u32) {
   let log = RefCell::new(Vec::new());
-  let mut bus = Bus::new(
-    &mut m.joy,
-    &mut m.apu,
-    &mut m.timer,
-    &mut m.serial,
-    &mut m.cart,
-    &mut m.mem,
-  )
-  .logging(&log);
+  let mut bus = m.dev.bus().logging(&log);
   let cost = m.cpu.tick(&mut bus).0;
   let trace = log
     .into_inner()
@@ -185,15 +173,7 @@ fn run_legacy(m: &mut Machine) -> (Vec<Access>, u32) {
 
 fn run_step(m: &mut Machine) -> (Vec<Access>, u32) {
   let log = RefCell::new(Vec::new());
-  let mut bus = Bus::new(
-    &mut m.joy,
-    &mut m.apu,
-    &mut m.timer,
-    &mut m.serial,
-    &mut m.cart,
-    &mut m.mem,
-  )
-  .logging(&log);
+  let mut bus = m.dev.bus().logging(&log);
   let cost = m.cpu.step(&mut bus).0;
   (log.into_inner(), cost)
 }
@@ -280,7 +260,7 @@ fn check(kind: &str, op: u8, body: &str, rng: &mut Rng) {
   let step_positions: Vec<u32> = step_trace.iter().map(|a| a.m).collect();
   assert_eq!(step_positions, positions, "{what}: M-cycle positions");
   assert_same_state(&legacy.cpu, &stepped.cpu, &what);
-  assert!(same_wram(&legacy.mem, &stepped.mem), "{what}: WRAM");
+  assert!(same_wram(&legacy.dev.mem, &stepped.dev.mem), "{what}: WRAM");
 }
 
 #[test]

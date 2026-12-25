@@ -35,16 +35,34 @@ pub(crate) struct Access {
   pub(crate) value: u8,
 }
 
-/// Borrowed view of every addressable device, threaded through CPU
-/// execution. Built fresh for each phase from the engine's owned
-/// devices; never stored.
+/// Every device behind the bus: the machine, less the CPU and the PPU, which
+/// the scheduler borrows alongside them.
+pub(crate) struct Devices {
+  pub(crate) joypad: Joypad,
+  pub(crate) apu: APU,
+  pub(crate) timer: Timer,
+  pub(crate) serial: Serial,
+  pub(crate) cartridge: Cartridge,
+  pub(crate) mem: Memory,
+}
+
+impl Devices {
+  /// The bus over these devices.
+  pub(crate) fn bus(&mut self) -> Bus<'_> {
+    Bus {
+      dev: self,
+      #[cfg(test)]
+      log: None,
+      #[cfg(test)]
+      m_cycle: Cell::new(0),
+    }
+  }
+}
+
+/// The address map over the [`Devices`], threaded through CPU execution.
+/// Borrowed for each phase; never stored.
 pub(crate) struct Bus<'a> {
-  joypad: &'a mut Joypad,
-  apu: &'a mut APU,
-  timer: &'a mut Timer,
-  serial: &'a mut Serial,
-  cartridge: &'a mut Cartridge,
-  mem: &'a mut Memory,
+  dev: &'a mut Devices,
   /// Every access through the bus, when a test has asked for them.
   #[cfg(test)]
   log: Option<&'a RefCell<Vec<Access>>>,
@@ -53,33 +71,10 @@ pub(crate) struct Bus<'a> {
   m_cycle: Cell<u32>,
 }
 
+#[cfg(test)]
 impl<'a> Bus<'a> {
-  /// The bus over the devices a CPU step touches.
-  pub(crate) fn new(
-    joypad: &'a mut Joypad,
-    apu: &'a mut APU,
-    timer: &'a mut Timer,
-    serial: &'a mut Serial,
-    cartridge: &'a mut Cartridge,
-    mem: &'a mut Memory,
-  ) -> Self {
-    Self {
-      joypad,
-      apu,
-      timer,
-      serial,
-      cartridge,
-      mem,
-      #[cfg(test)]
-      log: None,
-      #[cfg(test)]
-      m_cycle: Cell::new(0),
-    }
-  }
-
   /// Record every access through the bus into `log`, so a test can check
   /// which bytes a CPU step touches, and in what order.
-  #[cfg(test)]
   pub(crate) fn logging(mut self, log: &'a RefCell<Vec<Access>>) -> Self {
     self.log = Some(log);
     self
@@ -90,13 +85,13 @@ impl Bus<'_> {
   /// The APU behind the bus, for unit tests that drive it directly.
   #[cfg(test)]
   pub(crate) fn apu(&mut self) -> &mut APU {
-    self.apu
+    &mut self.dev.apu
   }
 
   /// Memory behind the bus, for unit tests that poke it directly.
   #[cfg(test)]
   pub(crate) fn mem(&mut self) -> &mut Memory {
-    self.mem
+    &mut self.dev.mem
   }
 
   /// Name the M-cycle the next access belongs to. Only the tests record it.
@@ -113,26 +108,26 @@ impl Bus<'_> {
   /// executor uses it for the STOP and HALT checks; the legacy path reads the
   /// same two registers through the bus.
   pub(crate) fn irq_pending_untraced(&self) -> bool {
-    self.mem.interrupt_enable() & self.mem.interrupt_flags() & 0x1F != 0
+    self.dev.mem.interrupt_enable() & self.dev.mem.interrupt_flags() & 0x1F != 0
   }
 
   /// IE and IF, read without a bus access (the micro-op executor's samples).
   pub(crate) fn ie_untraced(&self) -> u8 {
-    self.mem.interrupt_enable()
+    self.dev.mem.interrupt_enable()
   }
 
   pub(crate) fn if_untraced(&self) -> u8 {
-    self.mem.interrupt_flags()
+    self.dev.mem.interrupt_flags()
   }
 
   /// Dispatch clears the IF bit of the interrupt it serves.
   pub(crate) fn acknowledge_interrupt(&mut self, bits: u8) {
-    self.mem.acknowledge_interrupt(bits);
+    self.dev.mem.acknowledge_interrupt(bits);
   }
 
   /// Whether a held button exits STOP at once (see `Joypad::exits_stop`).
   pub(crate) fn joypad_exits_stop(&self) -> bool {
-    self.joypad.exits_stop()
+    self.dev.joypad.exits_stop()
   }
 
   /// Append to the access log, if a test asked for one.
@@ -151,13 +146,13 @@ impl Bus<'_> {
   /// KEY1 speed switch, applied at STOP (see `Memory::perform_speed_switch`).
   /// Returns whether the speed changed.
   pub(crate) fn perform_speed_switch(&mut self) -> bool {
-    let before = self.mem.speed();
-    self.mem.perform_speed_switch() != before
+    let before = self.dev.mem.speed();
+    self.dev.mem.perform_speed_switch() != before
   }
 
   /// DIV reset, applied at STOP (see `Timer::reset_div`).
   pub(crate) fn reset_div(&mut self) {
-    self.timer.reset_div();
+    self.dev.timer.reset_div();
   }
 
   pub fn read(&self, address: u16) -> u8 {
@@ -172,12 +167,12 @@ impl Bus<'_> {
 
   /// The OAM bug's read-with-increment case (see `Memory::oam_bug_read_idu`).
   pub(crate) fn oam_bug_idu(&mut self) {
-    self.mem.oam_bug_read_idu();
+    self.dev.mem.oam_bug_read_idu();
   }
 
   /// The OAM bug for one CPU access (see `Memory::oam_bug_access`).
   pub(crate) fn oam_bug(&mut self, write: bool) {
-    self.mem.oam_bug_access(write);
+    self.dev.mem.oam_bug_access(write);
   }
 
   /// The bus map with no CPU access locks: what a host or debugger reads.
@@ -188,25 +183,25 @@ impl Bus<'_> {
   fn read_device(&self, address: u16) -> u8 {
     match address {
       // Cartridge ROM
-      0x0000..=0x7FFF => self.cartridge.read_rom(address),
+      0x0000..=0x7FFF => self.dev.cartridge.read_rom(address),
 
       // Cartridge RAM
-      0xA000..=0xBFFF => self.cartridge.read_ram(address),
+      0xA000..=0xBFFF => self.dev.cartridge.read_ram(address),
 
       // VRAM, WRAM and its echo
-      0x8000..=0x9FFF | 0xC000..=0xFDFF => self.mem.read_ram(address),
+      0x8000..=0x9FFF | 0xC000..=0xFDFF => self.dev.mem.read_ram(address),
 
       // Joypad (P1)
-      0xFF00 => self.joypad.read(address),
+      0xFF00 => self.dev.joypad.read(address),
 
       // Serial link (SB/SC)
-      0xFF01..=0xFF02 => self.serial.read(address),
+      0xFF01..=0xFF02 => self.dev.serial.read(address),
 
       // Timer (DIV/TIMA/TMA/TAC)
-      0xFF04..=0xFF07 => self.timer.read(address),
+      0xFF04..=0xFF07 => self.dev.timer.read(address),
 
       // APU registers and wave RAM
-      0xFF10..=0xFF3F => self.apu.read(address),
+      0xFF10..=0xFF3F => self.dev.apu.read(address),
 
       // HDMA source/destination: write-only, read $FF.
       0xFF51..=0xFF54 => 0xFF,
@@ -214,8 +209,8 @@ impl Bus<'_> {
       // HDMA length/mode/status: R/W; readback reports remaining length.
       // Unmapped on DMG (reads $FF).
       0xFF55 => {
-        if self.mem.hdma_enabled() {
-          self.mem.hdma_status()
+        if self.dev.mem.hdma_enabled() {
+          self.dev.mem.hdma_status()
         } else {
           0xFF
         }
@@ -229,15 +224,15 @@ impl Bus<'_> {
       // values there (PCM12 packs CH1 low-nibble / CH2 high-nibble,
       // PCM34 packs CH3 / CH4).
       0xFF76 | 0xFF77 => {
-        if self.mem.cgb() {
-          self.apu.pcm(address)
+        if self.dev.mem.cgb() {
+          self.dev.apu.pcm(address)
         } else {
           0xFF
         }
       }
 
       // Plain memory (RAM, misc I/O incl. IF/LY/STAT, HRAM, IE)
-      _ => self.mem.read_dyn(address),
+      _ => self.dev.mem.read_dyn(address),
     }
   }
 
@@ -249,53 +244,55 @@ impl Bus<'_> {
       // A write on the bus the DMA reads from puts its value on that bus,
       // and the DMA copies it instead (Gambatte oamdma busypush). Not on
       // CGB's WRAM bus.
-      if self.mem.oam_dma_reading().is_some()
+      if self.dev.mem.oam_dma_reading().is_some()
         && !(0xFE00..=0xFFFF).contains(&address)
         && self.ppu_lock(address, true).is_none()
         && self.same_bus_as_dma(address)
-        && !(self.mem.cgb() && (0xC000..=0xFDFF).contains(&address))
+        && !(self.dev.mem.cgb() && (0xC000..=0xFDFF).contains(&address))
       {
-        self.mem.set_oam_dma_bus(value);
+        self.dev.mem.set_oam_dma_bus(value);
       }
       return;
     }
     match address {
       // Cartridge ROM (mapper registers)
-      0x0000..=0x7FFF => self.cartridge.write_rom(address, value),
+      0x0000..=0x7FFF => self.dev.cartridge.write_rom(address, value),
 
       // Cartridge RAM
-      0xA000..=0xBFFF => self.cartridge.write_ram(address, value),
+      0xA000..=0xBFFF => self.dev.cartridge.write_ram(address, value),
 
       // Joypad (P1)
-      0xFF00 => self.joypad.write(value, self.mem),
+      0xFF00 => self.dev.joypad.write(value, &mut self.dev.mem),
 
       // Serial link (SB/SC)
-      0xFF01..=0xFF02 => self.serial.write(address, value, self.mem),
+      0xFF01..=0xFF02 => {
+        self.dev.serial.write(address, value, &mut self.dev.mem)
+      }
 
       // Timer (DIV/TIMA/TMA/TAC)
-      0xFF04..=0xFF07 => self.timer.write(address, value),
+      0xFF04..=0xFF07 => self.dev.timer.write(address, value),
 
       // APU registers and wave RAM
-      0xFF10..=0xFF3F => self.apu.write(address, value),
+      0xFF10..=0xFF3F => self.dev.apu.write(address, value),
 
       // LCDC: turning the LCD on can raise the LY=LYC interrupt at once.
       0xFF40 => self.lcdc_write(value),
 
       // DMG palettes: the LCD sees old OR new for a dot first (SameBoy
       // `GB_CONFLICT_PALETTE_DMG`).
-      0xFF47..=0xFF49 if !self.mem.cgb() => {
-        let old = self.mem.read(address);
-        self.mem.set_palette_glitch(address, old | value);
-        self.mem.write(address, value);
+      0xFF47..=0xFF49 if !self.dev.mem.cgb() => {
+        let old = self.dev.mem.read(address);
+        self.dev.mem.set_palette_glitch(address, old | value);
+        self.dev.mem.write(address, value);
       }
 
       // STAT: bits 2-0 are read-only. On DMG the write first sets every
       // interrupt source for a moment (see `PPU::tick`).
       0xFF41 => {
-        let old = self.mem.read(reg::STAT);
-        self.mem.write(reg::STAT, (value & 0x78) | (old & 0x07));
-        if !self.mem.cgb() {
-          self.mem.set_stat_write_glitch();
+        let old = self.dev.mem.read(reg::STAT);
+        self.dev.mem.write(reg::STAT, (value & 0x78) | (old & 0x07));
+        if !self.dev.mem.cgb() {
+          self.dev.mem.set_stat_write_glitch();
         }
       }
 
@@ -303,18 +300,18 @@ impl Bus<'_> {
       0xFF46 => self.oam_dma(value),
 
       // HDMA source/destination registers (write-only, CGB only).
-      0xFF51..=0xFF54 if self.mem.hdma_enabled() => {
-        self.mem.set_hdma_addr(address, value);
+      0xFF51..=0xFF54 if self.dev.mem.hdma_enabled() => {
+        self.dev.mem.set_hdma_addr(address, value);
       }
 
       // HDMA length/mode/start (CGB only).
-      0xFF55 if self.mem.hdma_enabled() => self.hdma_write(value),
+      0xFF55 if self.dev.mem.hdma_enabled() => self.hdma_write(value),
 
       // PCM12/PCM34 ($FF76/$FF77): read-only, ignore writes.
       0xFF76 | 0xFF77 => {}
 
       // Plain memory
-      _ => self.mem.write_dyn(address, value),
+      _ => self.dev.mem.write_dyn(address, value),
     }
   }
 
@@ -324,13 +321,13 @@ impl Bus<'_> {
   /// the next instruction (Mooneye stat_lyc_onoff). The PPU then sees the
   /// line already high. The flag kept from LCD off decides whether it rises.
   fn lcdc_write(&mut self, value: u8) {
-    let was_on = self.mem.read(reg::LCDC) & 0x80 != 0;
-    self.mem.write(reg::LCDC, value);
+    let was_on = self.dev.mem.read(reg::LCDC) & 0x80 != 0;
+    self.dev.mem.write(reg::LCDC, value);
     if !was_on && value & 0x80 != 0 {
-      let stat = self.mem.read(reg::STAT);
+      let stat = self.dev.mem.read(reg::STAT);
       let rises = stat & 0x40 != 0 && stat & 0x04 == 0;
-      if rises && self.mem.read(reg::LYC) == 0 {
-        self.mem.request_interrupt(Interrupts::STAT);
+      if rises && self.dev.mem.read(reg::LYC) == 0 {
+        self.dev.mem.request_interrupt(Interrupts::STAT);
       }
     }
   }
@@ -340,8 +337,8 @@ impl Bus<'_> {
   /// complete. A write restarts the transfer. Reads of $FF46 return the last
   /// value written (Mooneye acceptance/oam_dma/reg_read).
   fn oam_dma(&mut self, page: u8) {
-    self.mem.start_oam_dma(page);
-    self.mem.write(reg::OAM_DMA, page);
+    self.dev.mem.start_oam_dma(page);
+    self.dev.mem.write(reg::OAM_DMA, page);
   }
 
   /// Run the devices through one M-cycle the CPU just spent. Returns the
@@ -352,14 +349,20 @@ impl Bus<'_> {
   /// byte per M-cycle.
   #[inline(never)]
   pub(crate) fn tick_devices(&mut self, ppu: &mut crate::ppu::PPU) -> u32 {
-    let speed = self.mem.speed();
+    let speed = self.dev.mem.speed();
     let t = crate::time::MCycles(1).as_t(speed);
     // Serial sees the counter as it was before this M-cycle's timer ticks.
-    let counter = self.timer.counter();
-    self.timer.tick(t.cpu_scaled(speed), self.mem);
-    self.apu.tick(t, div_apu_bit(self.timer.counter(), speed));
-    self.serial.tick(t.cpu_scaled(speed), counter, self.mem);
-    ppu.tick(t, self.mem);
+    let counter = self.dev.timer.counter();
+    self.dev.timer.tick(t.cpu_scaled(speed), &mut self.dev.mem);
+    self
+      .dev
+      .apu
+      .tick(t, div_apu_bit(self.dev.timer.counter(), speed));
+    self
+      .dev
+      .serial
+      .tick(t.cpu_scaled(speed), counter, &mut self.dev.mem);
+    ppu.tick(t, &mut self.dev.mem);
     self.oam_dma_tick();
     t.0
   }
@@ -368,22 +371,22 @@ impl Bus<'_> {
   /// with `read_device`, which the transfer's own bus lockout does not apply to.
   #[inline]
   pub(crate) fn oam_dma_tick(&mut self) {
-    if !self.mem.oam_dma_running() {
+    if !self.dev.mem.oam_dma_running() {
       return;
     }
-    if let Some((source, index)) = self.mem.oam_dma_next() {
+    if let Some((source, index)) = self.dev.mem.oam_dma_next() {
       // A CPU write on the source bus replaces the source byte. WRAM drives
       // the bus at the same time, and the two AND together (Gambatte oamdma
       // srcC000 busypush).
-      let byte = match self.mem.take_oam_dma_bus() {
-        Some(cpu) if source >= 0xC000 && !self.mem.cgb() => {
+      let byte = match self.dev.mem.take_oam_dma_bus() {
+        Some(cpu) if source >= 0xC000 && !self.dev.mem.cgb() => {
           cpu & self.read_device(source)
         }
         Some(cpu) => cpu,
         None => self.dma_source_byte(source),
       };
-      self.mem.set_oam(index, byte);
-      self.mem.oam_dma_record(byte);
+      self.dev.mem.set_oam(index, byte);
+      self.dev.mem.oam_dma_record(byte);
     }
   }
 
@@ -395,7 +398,7 @@ impl Bus<'_> {
     if let Some(byte) = self.ppu_lock(address, write) {
       return Some(byte);
     }
-    if !self.mem.oam_dma_active() || (0xFF00..=0xFFFF).contains(&address) {
+    if !self.dev.mem.oam_dma_active() || (0xFF00..=0xFFFF).contains(&address) {
       return None;
     }
     if (0xFE00..=0xFEFF).contains(&address) {
@@ -407,9 +410,10 @@ impl Bus<'_> {
       // transfer waits out its start delay.
       Some(
         self
+          .dev
           .mem
           .oam_dma_reading()
-          .map_or(self.mem.oam_dma_last(), |source| {
+          .map_or(self.dev.mem.oam_dma_last(), |source| {
             self.dma_source_byte(source)
           }),
       )
@@ -422,7 +426,7 @@ impl Bus<'_> {
   /// reads give $FF in mode 3 (Pan Docs "VRAM" and "OAM"). Writes are dropped
   /// the same way (see `write_dropped`), over their own dots.
   fn ppu_lock(&self, address: u16, write: bool) -> Option<u8> {
-    let locks = self.mem.ppu_locks();
+    let locks = self.dev.mem.ppu_locks();
     let (oam_locked, vram_locked) = if write {
       (locks.oam_write, locks.vram_write)
     } else {
@@ -436,7 +440,7 @@ impl Bus<'_> {
   /// Whether `address` is on the bus the OAM DMA reads from: video RAM, or
   /// the cartridge with WRAM. On CGB WRAM has a bus of its own.
   fn same_bus_as_dma(&self, address: u16) -> bool {
-    let cgb = self.mem.cgb();
+    let cgb = self.dev.mem.cgb();
     let bus_of = |a: u16| match a {
       0x8000..=0x9FFF => 1,
       0xC000..=0xFDFF if cgb => 2,
@@ -454,8 +458,8 @@ impl Bus<'_> {
     } else {
       0xD000..=0xDFFF
     };
-    if self.mem.cgb()
-      && self.mem.oam_dma_active()
+    if self.dev.mem.cgb()
+      && self.dev.mem.oam_dma_active()
       && self.dma_bus() == 0
       && range.contains(&address)
     {
@@ -468,16 +472,16 @@ impl Bus<'_> {
   /// The bus the OAM DMA reads from. On CGB a source from $E000 up is on
   /// the cartridge bus, not an echo of WRAM.
   fn dma_bus(&self) -> u8 {
-    match self.mem.oam_dma_page() {
+    match self.dev.mem.oam_dma_page() {
       0x80..=0x9F => 1,
-      0xC0..=0xDF if self.mem.cgb() => 2,
+      0xC0..=0xDF if self.dev.mem.cgb() => 2,
       _ => 0,
     }
   }
 
   /// What the DMA reads at `source`: on CGB nothing answers from $E000 up.
   fn dma_source_byte(&self, source: u16) -> u8 {
-    if self.mem.cgb() && source >= 0xE000 {
+    if self.dev.mem.cgb() && source >= 0xE000 {
       0xFF
     } else {
       self.read_device(source)
@@ -503,21 +507,21 @@ impl Bus<'_> {
   fn hdma_write(&mut self, value: u8) {
     let hblank = value & 0x80 != 0;
     // Stop a running HBlank transfer by clearing bit 7 (Pan Docs).
-    if self.mem.hdma_active() && !hblank {
-      self.mem.terminate();
+    if self.dev.mem.hdma_active() && !hblank {
+      self.dev.mem.terminate();
       return;
     }
     if hblank {
       let blocks = (value & 0x7F) + 1;
-      self.mem.start_hblank(blocks);
+      self.dev.mem.start_hblank(blocks);
       return;
     }
     // GDMA: synchronous full copy, CPU halted until complete. The source
     // is read through the bus so ROM/VRAM/WRAM/SRAM all work.
-    let src = self.mem.hdma_src();
-    let dst = self.mem.hdma_dst();
+    let src = self.dev.mem.hdma_src();
+    let dst = self.dev.mem.hdma_dst();
     let len = (u16::from(value & 0x7F) + 1).wrapping_mul(16);
-    self.mem.add_dma_stall(u32::from(value & 0x7F) + 1);
+    self.dev.mem.add_dma_stall(u32::from(value & 0x7F) + 1);
     let mut copied = 0;
     for j in 0..len {
       // Overflow past VRAM stops the transfer early (Pan Docs).
@@ -525,10 +529,10 @@ impl Bus<'_> {
         break;
       }
       let byte = self.read(src.wrapping_add(j));
-      self.mem.write(dst.wrapping_add(j), byte);
+      self.dev.mem.write(dst.wrapping_add(j), byte);
       copied += 1;
     }
-    self.mem.finish_gdma(copied);
+    self.dev.mem.finish_gdma(copied);
   }
 }
 
