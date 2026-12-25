@@ -38,8 +38,8 @@ loop {
 }
 ```
 
-`tick_cycles` runs whole instructions, so it can overshoot its budget by
-part of one instruction; it returns the cycles it actually ran.
+`tick_cycles` runs whole instructions, and any VRAM DMA the last one started,
+so it can overshoot its budget; it returns the cycles it actually ran.
 
 Debugging hooks: `cpu_regs`, `read` (side-effect free), `write`,
 `trace_instructions`, `debug_mapper`, `debug_magic_breakpoints` (counts

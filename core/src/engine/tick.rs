@@ -39,6 +39,12 @@ fn run_instruction(
 }
 
 impl Engine {
+  /// Advance emulation by at least `cycles_to_run` T-cycles, and return how
+  /// many actually ran.
+  ///
+  /// Whole instructions run, and a VRAM DMA the last one started runs to its
+  /// end, so the count can overshoot. No CPU stall is left pending between
+  /// calls: a save state has no field for one.
   pub fn tick_cycles(&mut self, cycles_to_run: u64) -> u64 {
     let Self {
       cpu,
@@ -54,7 +60,7 @@ impl Engine {
 
     let mut cycles_advanced = 0;
 
-    while cycles_advanced < cycles_to_run {
+    while cycles_advanced < cycles_to_run || mem.dma_stall_pending() {
       let (_, t) =
         run_instruction(cpu, joypad, apu, timer, serial, cartridge, mem, ppu);
       // HDMA HBlank pacing: drain one sixteen-byte block the PPU entered.
@@ -192,6 +198,8 @@ impl Engine {
       }
       seen.push(state);
     }
+    // Finish a DMA stall the last instruction left, as `tick_cycles` does.
+    self.tick_cycles(0);
     out
   }
 
@@ -208,6 +216,10 @@ impl Engine {
   /// off — the PPU neither renders nor publishes, so waiting for a frame
   /// would never return. With the LCD off the CPU and the other devices keep
   /// running for the full budget, and the frame counter does not advance.
+  ///
+  /// As in [`Engine::tick_cycles`], a VRAM DMA under way at the end runs to
+  /// its end first. That is much shorter than a frame, so the frame that was
+  /// waited for is still the completed one.
   pub fn tick_to_vblank(&mut self, max_cycles: u64) -> u64 {
     let Self {
       cpu,
@@ -226,7 +238,9 @@ impl Engine {
     // than returning immediately with a half-drawn one.
     let target = ppu.vblanks().wrapping_add(1);
     let mut run = 0u64;
-    while run < max_cycles {
+    while mem.dma_stall_pending()
+      || (run < max_cycles && ppu.vblanks() != target)
+    {
       let (_, t) =
         run_instruction(cpu, joypad, apu, timer, serial, cartridge, mem, ppu);
       // Every CPU step costs at least one M-cycle, so `run` always grows and
@@ -236,9 +250,6 @@ impl Engine {
       drain_hdma_block(joypad, apu, timer, serial, cartridge, mem);
 
       run += u64::from(t);
-      if ppu.vblanks() == target {
-        break;
-      }
     }
     run
   }

@@ -145,8 +145,8 @@ impl Engine {
   /// converts it into master clocks (4 194 304 per second) stays at hardware
   /// speed whatever the display's refresh rate, instead of tying game speed
   /// to `requestAnimationFrame`'s cadence. The core runs whole instructions,
-  /// so the returned count can overshoot slightly; a caller carrying the
-  /// remainder forward is unaffected.
+  /// and any VRAM DMA the last one started, so the returned count can
+  /// overshoot; a caller carrying the remainder forward is unaffected.
   ///
   /// `u32` rather than the core's `u64`: it reaches past 1 000 seconds of
   /// emulation, so a frontend that wants more than that calls again rather

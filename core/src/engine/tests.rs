@@ -144,3 +144,52 @@ fn the_hardware_mode_is_checked_on_restore() {
     "a CGB snapshot must not restore onto DMG"
   );
 }
+
+/// The test ROM with `program` at $0150, and an entry point that jumps there.
+fn engine_running(program: &[u8]) -> Engine {
+  let mut rom = test_rom();
+  rom[0x0100..0x0103].copy_from_slice(&[0xC3, 0x50, 0x01]); // JP $0150
+  rom[0x0150..0x0150 + program.len()].copy_from_slice(program);
+  Engine::new(rom).expect("valid ROM")
+}
+
+/// A VRAM DMA holds the CPU for longer than the instruction that started it,
+/// and a save state has no field for the rest of that stall. So no tick may
+/// return with some of it left, or the restored CPU would run on early.
+#[test]
+fn a_save_right_after_a_vram_dma_resumes_identically() {
+  // Start a 128-block GDMA, then count in B.
+  let program = [
+    0xAF, // XOR A
+    0xE0, 0x51, 0xE0, 0x52, 0xE0, 0x53, 0xE0, 0x54, // source, destination
+    0x06, 0x00, // LD B,0
+    0x3E, 0x7F, 0xE0, 0x55, // LD A,$7F ; LDH ($55),A
+    0x04, 0x18, 0xFD, // INC B ; JR -3
+  ];
+  let ticks: [fn(&mut Engine); 3] = [
+    |emu| {
+      emu.tick_cycles(1);
+    },
+    |emu| {
+      emu.tick_to_vblank(1);
+    },
+    |emu| {
+      emu.trace_instructions(1);
+    },
+  ];
+  for tick in ticks {
+    let mut emu = engine_running(&program);
+    while emu.cpu_regs().pc() != 0x015F {
+      tick(&mut emu);
+    }
+    let mut restored = engine_running(&program);
+    restored.load_state(emu.save_state()).expect("restore");
+
+    emu.tick_cycles(4_000);
+    restored.tick_cycles(4_000);
+    let (mut a, mut b) = (Vec::new(), Vec::new());
+    emu.save_state().save_into(&mut a).expect("encode");
+    restored.save_state().save_into(&mut b).expect("encode");
+    assert!(a == b, "the engines diverged after the restore");
+  }
+}
