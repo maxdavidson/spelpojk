@@ -21,6 +21,11 @@ permissions:
   pages: write
   id-token: write
 
+# The runner image ships CARGO_BUILD_WARNINGS=deny; the wasm glue build
+# should not fail on a lint warning.
+env:
+  CARGO_BUILD_WARNINGS: warn
+
 # Allow only one concurrent deployment, but let it finish.
 concurrency:
   group: pages

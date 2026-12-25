@@ -15,6 +15,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # The runner image ships CARGO_BUILD_WARNINGS=deny, which would turn the
+  # workspace's pedantic/style lints (warn on purpose — see the Lint step)
+  # into build failures. Warnings stay warnings here.
+  CARGO_BUILD_WARNINGS: warn
 
 jobs:
   rust:
