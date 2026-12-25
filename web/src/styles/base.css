@@ -152,36 +152,16 @@ button {
   background: #000;
 }
 
-/* The picture's box: in portrait the full width under the bar, in landscape
-   10:9 of the height, centred. The in-game logo anchors to its corner, so the
-   box has to be the picture itself, not the grid cell around it. */
-.stage {
-  grid-area: screen;
-  position: relative;
-  align-self: start;
-  width: 100%;
-}
-
 /* Nearest-neighbour upscale: a Game Boy pixel stays a hard-edged square. */
 .screen {
+  grid-area: screen;
+  align-self: start;
   display: block;
   width: 100%;
-  height: 100%;
+  height: auto;
   object-fit: contain;
   image-rendering: pixelated;
   touch-action: none;
-}
-
-/* The mark, small, in the picture's top-left corner while a game runs: a
-   watermark, not chrome. It takes no pointer events, and the library never
-   renders it. */
-.stage-logo {
-  position: absolute;
-  top: 2%;
-  left: 2%;
-  width: clamp(18px, 4cqw, 36px);
-  opacity: 0.8;
-  pointer-events: none;
 }
 
 @media (orientation: landscape) {
@@ -192,7 +172,7 @@ button {
   }
 
   /* The picture is the full height, and 10:9 of it wide. */
-  .stage {
+  .screen {
     width: calc(100cqh * 10 / 9);
     height: 100%;
     justify-self: center;

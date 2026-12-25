@@ -25,18 +25,7 @@ export function App() {
 
   return (
     <main className="app">
-      {/* The picture's own box, so the in-game logo can anchor to its corner. */}
-      <div className="stage">
-        <Screen key={state.canvasKey} onCanvas={session.setCanvas} />
-        {phase !== "library" && (
-          <img
-            className="stage-logo"
-            src="./favicon.svg"
-            alt=""
-            aria-hidden="true"
-          />
-        )}
-      </div>
+      <Screen key={state.canvasKey} onCanvas={session.setCanvas} />
       {phase === "library" ? (
         <RomPicker
           onGesture={session.unlockAudio}

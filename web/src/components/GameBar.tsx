@@ -22,6 +22,7 @@ export function GameBar({
   const offForSpeed = soundPaused && !muted;
   return (
     <header className="bar">
+      <img className="bar-logo" src="./favicon.svg" alt="" aria-hidden="true" />
       <button
         className="icon-button menu-button"
         aria-label="Menu"
