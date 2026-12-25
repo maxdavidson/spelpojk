@@ -193,3 +193,32 @@ fn a_save_right_after_a_vram_dma_resumes_identically() {
     assert!(a == b, "the engines diverged after the restore");
   }
 }
+
+/// A corrupt state is refused or runs, but never panics. The bytes changed
+/// are the CPU's and the PPU's (with mode 3 under way), which come before the
+/// framebuffers.
+#[test]
+fn a_corrupt_state_never_panics() {
+  let mut emu = engine();
+  emu.tick_cycles(456 * 10 + 130);
+  let mut buf = Vec::new();
+  emu.save_state().save_into(&mut buf).expect("encode");
+
+  let mut target = engine();
+  let mut refused = 0;
+  for at in save::ENVELOPE_LEN..save::ENVELOPE_LEN + 210 {
+    for value in [0x01, 0x0A, 0x7F] {
+      let old = std::mem::replace(&mut buf[at], value);
+      let loaded = SaveState::load_from_bytes(&buf)
+        .and_then(|state| target.load_state(state));
+      match loaded {
+        Ok(()) => {
+          target.tick_cycles(1_000);
+        }
+        Err(_) => refused += 1,
+      }
+      buf[at] = old;
+    }
+  }
+  assert!(refused > 0, "no change was refused");
+}

@@ -602,8 +602,8 @@ impl PPU {
   }
 
   /// Check a snapshot against this PPU before any of it is applied: the
-  /// line counters must be in range, and the buffers must be the sizes this
-  /// PPU allocates. Returns [`SaveStateError::Invalid`], whose `field` names
+  /// line counters and mode 3's pipeline must be in range, and the buffers
+  /// must be the sizes this PPU allocates. Returns [`SaveStateError::Invalid`], whose `field` names
   /// the first field that fails.
   pub(crate) fn check_snapshot(
     &self,
@@ -624,6 +624,9 @@ impl PPU {
     }
     if state.back.len() != self.framebuffer.back.len() {
       return Err(SaveStateError::Invalid { field: "ppu.back" });
+    }
+    if state.mode3.as_ref().is_some_and(|m3| !m3.is_valid()) {
+      return Err(SaveStateError::Invalid { field: "ppu.mode3" });
     }
     Ok(())
   }

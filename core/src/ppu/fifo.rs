@@ -325,6 +325,34 @@ impl Mode3 {
     }
   }
 
+  /// Whether every field is one a line can produce. A deserialized state may
+  /// hold anything, and the pipeline indexes with these fields unchecked.
+  pub(super) fn is_valid(&self) -> bool {
+    let bg_fits = self.bg.iter().all(|p| p.id < 4 && p.pal < 8);
+    let obj_fits = self.obj.iter().all(|p| p.id < 4 && p.pal < 8 && p.oam < 40);
+    // A fetch is always of the next object, and counts dots 0 to 5.
+    let fetch_fits = self.obj_fetch.is_none_or(|f| {
+      f.dot <= 5 && f.obj == self.next_obj && f.obj < self.n_objs
+    });
+    (-16..=160).contains(&self.pos)
+      && i16::from(self.lcd_x) == self.pos.max(0)
+      && self.done == (self.pos == 160)
+      && self.bg_len <= 8
+      && self.bg_head < 8
+      && self.obj_len <= 8
+      && self.obj_head < 8
+      && self.fetch <= PUSH
+      && self.map_addr < 0x2000
+      && self.window_tile_x < 32
+      && self.n_objs <= self.objs.len()
+      && self.next_obj <= self.n_objs
+      && self.objs.iter().all(|&(index, _)| index < 40)
+      && self.stall <= 2
+      && bg_fits
+      && obj_fits
+      && fetch_fits
+  }
+
   /// The X the next object must have to be fetched now (`SameBoy`
   /// `x_for_object_match`): objects at X=0 are fetched before any pixel.
   fn x_for_object_match(&self) -> u8 {

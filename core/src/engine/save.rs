@@ -121,7 +121,7 @@ pub enum SaveStateError {
 const SAVE_STATE_MAGIC: u32 = 0x5356_4156; // "SAVE"
 const SAVE_STATE_VERSION: u32 = 16;
 /// magic (4) + version (4) + body length (4).
-const ENVELOPE_LEN: usize = 12;
+pub(super) const ENVELOPE_LEN: usize = 12;
 
 impl SaveState {
   /// Encode this state into `out`, replacing whatever it held.

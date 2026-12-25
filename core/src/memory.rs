@@ -1238,6 +1238,22 @@ impl Memory {
         field: "memory.svbk",
       });
     }
+    // A running HBlank transfer has a block left, of at most 128 in all.
+    let hdma = &state.hdma;
+    if (hdma.active || hdma.hblank_pending)
+      && (hdma.blocks_remaining == 0
+        || u16::from(hdma.blocks_done) + u16::from(hdma.blocks_remaining) > 128)
+    {
+      return Err(SaveStateError::Invalid {
+        field: "memory.hdma",
+      });
+    }
+    // Mode 2 scans OAM as 20 rows of eight bytes.
+    if state.oam_bug_row.is_some_and(|row| row >= 20) {
+      return Err(SaveStateError::Invalid {
+        field: "memory.oam_bug_row",
+      });
+    }
     Ok(())
   }
 
@@ -1331,6 +1347,25 @@ mod tests {
       mem.check_snapshot(&bad),
       Err(SaveStateError::Invalid {
         field: "memory.pal_bg"
+      })
+    ));
+
+    let mut bad = mem.snapshot();
+    bad.oam_bug_row = Some(20);
+    assert!(matches!(
+      mem.check_snapshot(&bad),
+      Err(SaveStateError::Invalid {
+        field: "memory.oam_bug_row"
+      })
+    ));
+
+    // A transfer that is running with no block left.
+    let mut bad = mem.snapshot();
+    bad.hdma.active = true;
+    assert!(matches!(
+      mem.check_snapshot(&bad),
+      Err(SaveStateError::Invalid {
+        field: "memory.hdma"
       })
     ));
   }
