@@ -803,20 +803,30 @@ html:has(.overlay.library) #root {
   gap: 14px;
 }
 
-/* The hardware the cartridge has, beside its last save. */
+/* The row's features: three fixed slots down the right side, dimmed when absent. */
 .rom-features {
   flex: none;
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  justify-content: space-between;
+  height: var(--rom-h);
 }
 
-.rom-features > span {
+.rom-feature {
+  width: 22px;
+  height: 22px;
   display: grid;
+  place-items: center;
+  color: var(--line);
 }
 
-.rom-features .icon {
-  width: 14px;
-  height: 14px;
+.rom-feature.on {
+  color: var(--text);
+}
+
+.rom-feature .icon {
+  width: 18px;
+  height: 18px;
 }
 
 /* The About sheet's key to the feature icons. */
@@ -959,12 +969,6 @@ html:has(.overlay.library) #root {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.rom .saved {
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 
 /* A ROM's automatic save picture, at the start of its row. */

@@ -10,7 +10,13 @@
  * found whether the game arrives as a `.gb` or inside a `.zip`, and playing a
  * stored ROM never needs the Compression Streams API.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { readCartridge, type CartridgeInfo } from "../emulator/cartridge";
 import {
   deleteRom,
@@ -76,30 +82,35 @@ function specs(rom: StoredRom): string {
   return parts.join(" · ");
 }
 
-/** The hardware the cartridge has beside its chips. Nothing shows for what it lacks. */
-function Features({ cart }: { cart: CartridgeInfo }) {
+/**
+ * One of the cartridge's features, in a fixed slot. A feature the cartridge has
+ * is bright; one it does not have is dimmed, so the slots line up across rows.
+ */
+function Feature({
+  on,
+  label,
+  icon,
+}: {
+  on: boolean;
+  label: string;
+  icon: ReactNode;
+}) {
   return (
-    <span className="rom-features">
-      {cart.battery && (
-        <span role="img" title="Battery save" aria-label="Battery save">
-          <BatteryIcon />
-        </span>
-      )}
-      {cart.rtc && (
-        <span role="img" title="Real-time clock" aria-label="Real-time clock">
-          <ClockIcon />
-        </span>
-      )}
-      {cart.rumble && (
-        <span role="img" title="Rumble" aria-label="Rumble">
-          <VibrateIcon />
-        </span>
-      )}
+    <span
+      className={on ? "rom-feature on" : "rom-feature"}
+      role="img"
+      title={label}
+      aria-label={`${label}: ${on ? "yes" : "no"}`}
+    >
+      {icon}
     </span>
   );
 }
 
-/** One ROM's row: its picture, then its name, its last save and its cartridge. */
+/**
+ * One ROM's row: its picture, then its name, its last save and its cartridge, and
+ * the cartridge's features down the right side.
+ */
 function RomRow({
   rom,
   picture,
@@ -118,11 +129,27 @@ function RomRow({
         <span className="name" title={rom.name}>
           {gameName(rom.name)}
         </span>
-        <span className="meta saved">
+        <span className="meta">
           {picture ? `Saved ${formatSavedAt(picture.savedAt)}` : "No save yet"}
-          {rom.cartridge && <Features cart={rom.cartridge} />}
         </span>
         <span className="meta">{specs(rom)}</span>
+      </span>
+      <span className="rom-features">
+        <Feature
+          on={rom.cartridge?.battery ?? false}
+          label="Battery save"
+          icon={<BatteryIcon />}
+        />
+        <Feature
+          on={rom.cartridge?.rtc ?? false}
+          label="Real-time clock"
+          icon={<ClockIcon />}
+        />
+        <Feature
+          on={rom.cartridge?.rumble ?? false}
+          label="Rumble"
+          icon={<VibrateIcon />}
+        />
       </span>
     </div>
   );
