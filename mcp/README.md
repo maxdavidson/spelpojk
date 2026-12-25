@@ -21,7 +21,7 @@ Claude Code picks it up from the repository's `.mcp.json`:
 | Tool | What it does |
 |---|---|
 | `start_game` | Load a ROM into a named session, replacing its game. Resumes the session's battery file. |
-| `reset` | Cold-boot the session's ROM; save-state slots are kept. |
+| `reset` | Cold-boot the session's ROM; battery RAM and save-state slots are kept. |
 | `input` | The only tool that advances time: plays a schedule of button presses and waits, as parallel lanes. Can stop early at a PC, a magic breakpoint, or a memory condition (`until`), and check a memory condition per action (`verify`); the server never interprets addresses. Can capture a PNG per frame. Autosaves to slot 0 afterwards. |
 | `screenshot` | The last completed frame as a PNG in the temp directory. |
 | `read_memory`, `write_memory` | Up to `0x400` bytes through the bus. |

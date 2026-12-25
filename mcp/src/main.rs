@@ -56,8 +56,8 @@ const FRAME_CYCLES: u64 = 154 * 456;
 /// `tick_to_vblank` budget per frame. Generous: a frame is `FRAME_CYCLES` at
 /// single speed, and the loop breaks at the vblank boundary anyway.
 const VBLANK_BUDGET: u64 = 2 * FRAME_CYCLES;
-/// Longest run one `step`, `step_until` or `record` call may ask for: 10,000
-/// frames, about 2 min 47 s of game time. Longer runs are split across calls.
+/// Longest run one `input` call may ask for: 10,000 frames, about 2 min 47 s of
+/// game time. Longer runs are split across calls.
 const MAX_FRAMES_PER_CALL: u32 = 10_000;
 /// Max bytes a single `read_memory`/`write_memory` call may touch.
 const MAX_MEMORY_OPS: usize = 0x400;
@@ -329,17 +329,17 @@ fn apply_buttons(engine: &mut Engine, held: u8, want: u8) {
   }
 }
 
-/// Run one frame. Returns whether the LCD was on: with it off no vblank ever
-/// fires, so the frame is spent as one frame's worth of cycles instead.
+/// Run one frame. Returns whether the engine completed it: with the LCD off no
+/// vblank fires, so the frame is spent as cycles instead.
 fn run_one_frame(engine: &mut Engine) -> bool {
+  let completed_before = engine.frames_completed();
   // LCDC bit 7 is the LCD enable.
-  let lcd_on = engine.read(0xFF40) & 0x80 != 0;
-  if lcd_on {
+  if engine.read(0xFF40) & 0x80 != 0 {
     engine.tick_to_vblank(VBLANK_BUDGET);
   } else {
     engine.tick_cycles(FRAME_CYCLES);
   }
-  lcd_on
+  engine.frames_completed() > completed_before
 }
 
 /// What running a plan did.
@@ -430,15 +430,14 @@ fn run_frames(
     }
     apply_buttons(engine, *held, want);
     *held = want;
-    let completed_before = engine.frames_completed();
-    if !run_one_frame(engine) {
-      lcd_off_frames += 1;
-    }
-    frames += 1;
     // Only a frame the engine completed is a valid sampling boundary: with
     // the LCD off the game is frozen and the next frame starts "on" but never
     // reaches vblank, so its boundary read lands at an arbitrary point.
-    let completed = engine.frames_completed() > completed_before;
+    let completed = run_one_frame(engine);
+    frames += 1;
+    if !completed {
+      lcd_off_frames += 1;
+    }
     if let Some(dir) = capture {
       let png = framebuffer_to_png(engine.completed_frame()).map_err(err)?;
       let path = dir.join(format!("frame-{frame:04}.png"));
@@ -1134,8 +1133,8 @@ struct InputResult {
   /// The engine's completed-frame counter after the call. It moves only for
   /// frames run with the LCD on, so it advances by `frames - lcd_off_frames`.
   frames_completed: u64,
-  /// Frames run with the LCD off. Each is spent as one frame's worth of cycles
-  /// but does not advance `frames_completed`.
+  /// Frames in which the LCD was off, so that no picture was completed. They
+  /// run the game, but do not advance `frames_completed`.
   lcd_off_frames: u32,
   /// The watched byte read after the last frame run. Omitted unless `until`
   /// was a memory condition: at the stop frame, or at the end when the
@@ -1300,10 +1299,10 @@ impl GameBot {
   }
 
   /// Cold-boot the session's ROM: fresh engine, zeroed RAM, PC at $0100.
-  /// Save-state slots are kept.
+  /// Battery RAM and save-state slots are kept.
   #[tool(
     name = "reset",
-    description = "Cold-boot the session's ROM (fresh engine, PC at $0100). Save-state slots are kept."
+    description = "Cold-boot the session's ROM (fresh engine, PC at $0100). Battery RAM and save-state slots are kept."
   )]
   async fn reset(
     &self,
@@ -1313,8 +1312,14 @@ impl GameBot {
       // Persist the run being replaced first, so a reset cannot lose its
       // last state.
       autosave(s)?;
+      // Battery RAM outlives a power cycle. Without it, the next save in the
+      // game would overwrite the battery file with blank RAM.
+      let battery = s.engine.save_battery_bytes();
       s.engine = Engine::new(s.rom.clone())
         .map_err(|e| err(format!("invalid ROM on reset: {e}")))?;
+      if !battery.is_empty() {
+        s.engine.load_battery_bytes(&battery);
+      }
       s.battery_flushed = s.engine.battery_writes();
       Ok(Json(engine_info(s)))
     })
@@ -1902,6 +1907,49 @@ mod tests {
       .0;
     assert_eq!(listed.slots, vec![4]);
     bot.load_state(Parameters(slot(4))).expect("load slot 4");
+
+    std::fs::remove_dir_all(&dir).expect("clean up");
+  }
+
+  #[test]
+  fn reset_keeps_battery_ram() {
+    let dir = std::env::temp_dir()
+      .join(format!("spelpojk-reset-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    // MBC1 + RAM + battery, 8 KiB of RAM.
+    let rom = rom_with_header(0x03, 0x02);
+    let mut engine = Engine::new(rom.clone()).expect("valid test ROM");
+    engine.write(0x0000, 0x0A);
+    engine.write(0xA000, 0x5A);
+    engine.write(0xC000, 0x5A);
+    let bot = GameBot {
+      registry: Rc::new(RefCell::new(Registry::default())),
+    };
+    let sid = || SessionRef {
+      session: "t".to_string(),
+    };
+    let session = Session {
+      engine,
+      rom,
+      rom_path: dir.join("bat.gb"),
+      scope: "agent".to_string(),
+      battery_flushed: 0,
+    };
+    bot.install("t", session).expect("install");
+    tokio::runtime::Builder::new_current_thread()
+      .build()
+      .expect("runtime")
+      .block_on(bot.reset(Parameters(sid())))
+      .expect("reset");
+
+    let (battery, work) = bot
+      .with_session(&sid(), |s| {
+        s.engine.write(0x0000, 0x0A);
+        Ok((s.engine.read(0xA000), s.engine.read(0xC000)))
+      })
+      .expect("read RAM");
+    assert_eq!(battery, 0x5A, "battery RAM survives a power cycle");
+    assert_eq!(work, 0x00, "work RAM does not");
 
     std::fs::remove_dir_all(&dir).expect("clean up");
   }
