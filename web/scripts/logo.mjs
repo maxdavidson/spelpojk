@@ -49,10 +49,20 @@ const letters = {
   e: ["", "", ".##.", "#..#", "####", "#...", ".###"],
   l: ["#.", "#.", "#.", "#.", "#.", "#.", ".#"],
   o: ["", "", ".##.", "#..#", "#..#", "#..#", ".##."],
-  j: ["..o", "...", "..#", "..#", "..#", "..#", "..#", "..#", "##."],
+  // Two columns wide: the stem on the right, the hook kicking out left on
+  // the last row, the dot above the stem.
+  j: [".o", "..", ".#", ".#", ".#", ".#", ".#", ".#", "##"],
   k: ["#...", "#...", "#..#", "#.#.", "##..", "#.#.", "#..#"],
 };
 const WORD_HEIGHT = 9;
+
+/**
+ * Pairs that sit one column closer than the default gap. The j's hook
+ * reaches left into the column the previous letter leaves empty on its
+ * descender rows, so "oj" can close up without the ink colliding; without
+ * this the j would float two columns right of the o.
+ */
+const KERN = { oj: -1 };
 
 function rect([color, x, y, width, height]) {
   return `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${color}"/>`;
@@ -108,7 +118,7 @@ function png(size) {
 function wordmark(word) {
   const rects = [];
   let left = 0;
-  for (const letter of word) {
+  for (const [i, letter] of [...word].entries()) {
     const rows = letters[letter];
     rows.forEach((row, y) => {
       for (const { 0: run, index } of row.matchAll(/#+|o/g)) {
@@ -116,7 +126,10 @@ function wordmark(word) {
         rects.push(rect([color, left + index, y, run.length, 1]));
       }
     });
-    left += Math.max(...rows.map((row) => row.length)) + 1;
+    left +=
+      Math.max(...rows.map((row) => row.length)) +
+      1 +
+      (KERN[letter + word[i + 1]] ?? 0);
   }
   return svg(left - 1, WORD_HEIGHT, rects);
 }
