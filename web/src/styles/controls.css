@@ -1,0 +1,204 @@
+/* A layer over the whole picture, inside the safe area. Only the pads take
+   pointer events, so the picture beneath them keeps the rest. */
+.controls {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: var(--controls-opacity);
+  transition: opacity 600ms ease;
+}
+
+.controls[hidden] {
+  display: none;
+}
+
+/* Landscape only: the pads lie over the picture there, so they fade after a while
+   without a touch. In portrait they sit in the black below it, and fading would
+   only leave an empty space. Faded, nothing is pressable, so a touch on the
+   screen only brings the controls back and presses nothing. */
+@media (orientation: landscape) {
+  /* Over the picture, so the picture reads through them. */
+  :root {
+    --controls-opacity: 0.7;
+  }
+
+  .controls[data-faded="true"] {
+    opacity: 0;
+  }
+
+  .controls[data-faded="true"],
+  .controls[data-faded="true"] * {
+    pointer-events: none;
+  }
+}
+
+/* Portrait: Select and Start along the bottom, centred, with the D-pad and the
+   A/B pair above them. Landscape: the D-pad and A/B along the bottom corners, and
+   Select and Start centred along the bottom between them. */
+.controls {
+  /* The D-pad is three keys and two gaps tall, the A/B pair one and a half
+     buttons and a gap. Both sit on the same line at the bottom. */
+  --dpad-h: calc(var(--key) * 3 + 8px);
+  --face-h: calc(var(--ab) * 1.5 + 4px);
+  --pads-bottom: calc(var(--edge-bottom) + var(--edge) + 32px);
+}
+
+.dpad,
+.face,
+.system {
+  position: absolute;
+  pointer-events: auto;
+}
+
+.dpad {
+  left: var(--edge-left);
+  bottom: var(--pads-bottom);
+  display: grid;
+  grid-template-columns: repeat(3, var(--key));
+  grid-template-rows: repeat(3, var(--key));
+  gap: 4px;
+}
+
+.face {
+  right: var(--edge-right);
+  /* Centered on the D-pad's height, so the two groups share a midpoint. */
+  bottom: calc(var(--pads-bottom) + (var(--dpad-h) - var(--face-h)) / 2);
+  width: calc(var(--ab) * 2 + 8px);
+  height: var(--face-h);
+}
+
+.system {
+  left: 50%;
+  bottom: var(--edge-bottom);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 12px;
+}
+
+@media (orientation: landscape) {
+  .controls {
+    --pads-bottom: var(--edge-bottom);
+  }
+}
+
+/* The switch that iOS ticks for: over the whole pad, invisible, taking the tap. */
+.pad .switch {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+}
+
+/* Every control is a translucent pad. Pointer events are handled in
+   TouchControls; these rules only size and place them. */
+.pad {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  line-height: 1;
+  color: var(--pad-ink);
+  background: var(--pad-fill);
+  border: 1px solid var(--pad-line);
+  box-shadow: var(--pad-ring);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition:
+    transform 60ms ease,
+    filter 60ms ease,
+    box-shadow 60ms ease;
+}
+
+.select,
+.start {
+  min-width: 64px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.dpad .pad {
+  border-radius: 14px;
+}
+
+/* Drawn, not typed: iOS shows some arrow characters as emoji. */
+.arrow {
+  width: calc(var(--key) * 0.34);
+  height: calc(var(--key) * 0.34);
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.left .arrow {
+  transform: rotate(-90deg);
+}
+
+.right .arrow {
+  transform: rotate(90deg);
+}
+
+.down .arrow {
+  transform: rotate(180deg);
+}
+
+.dpad .up {
+  grid-area: 1 / 2;
+}
+
+.dpad .left {
+  grid-area: 2 / 1;
+}
+
+.dpad .right {
+  grid-area: 2 / 3;
+}
+
+.dpad .down {
+  grid-area: 3 / 2;
+}
+
+/* A sits above-right of B, as on the hardware. */
+.face .pad {
+  border-radius: 50%;
+  font-size: calc(var(--ab) * 0.36);
+  font-weight: 700;
+}
+
+.face .a,
+.face .b {
+  position: absolute;
+  width: var(--ab);
+  height: var(--ab);
+}
+
+.face .a {
+  top: 0;
+  right: 0;
+}
+
+.face .b {
+  left: 0;
+  bottom: 0;
+}
+
+/* Driven by data-held alone: it follows the finger, so the highlight goes when
+   the finger leaves a button. :active would stay on the element the touch began on. */
+.pad[data-held="true"] {
+  transform: scale(0.94);
+  filter: brightness(1.4);
+  box-shadow:
+    var(--pad-ring),
+    inset 0 0 0 2px color-mix(in srgb, var(--accent) 80%, transparent),
+    0 0 12px color-mix(in srgb, var(--accent) 30%, transparent);
+}

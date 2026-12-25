@@ -1,0 +1,360 @@
+/* The library fills the screen and starts at the top, not in the middle. */
+.overlay.library {
+  position: relative;
+  inset: auto;
+  min-height: 100dvh;
+  overflow: visible;
+  padding-top: 0;
+  place-items: start center;
+  align-content: start;
+  background: var(--bg);
+}
+
+/* The library is the only thing on screen, so the picture behind it is hidden. It
+   would otherwise sit in the grid below the list, and show at the end of the
+   scroll. */
+.app:has(> .overlay.library) .screen {
+  display: none;
+}
+
+/* The library scrolls as the page does, with the browser's own scrolling and
+   momentum, not inside a box of its own. Only while it is shown: the game's page
+   stays fixed, with its touch-action locked. */
+html:has(.overlay.library),
+html:has(.overlay.library) body,
+html:has(.overlay.library) #root {
+  height: auto;
+  overflow: visible;
+  touch-action: pan-y;
+}
+
+.app:has(> .overlay.library) {
+  position: relative;
+  inset: auto;
+  container-type: normal;
+  overflow: visible;
+  touch-action: pan-y;
+}
+
+.overlay.library > .library-page {
+  margin: 0 auto;
+}
+
+.library-page {
+  width: 100%;
+  max-width: 760px;
+  text-align: left;
+}
+
+/* While a file is dragged over the page, outline the whole page. */
+.library-page[data-over="true"] {
+  outline: 2px dashed var(--accent);
+  outline-offset: 8px;
+  border-radius: 14px;
+}
+
+.library-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: var(--row);
+  /* Its background hides the list as it scrolls beneath; the spacing above and
+     below is inside the bar, so the bar itself reaches the top of the screen. */
+  /* Full width, to the screen's edges: the sides of the page's padding are taken
+     back, and the same padding is put inside the bar, so the title still lines up. */
+  margin-inline: calc(-1 * max(var(--safe-left), 16px))
+    calc(-1 * max(var(--safe-right), 16px));
+  padding: var(--edge-top) max(var(--safe-right), 16px) 16px
+    max(var(--safe-left), 16px);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+.brand {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.library-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.library-actions .btn-primary {
+  min-height: var(--row);
+  padding: 0 16px;
+  font-size: 16px;
+  border-radius: 12px;
+}
+
+.empty {
+  max-width: 300px;
+  margin: 22vh auto 0;
+  text-align: center;
+  color: var(--muted);
+}
+
+.empty h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  color: var(--text);
+}
+
+.empty p {
+  margin: 0;
+}
+
+.rom-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* A row's content: its picture, then its name and details. */
+.rom {
+  /* The picture's height, and so the row's: a two-line name and two lines under it. */
+  --rom-h: 78px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/* The row's features: three fixed slots down the right side, dimmed when absent. */
+.rom-features {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  height: var(--rom-h);
+}
+
+.rom-feature {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  color: var(--line);
+}
+
+.rom-feature.on {
+  color: var(--text);
+}
+
+.rom-feature .icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* The About sheet's key to the feature icons. */
+.legend {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.legend .icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--text);
+}
+
+/* A swipeable row: the front slides left over the action behind it. */
+.swipe {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+}
+
+.swipe-action {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 96px;
+  display: flex;
+}
+
+.swipe-delete {
+  flex: 1;
+  padding: 0;
+  color: #1a0505;
+  background: var(--danger);
+  border: 0;
+  font-weight: 600;
+}
+
+/* Hidden while the row is closed, so its corners cannot show through. */
+.swipe[data-open="false"] .swipe-action {
+  visibility: hidden;
+}
+
+.swipe-front {
+  position: relative;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  touch-action: pan-y;
+  transition: transform 160ms ease;
+}
+
+.swipe-front[data-dragging="true"] {
+  transition: none;
+}
+
+.swipe-front:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Deleting asks first, in a line under the row. */
+.confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-size: 14px;
+}
+
+/* The confirmation: the game's name on its own line, cut short with an ellipsis,
+   and the question under it. */
+.confirm-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.confirm-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.confirm-question {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.confirm .btn-row {
+  min-height: var(--row);
+  padding: 0 14px;
+  font-size: 15px;
+  border-radius: 12px;
+}
+
+/* The text beside the picture: it shrinks and truncates rather than pushing the row. */
+.rom-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Two lines at most: region and version tags make names long. */
+.rom .name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.rom .meta {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Wraps on a narrow screen, since the end of the line is as useful as its start. */
+.rom .specs {
+  white-space: normal;
+}
+
+/* The specs as pills need a wide row: on a phone they would cut the names short,
+   so there the specs are a line under the name. */
+.rom-pills {
+  display: none;
+}
+
+@media (min-width: 640px) {
+  .rom .specs {
+    display: none;
+  }
+
+  /* One pill each, stacked, all the same width. */
+  .rom-pills {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+
+.rom-pill {
+  width: 84px;
+  height: 16px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A spec the cartridge does not have, such as no RAM: dimmed, not removed. */
+.rom-pill.off {
+  color: var(--line);
+}
+
+/* A ROM's automatic save picture, at the start of its row. */
+.rom-thumb {
+  flex: none;
+  height: var(--rom-h);
+  width: calc(var(--rom-h) * 10 / 9);
+  border-radius: 6px;
+  background: #000;
+  image-rendering: pixelated;
+}
+
+/* A ROM with no save yet: the same space, left empty. */
+.rom-thumb.empty {
+  border: 1px dashed var(--line);
+  background: transparent;
+}

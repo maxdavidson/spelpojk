@@ -70,7 +70,10 @@ A service worker needs a secure origin, so offline support is tested on
 | `src/emulator/input.ts`, `buttons.ts` | Keyboard, gamepad and touch into one button mask. |
 | `src/emulator/storage.ts` | IndexedDB library: each ROM stored with its battery save. |
 | `src/emulator/zip.ts` | ZIP container parsing and CRC-32. |
+| `src/styles/` | The stylesheet, one file per part of the screen. |
 | `src/audio/` | The AudioWorklet processor, and the shared-memory ring it reads. |
+| `src/App.tsx` | Which of the screens shows. |
+| `src/GameSession.ts` | The game being played: starting, pausing and saving it, and the worker, audio and input it needs. A plain class the UI subscribes to. |
 | `src/components/` | The library, the screen, the touch controls, and the sheets over them: the pause menu, the lab, About. |
 | `src/settings.ts` | The picture's settings (blend, grid, color), kept in localStorage. |
 

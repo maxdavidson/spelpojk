@@ -169,7 +169,7 @@ function useControlsVisible(input: InputManager): {
 
 /**
  * The on-screen controls, translucent and over the corners of the picture. The
- * placement and the look are in styles.css.
+ * placement and the look are in src/styles.
  *
  * A finger holds whatever is under it. Sliding onto a button presses it, and
  * sliding off releases it, as on a physical pad. The D-pad takes its direction

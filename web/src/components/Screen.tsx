@@ -3,7 +3,7 @@ import { SCREEN_HEIGHT, SCREEN_WIDTH } from "../emulator/geometry";
 
 /**
  * The 160x144 canvas. Its size and fit are CSS (`object-fit: contain` in
- * styles.css), and blitting is the caller's job through `onCanvas`.
+ * src/styles), and blitting is the caller's job through `onCanvas`.
  */
 export function Screen({
   onCanvas,

@@ -1,0 +1,180 @@
+:root {
+  /* The page and the overlays: pure black, the same as the game's surround. */
+  --bg: #000;
+  --panel: #1d2128;
+  --line: #2a3038;
+  --text: #e6e9ee;
+  --muted: #98a1ad;
+  --accent: #7cc4ff;
+  --danger: #ff7a7a;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  /* Spacing from each edge that respects the safe area. A margin is never added
+     to an inset: the larger of the two is used, so they do not stack. */
+  --edge-top: max(var(--safe-top), var(--edge));
+  --edge-right: max(var(--safe-right), var(--edge));
+  --edge-bottom: max(var(--safe-bottom), var(--edge));
+  --edge-left: max(var(--safe-left), var(--edge));
+
+  /* Distance from a control to the screen's edge, and between rows. */
+  --edge: 12px;
+  --gap: 12px;
+  /* The smallest comfortable target on both platforms. */
+  --row: 44px;
+
+  /*
+   * The on-screen controls. One key size in both orientations, so the pads match
+   * when the phone turns. In portrait the D-pad (three keys) and the A/B pair
+   * (two and a half keys) sit side by side, with 12px at each edge and 10px
+   * between them: 5.5 keys and 50px must fit the width. That is 64px at 402px,
+   * the iPhone 17 Pro. Never smaller than a finger's target. A and B are a
+   * quarter larger than the other keys.
+   */
+  --key: clamp(44px, calc((100vw - 50px) / 5.5), 64px);
+
+  --ab: calc(var(--key) * 1.25);
+
+  /* The pads' look: the panel color of the other buttons, a light outline, and a
+     dark hairline outside it, so a pad reads over the black around the picture,
+     and its edge still shows over a bright part of the picture. */
+  --pad-fill: color-mix(in srgb, var(--panel) 82%, transparent);
+  --pad-line: rgba(255, 255, 255, 0.3);
+  --pad-ring: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  --pad-ink: rgba(255, 255, 255, 0.92);
+  /* How solid the controls are while showing. Fully, in portrait, where they sit
+     on the black under the picture. Landscape lowers it (below), where they lie
+     over the picture. */
+  --controls-opacity: 1;
+
+  --ctrl-bg: color-mix(in srgb, var(--panel) 58%, transparent);
+  --ctrl-line: color-mix(in srgb, var(--line) 72%, transparent);
+  color-scheme: dark;
+}
+
+/*
+ * In portrait the keys also have to fit under the picture, to the bottom of what
+ * the browser shows: the picture is 0.9 of the width, under the bar and the top
+ * inset, and the D-pad, the gap and the Select/Start row sit below it. In a
+ * browser tab, where the toolbar takes the bottom of the screen, this gives the
+ * smaller size.
+ */
+@media (orientation: portrait) {
+  :root {
+    --key: clamp(
+      44px,
+      min(
+        calc((100vw - 50px) / 5.5),
+        calc(
+          (100dvh - var(--edge-top) - var(--edge-bottom) - 56px - 90vw - 76px) /
+            3
+        )
+      ),
+      64px
+    );
+  }
+}
+
+/*
+ * Native feel: nothing on the page is selectable, and no long-press menu or
+ * callout appears. The WebKit prefixes are still needed on iOS.
+ */
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
+}
+
+/*
+ * No pinch-zoom or double-tap zoom anywhere: `touch-action: none` on the app,
+ * and `pan-y` on the scrolling overlays, which still scroll vertically. The
+ * scroll container is what decides, so the game's page never pans or bounces.
+ * The library is the exception: it scrolls as the page does (see below).
+ */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  /* Pure black: iOS paints the area outside the viewport's safe zones from the
+     page background, and a grey here shows as a band around the game. */
+  background: #000;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
+}
+
+body {
+  background: #000;
+  color: var(--text);
+  font:
+    15px/1.4 system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  overscroll-behavior: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* shell */
+
+/* Fixed to the viewport, so its height is the browser's own layout, not a unit
+   that an installed iOS app reports short. */
+.app {
+  position: fixed;
+  inset: 0;
+  container-type: size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    "bar"
+    "screen";
+  overflow: hidden;
+  touch-action: none;
+  background: #000;
+}
+
+/* Nearest-neighbour upscale: a Game Boy pixel stays a hard-edged square. */
+.screen {
+  grid-area: screen;
+  align-self: start;
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: contain;
+  image-rendering: pixelated;
+  touch-action: none;
+}
+
+@media (orientation: landscape) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: "screen";
+  }
+
+  /* The picture is the full height, and 10:9 of it wide. */
+  .screen {
+    width: calc(100cqh * 10 / 9);
+    height: 100%;
+    justify-self: center;
+  }
+}

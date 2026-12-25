@@ -1,7 +1,7 @@
 /**
  * The icons, as inline SVG. They take the button's color through
  * `currentColor`, so they need no icon font or image, and the styling lives in
- * styles.css (`.icon`).
+ * src/styles (`.icon`).
  */
 import type { ReactNode } from "react";
 
@@ -96,7 +96,7 @@ export function DebugIcon() {
   );
 }
 
-/** A triangle pointing up: the D-pad's arrows, turned in styles.css. */
+/** A triangle pointing up: the D-pad's arrows, turned in src/styles. */
 export function ArrowIcon() {
   return (
     <Icon className="arrow">

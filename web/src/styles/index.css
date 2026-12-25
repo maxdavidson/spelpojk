@@ -1,0 +1,25 @@
+/*
+ * The stylesheet. The page is the picture and its controls, edge to edge.
+ *
+ * The app is one fixed, full-screen layout: the picture under the bar, the full
+ * width in portrait and centred at full height in landscape. The on-screen
+ * controls are not part of it. They lie translucent over the corners of the
+ * screen, and hide while a keyboard or a gamepad is in use. Overlays (the
+ * library, the menu and errors) cover the whole screen.
+ *
+ * Insets: the background is black to every edge, so the picture and the
+ * overlays use the full screen. Only the controls and the bar are kept clear of
+ * the notch, the rounded corners and the home indicator, through the safe-area
+ * constants below. `viewport-fit=cover` (index.html) is what makes them non-zero.
+ *
+ * Sizes come from the app's own box (container query units on `.app`), not from
+ * the viewport height units. On an installed iOS app those units leave out the
+ * safe areas (WebKit bug 254868), which would make the controls too tall.
+ */
+
+@import "./base.css";
+@import "./bar.css";
+@import "./controls.css";
+@import "./sheets.css";
+@import "./library.css";
+@import "./debug.css";

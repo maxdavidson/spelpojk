@@ -1,0 +1,107 @@
+/* Portrait: a row above the picture. Landscape: over the top-left corner, since
+   the picture takes the full height there. */
+.bar {
+  grid-area: bar;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--row);
+  /* The bar keeps clear of the notch and the rounded corners. The picture does
+     not: it takes the whole screen, and only the bar and the controls are inset.
+     The gap under the icons matches the gap above them, so the bar sits evenly
+     between the top edge and the picture. */
+  padding: var(--edge-top) var(--edge-right) var(--edge) var(--edge-left);
+}
+
+/* Square buttons with an SVG icon: the menu and the mute toggle. */
+.icon-button {
+  width: var(--row);
+  height: var(--row);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--text);
+  background: var(--ctrl-bg);
+  border: 1px solid var(--ctrl-line);
+  border-radius: 12px;
+}
+
+.icon {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Status on the right of the bar: sound prompts, then the frame rate. */
+.bar-status {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The sound prompt: a tap is needed before the speaker can start. */
+.chip {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 50%, transparent);
+  border-radius: 999px;
+}
+
+@media (orientation: landscape) {
+  /* The bar's two halves go to opposite corners: the menu top-left, the sound
+     and frame rate top-right. Both sit on the app, so the bar itself is not a box. */
+  .bar {
+    display: contents;
+  }
+
+  .menu-button,
+  .bar-status {
+    position: absolute;
+    top: var(--edge-top);
+    z-index: 3;
+  }
+
+  .menu-button {
+    left: var(--edge-left);
+  }
+
+  .bar-status {
+    right: var(--edge-right);
+    margin-left: 0;
+  }
+}
+
+/* The speed on the bar: as tall as the icon buttons beside it, and as easy to tap. */
+.speed-button {
+  height: var(--row);
+  padding: 0 14px;
+  color: var(--text);
+  background: var(--ctrl-bg);
+  border: 1px solid var(--ctrl-line);
+  border-radius: 12px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Sound is off only because the speed is not 1x: the icon is dimmed, not changed. */
+.icon-button.implicit-off {
+  opacity: 0.45;
+}
+
+/* The debug view button, while the view is open. */
+.icon-button.active {
+  color: var(--accent);
+}
