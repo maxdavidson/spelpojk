@@ -2,6 +2,7 @@
   "name": "spelpojk",
   "private": true,
   "version": "0.0.0",
+  "license": "MIT",
   "description": "npm workspaces for the spelpojk browser player (web/) and its generated wasm glue (wasm/)",
   "workspaces": [
     "web",

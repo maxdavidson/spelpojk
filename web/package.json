@@ -2,6 +2,7 @@
   "name": "spelpojk-web",
   "private": true,
   "version": "0.0.0",
+  "license": "MIT",
   "type": "module",
   "description": "Browser frontend for the spelpojk Game Boy core",
   "scripts": {
