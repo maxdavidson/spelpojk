@@ -1,7 +1,7 @@
 /**
  * The debug view: the frame pacing, the audio clock and the audio ring, live.
- * It sits over the top of the picture, and is shown from a tap on the frame rate.
- * Two pages: the status (controls and numbers), and the charts.
+ * It sits over the top of the picture: the controls, then the numbers beside the
+ * charts.
  */
 import {
   useEffect,
@@ -30,7 +30,7 @@ const CHART_MS = 20000;
 const CHART_WIDTH = 300;
 const CHART_HEIGHT = 36;
 
-/** One value in the status grid: a small label above it. */
+/** One value: a small label beside it. */
 function Cell({
   label,
   children,
@@ -151,7 +151,7 @@ function TimeChart({
   );
 }
 
-/** The numbers on the status page, two to a row. */
+/** The numbers, one to a row. */
 function StatusCells({
   s,
   speed,

@@ -249,13 +249,6 @@ button {
   min-width: 0;
 }
 
-.fps {
-  color: var(--muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
 /* The sound prompt: a tap is needed before the speaker can start. */
 .chip {
   min-height: 36px;
@@ -497,10 +490,6 @@ button {
   background: color-mix(in srgb, var(--bg) 94%, transparent);
 }
 
-.overlay.library {
-  background: var(--bg);
-}
-
 .overlay > * {
   margin: auto;
 }
@@ -600,7 +589,6 @@ button {
 /* ---------------- library ---------------- */
 
 /* The library fills the screen and starts at the top, not in the middle. */
-/* The library: a full-screen overlay. */
 .overlay.library {
   position: relative;
   inset: auto;
@@ -949,14 +937,6 @@ p.empty {
 
 /* ---------------- debug view ---------------- */
 
-/* The frame rate is a button now, so it looks as it did as text. */
-.fps {
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: pointer;
-}
-
 /* Over the top of the picture. Taps pass through, so it never blocks the game. */
 .debug-panel {
   position: absolute;
@@ -986,39 +966,6 @@ p.empty {
   color: inherit;
   font: inherit;
   pointer-events: auto;
-}
-
-.debug-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.debug-row > span:first-child,
-.debug-spark-row > span:first-child {
-  color: var(--muted);
-}
-
-.debug-spark-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.debug-spark-row > span:first-child {
-  width: 30px;
-}
-
-.debug-spark {
-  flex: 1;
-  height: 26px;
-}
-
-.debug-spark polyline {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 1.5;
-  vector-effect: non-scaling-stroke;
 }
 
 /* ---------------- audio lab and timing histograms ---------------- */
@@ -1069,7 +1016,7 @@ p.empty {
 
 .debug-chart-svg polyline {
   fill: none;
-  stroke: #9ecbff;
+  stroke: var(--accent);
   stroke-width: 1.2;
   vector-effect: non-scaling-stroke;
 }
@@ -1079,19 +1026,6 @@ p.empty {
   stroke-dasharray: 3 3;
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
-}
-
-/* ---- debug view: two pages, the status in a two-column grid ---- */
-
-.debug-tabs {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.debug-tabs .active {
-  border-color: #9ecbff;
-  color: #9ecbff;
 }
 
 .debug-controls {
@@ -1110,22 +1044,6 @@ p.empty {
 .debug-label {
   color: var(--muted);
   font-size: 10px;
-}
-
-.debug-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px 14px;
-}
-
-.debug-cell {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.debug-cell.wide {
-  grid-column: 1 / -1;
 }
 
 .debug-chart-head {
@@ -1168,7 +1086,7 @@ p.empty {
   color: var(--accent);
 }
 
-/* The status page: one label and value a row, so the list never splits into columns. */
+/* The numbers: one label and value a row. */
 .debug-list {
   display: flex;
   flex-direction: column;
@@ -1181,11 +1099,6 @@ p.empty {
   gap: 8px;
   align-items: baseline;
   min-width: 0;
-}
-
-/* Values start in one column, so a wrapped value stays under its own start. */
-.debug-row > span:last-child {
-  text-align: left;
 }
 
 /* The debug view on one page: the status on the left, the charts on the right, both
