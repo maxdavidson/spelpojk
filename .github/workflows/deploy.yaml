@@ -1,0 +1,80 @@
+name: Deploy web player
+
+# Builds the browser player and publishes it to GitHub Pages on every push
+# to main. The build reuses the same steps as CI: the wasm glue must be
+# built (release) before the Vite bundle.
+#
+# Note: the player prefers SharedArrayBuffer for its audio ring, which
+# needs Cross-Origin-Opener-Policy / Cross-Origin-Embedder-Policy headers.
+# GitHub Pages cannot send those, so the page runs the ScriptProcessor
+# fallback (web/src/emulator/audio.ts). The player works; the shared-memory
+# audio path does not.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Sets the GITHUB_TOKEN permissions to allow deployment to GitHub Pages.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Allow only one concurrent deployment, but let it finish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build web player
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Set up Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v2
+
+      # The wasm-bindgen CLI and test runner must be the exact version that
+      # Cargo.lock pins; the wasm package's build script fails otherwise.
+      - name: Install wasm-bindgen CLI
+        run: |
+          version=$(awk -F'"' '/^name = "wasm-bindgen"$/ {getline; print $2}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "=$version" --locked
+
+      - name: Install npm packages
+        run: npm ci
+
+      # Builds the release wasm (via the web package's prebuild) and the
+      # Vite bundle into web/dist.
+      - name: Build web player
+        run: npm run build --workspace spelpojk-web
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: web/dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
