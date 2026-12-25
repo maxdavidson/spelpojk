@@ -78,6 +78,15 @@ pub fn load_battery(
   Ok(())
 }
 
+/// Write through a temp file and a rename, so a crash or a full disk leaves the
+/// previous save intact.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+  let mut tmp = path.as_os_str().to_owned();
+  tmp.push(".tmp");
+  std::fs::write(&tmp, bytes)?;
+  std::fs::rename(&tmp, path)
+}
+
 /// Persist battery RAM to the save file. Warns instead of failing:
 /// losing a save on quit must never crash the frontend.
 pub fn save_battery(emu: &Engine, rom_path: &str) {
@@ -85,7 +94,7 @@ pub fn save_battery(emu: &Engine, rom_path: &str) {
   if bytes.is_empty() {
     return;
   }
-  if let Err(e) = std::fs::write(sav_path(rom_path), &bytes) {
+  if let Err(e) = write_atomic(&sav_path(rom_path), &bytes) {
     eprintln!("warning: failed to save battery RAM: {e}");
   }
 }

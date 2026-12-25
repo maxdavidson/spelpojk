@@ -177,6 +177,8 @@ impl ApplicationHandler for App {
           }
         }
       }
+      // The key-up of a key held here goes to the window that takes the focus.
+      WindowEvent::Focused(false) => self.held = [false; 8],
       WindowEvent::ModifiersChanged(mods) => self.mods = mods,
       WindowEvent::KeyboardInput { event, .. } => {
         let pressed = event.state == ElementState::Pressed;
@@ -214,11 +216,14 @@ impl ApplicationHandler for App {
     }
 
     let mut produced = false;
-    if self.paused {
-      // Refresh the wall clock so a pause does not bank time: without this,
-      // the first resume tick would add the whole pause duration.
+    if self.paused || self.turbo {
+      // Neither runs on the wall clock, so keep it current: without this, the
+      // first frame after would add the whole time spent there.
       self.wall_acc = Duration::ZERO;
       self.wall_last = Instant::now();
+    }
+    if self.paused {
+      // Nothing runs.
     } else if self.turbo {
       // Turbo: no clock at all, as many frames as fit per wake. The audio
       // backlog cap drops the oldest, so memory stays bounded.
@@ -242,13 +247,13 @@ impl ApplicationHandler for App {
       let now = Instant::now();
       self.wall_acc += now - self.wall_last;
       self.wall_last = now;
+      // A stall is not paid back as a burst: at most a few frames are owed.
+      self.wall_acc =
+        self.wall_acc.min(MAX_FRAMES_PER_WAKE * video::FRAME_PERIOD);
       while self.wall_acc >= video::FRAME_PERIOD {
         self.tick_frame();
         produced = true;
         self.wall_acc -= video::FRAME_PERIOD;
-      }
-      if self.wall_acc > 4 * video::FRAME_PERIOD {
-        self.wall_acc = Duration::ZERO;
       }
     }
 

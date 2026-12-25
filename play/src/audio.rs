@@ -10,6 +10,10 @@ use cpal::{BufferSize, SampleRate, Stream, StreamConfig};
 /// Audio backlog target (~2 GB frames of source samples): produce
 /// while below it, so output tracks the device clock on any display.
 pub const TARGET_FRAMES: usize = 2 * 740;
+/// Longest backlog kept, in source frames. Turbo makes sound faster than the
+/// device plays it; the game waits for the backlog to drain once turbo ends,
+/// so a long one would freeze it.
+const MAX_QUEUED_FRAMES: usize = 2 * TARGET_FRAMES;
 /// Per-wake production cap: spiral-of-death guard for slow hosts.
 pub const MAX_FRAMES_PER_WAKE: u32 = 4;
 
@@ -201,8 +205,7 @@ impl AudioOut {
   }
 
   /// Queue a frame's samples (L,R interleaved); drops the oldest past
-  /// ~1 s of backlog so a stalled consumer cannot grow memory without
-  /// bound.
+  /// `MAX_QUEUED_FRAMES`.
   ///
   /// # Panics
   ///
@@ -210,9 +213,9 @@ impl AudioOut {
   /// another thread panicked while holding it.
   pub fn push(&self, samples: &[i16]) {
     let mut st = self.state.lock().expect("audio queue lock must not fail");
-    while st.samples.len() > 2 * 44_100 {
-      st.samples.pop_front();
-    }
     st.samples.extend(samples);
+    // Whole L,R pairs, so the channels keep their places.
+    let excess = (st.samples.len() / 2).saturating_sub(MAX_QUEUED_FRAMES);
+    st.samples.drain(..2 * excess);
   }
 }
