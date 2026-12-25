@@ -36,6 +36,10 @@ browser with `DecompressionStream`, so there is no inflate library.
 | A / B | X / Z, or K / J |
 | Start / Select | Enter / Backspace or Shift |
 
+In a game, V changes the speed, B the frame blend and G the pixel grid. Escape
+resumes from the pause menu. In the library, Enter or Space plays the focused
+game and Delete removes it, after asking.
+
 Gamepads and on-screen touch controls work too. Every source sets its own
 bits of the button mask, so two sources can be held at once.
 
@@ -67,7 +71,8 @@ A service worker needs a secure origin, so offline support is tested on
 | `src/emulator/storage.ts` | IndexedDB library: each ROM stored with its battery save. |
 | `src/emulator/zip.ts` | ZIP container parsing and CRC-32. |
 | `src/audio/` | The AudioWorklet processor, and the shared-memory ring it reads. |
-| `src/components/` | ROM picker, screen, touch controls, fullscreen. |
+| `src/components/` | The library, the screen, the touch controls, and the sheets over them: the pause menu, the lab, About. |
+| `src/settings.ts` | The picture's settings (blend, grid, color), kept in localStorage. |
 
 **Pacing.** Emulation runs on wall-clock time, not on display refreshes,
 except at 1x with sound on over the shared-memory ring (see Audio routes),
