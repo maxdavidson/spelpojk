@@ -10,13 +10,7 @@
  * found whether the game arrives as a `.gb` or inside a `.zip`, and playing a
  * stored ROM never needs the Compression Streams API.
  */
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { readCartridge, type CartridgeInfo } from "../emulator/cartridge";
 import {
   deleteRom,
@@ -28,7 +22,7 @@ import {
   type StoredRom,
 } from "../emulator/storage";
 import { canInflateZips, readRomFromFile } from "../emulator/zip";
-import { formatSavedAt, formatSize } from "./format";
+import { formatSavedAt, formatSize, gameName } from "./format";
 import { BatteryIcon, ClockIcon, InfoIcon, VibrateIcon } from "./icons";
 import { SwipeRow } from "./SwipeRow";
 
@@ -62,49 +56,49 @@ function colorLabel(color: CartridgeInfo["color"]): string {
   }
 }
 
-/**
- * One of the cartridge's features, in a fixed slot. A feature the cartridge has
- * is bright; one it does not have is dimmed, so the slots line up across rows.
- */
-function Feature({
-  on,
-  label,
-  icon,
-}: {
-  on: boolean;
-  label: string;
-  icon: ReactNode;
-}) {
+/** The cartridge's specs in one line, such as "GBC only · MBC3 · 2 MB · 32 KB RAM". */
+function specs(rom: StoredRom): string {
+  const cart = rom.cartridge;
+  if (!cart) {
+    return formatSize(rom.size);
+  }
+  const parts = [colorLabel(cart.color)];
+  // A cartridge without a memory controller reports "ROM", which says nothing
+  // beside its size.
+  if (cart.mapper !== "ROM") {
+    parts.push(cart.mapper);
+  }
+  parts.push(formatSize(cart.romBytes));
+  if (cart.ramBytes > 0) {
+    parts.push(`${formatSize(cart.ramBytes)} RAM`);
+  }
+  return parts.join(" · ");
+}
+
+/** The hardware the cartridge has beside its chips. Nothing shows for what it lacks. */
+function Features({ cart }: { cart: CartridgeInfo }) {
   return (
-    <span
-      className={on ? "rom-feature on" : "rom-feature"}
-      role="img"
-      title={label}
-      aria-label={`${label}: ${on ? "yes" : "no"}`}
-    >
-      {icon}
+    <span className="rom-features">
+      {cart.battery && (
+        <span role="img" title="Battery save" aria-label="Battery save">
+          <BatteryIcon />
+        </span>
+      )}
+      {cart.rtc && (
+        <span role="img" title="Real-time clock" aria-label="Real-time clock">
+          <ClockIcon />
+        </span>
+      )}
+      {cart.rumble && (
+        <span role="img" title="Rumble" aria-label="Rumble">
+          <VibrateIcon />
+        </span>
+      )}
     </span>
   );
 }
 
-/**
- * One of the cartridge's specs as a pill. A spec the cartridge does not have is
- * dimmed, so the pills keep their places in every row.
- */
-function Pill({
-  off = false,
-  children,
-}: {
-  off?: boolean;
-  children: ReactNode;
-}) {
-  return <span className={off ? "rom-pill off" : "rom-pill"}>{children}</span>;
-}
-
-/**
- * One ROM's row: its picture, its name and save, its specs as pills, and its
- * features. The pills and the features share the right side, in columns.
- */
+/** One ROM's row: its picture, then its name, its last save and its cartridge. */
 function RomRow({
   rom,
   picture,
@@ -112,10 +106,6 @@ function RomRow({
   rom: StoredRom;
   picture: Entry["picture"];
 }) {
-  const cart = rom.cartridge ?? null;
-  const saved = picture
-    ? `Saved ${formatSavedAt(picture.savedAt)}`
-    : "No save yet";
   return (
     <div className="rom">
       {picture ? (
@@ -125,52 +115,21 @@ function RomRow({
       )}
       <span className="rom-text">
         <span className="name" title={rom.name}>
-          {rom.name}
+          {gameName(rom.name)}
         </span>
-        {cart?.title && <span className="meta">{cart.title}</span>}
-        <span className="meta">{saved}</span>
-      </span>
-      <span className="rom-side">
-        <span className="rom-pills">
-          {cart ? (
-            <>
-              <Pill>{cart.mapper}</Pill>
-              <Pill>{colorLabel(cart.color)}</Pill>
-              <Pill>ROM {formatSize(cart.romBytes)}</Pill>
-              {cart.ramBytes > 0 ? (
-                <Pill>RAM {formatSize(cart.ramBytes)}</Pill>
-              ) : (
-                <Pill off>No RAM</Pill>
-              )}
-            </>
-          ) : (
-            <Pill>ROM {formatSize(rom.size)}</Pill>
-          )}
+        <span className="meta saved">
+          {picture ? `Saved ${formatSavedAt(picture.savedAt)}` : "No save yet"}
+          {rom.cartridge && <Features cart={rom.cartridge} />}
         </span>
-        <span className="rom-features">
-          <Feature
-            on={cart?.battery ?? false}
-            label="Battery save"
-            icon={<BatteryIcon />}
-          />
-          <Feature
-            on={cart?.rtc ?? false}
-            label="Real-time clock"
-            icon={<ClockIcon />}
-          />
-          <Feature
-            on={cart?.rumble ?? false}
-            label="Rumble"
-            icon={<VibrateIcon />}
-          />
-        </span>
+        <span className="meta">{specs(rom)}</span>
       </span>
     </div>
   );
 }
 
 export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
-  const [entries, setEntries] = useState<readonly Entry[]>([]);
+  // Null until the first read is done, so a full library never shows as empty.
+  const [entries, setEntries] = useState<readonly Entry[] | null>(null);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   // The row whose Delete action is showing, after a swipe, if any.
@@ -221,7 +180,7 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
   // A ROM stored before its header was read gets it now, once. The bytes are
   // read here, one ROM at a time, and not when the library lists.
   useEffect(() => {
-    for (const { rom } of entries) {
+    for (const { rom } of entries ?? []) {
       if (rom.cartridge !== undefined || inspected.current.has(rom.id)) {
         continue;
       }
@@ -244,7 +203,7 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
   // the list is replaced, and when the library closes.
   useEffect(
     () => () => {
-      for (const entry of entries) {
+      for (const entry of entries ?? []) {
         if (entry.picture) {
           URL.revokeObjectURL(entry.picture.url);
         }
@@ -376,14 +335,21 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
           />
         </header>
 
-        {entries.length === 0 ? (
-          <p className="empty">Add a .gb, .gbc or .zip to start.</p>
-        ) : (
+        {entries?.length === 0 && (
+          <div className="empty">
+            <h2>No games yet</h2>
+            <p>
+              Add a .gb, .gbc or .zip file, or drop one here. It stays on this
+              device.
+            </p>
+          </div>
+        )}
+        {entries !== null && entries.length > 0 && (
           <ul className="rom-list">
             {entries.map(({ rom, picture }) => (
               <li key={rom.id}>
                 <SwipeRow
-                  label={`Play ${rom.name}`}
+                  label={`Play ${gameName(rom.name)}`}
                   open={revealed === rom.id}
                   onOpenChange={(open) => {
                     setRevealed(open ? rom.id : null);
@@ -395,10 +361,11 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
                     onGesture();
                     void play(rom.id);
                   }}
+                  onDeleteKey={() => setConfirming(rom.id)}
                   action={
                     <button
                       className="swipe-delete"
-                      aria-label={`Delete ${rom.name}`}
+                      aria-label={`Delete ${gameName(rom.name)}`}
                       disabled={busy}
                       onClick={() => setConfirming(rom.id)}
                     >
@@ -411,7 +378,7 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
                 {confirming === rom.id && (
                   <div className="confirm">
                     <span className="confirm-text">
-                      <span className="confirm-name">{rom.name}</span>
+                      <span className="confirm-name">{gameName(rom.name)}</span>
                       <span className="confirm-question">
                         Delete this game and its save?
                       </span>
@@ -457,8 +424,10 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
               browser&apos;s IndexedDB.
             </p>
             <p>
-              Icons on a game show what its cartridge has. Bright means yes.
+              To delete a game, swipe it to the left, or press Delete while it
+              is focused.
             </p>
+            <p>Icons on a game show what its cartridge has:</p>
             <ul className="legend">
               <li>
                 <BatteryIcon /> Battery save

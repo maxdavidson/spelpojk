@@ -632,7 +632,7 @@ html:has(.overlay.library) #root {
 
 .library-page {
   width: 100%;
-  max-width: 520px;
+  max-width: 1080px;
   text-align: left;
 }
 
@@ -684,94 +684,57 @@ html:has(.overlay.library) #root {
   border-radius: 12px;
 }
 
-p.empty {
-  margin: 48px 0 0;
+.empty {
+  max-width: 300px;
+  margin: 22vh auto 0;
   text-align: center;
   color: var(--muted);
 }
 
+.empty h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  color: var(--text);
+}
+
+.empty p {
+  margin: 0;
+}
+
+/* One column on a phone, and as many as fit on a wider screen. */
 .rom-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  align-items: start;
   gap: 8px;
 }
 
-/* A row's content: its picture, its name and details, and its right side. */
+/* A row's content: its picture, then its name and details. */
 .rom {
-  /* The row's height: the feature icons' column, so the picture fills the card. */
+  /* The picture's height, and so the row's: a two-line name and two lines under it. */
   --rom-h: 78px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 56px;
+  gap: 14px;
 }
 
-/* The right side: the specs as pills, then the features, each in a column. */
-.rom-side {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: var(--rom-h);
-}
-
-/* The specs: one pill each, stacked and right-aligned, all the same width. */
-.rom-pills {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 4px;
-}
-
-.rom-pill {
-  box-sizing: border-box;
-  width: 84px;
-  height: 16px;
-  padding: 0 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 14px;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* A spec the cartridge does not have, such as no RAM: dimmed, not removed. */
-.rom-pill.off {
-  color: var(--line);
-}
-
-/* The row's features: three fixed slots in a column, dimmed when absent. */
+/* The hardware the cartridge has, beside its last save. */
 .rom-features {
   flex: none;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
   gap: 6px;
 }
 
-.rom-feature {
-  width: 22px;
-  height: 22px;
+.rom-features > span {
   display: grid;
-  place-items: center;
-  color: var(--line);
 }
 
-.rom-feature.on {
-  color: var(--text);
-}
-
-.rom-feature .icon {
-  width: 18px;
-  height: 18px;
+.rom-features .icon {
+  width: 14px;
+  height: 14px;
 }
 
 /* The About sheet's key to the feature icons. */
@@ -896,21 +859,30 @@ p.empty {
   flex-direction: column;
 }
 
-.rom .name,
-.rom .meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+/* Two lines at most: region and version tags make names long. */
 .rom .name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
   font-weight: 600;
+  line-height: 1.3;
 }
 
 .rom .meta {
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rom .saved {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* A ROM's automatic save picture, at the start of its row. */

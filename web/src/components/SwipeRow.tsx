@@ -25,10 +25,12 @@ interface SwipeRowProps {
   onOpenChange: (open: boolean) => void;
   /** A tap on a closed row. */
   onTap: () => void;
+  /** Delete or Backspace on the row: the way to the action without a swipe. */
+  onDeleteKey: () => void;
   /** The action behind the row. */
   action: ReactNode;
   children: ReactNode;
-  /** Accessible name for the row, which opens on Enter. */
+  /** Accessible name for the row, which opens on Enter or Space. */
   label: string;
 }
 
@@ -36,6 +38,7 @@ export function SwipeRow({
   open,
   onOpenChange,
   onTap,
+  onDeleteKey,
   action,
   children,
   label,
@@ -99,8 +102,12 @@ export function SwipeRow({
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Enter" && !open) {
-      onTap();
+    if (event.key === "Enter" || event.key === " ") {
+      // Space would scroll the page as well.
+      event.preventDefault();
+      onClick();
+    } else if (event.key === "Delete" || event.key === "Backspace") {
+      onDeleteKey();
     }
   };
 

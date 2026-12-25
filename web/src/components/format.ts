@@ -30,3 +30,8 @@ export function formatSavedAt(time: number): string {
   }
   return date.toLocaleString([], options);
 }
+
+/** A ROM's file name without its extension, for showing. */
+export function gameName(fileName: string): string {
+  return fileName.replace(/\.(gbc?|zip)$/i, "");
+}
