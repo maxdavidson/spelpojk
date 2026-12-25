@@ -83,6 +83,32 @@ function specs(rom: StoredRom): string {
 }
 
 /**
+ * The same specs as pills, for a wide screen. A spec the cartridge does not have
+ * is dimmed, so the pills keep their places in every row.
+ */
+function SpecPills({ rom }: { rom: StoredRom }) {
+  const cart = rom.cartridge;
+  return (
+    <span className="rom-pills">
+      {cart ? (
+        <>
+          <span className="rom-pill">{cart.mapper}</span>
+          <span className="rom-pill">{colorLabel(cart.color)}</span>
+          <span className="rom-pill">ROM {formatSize(cart.romBytes)}</span>
+          {cart.ramBytes > 0 ? (
+            <span className="rom-pill">RAM {formatSize(cart.ramBytes)}</span>
+          ) : (
+            <span className="rom-pill off">No RAM</span>
+          )}
+        </>
+      ) : (
+        <span className="rom-pill">ROM {formatSize(rom.size)}</span>
+      )}
+    </span>
+  );
+}
+
+/**
  * One of the cartridge's features, in a fixed slot. A feature the cartridge has
  * is bright; one it does not have is dimmed, so the slots line up across rows.
  */
@@ -134,6 +160,7 @@ function RomRow({
         </span>
         <span className="meta specs">{specs(rom)}</span>
       </span>
+      <SpecPills rom={rom} />
       <span className="rom-features">
         <Feature
           on={rom.cartridge?.battery ?? false}

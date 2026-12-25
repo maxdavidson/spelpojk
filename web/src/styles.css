@@ -735,7 +735,7 @@ html:has(.overlay.library) #root {
 
 .library-page {
   width: 100%;
-  max-width: 1080px;
+  max-width: 760px;
   text-align: left;
 }
 
@@ -804,14 +804,12 @@ html:has(.overlay.library) #root {
   margin: 0;
 }
 
-/* One column on a phone, and as many as fit on a wider screen. */
 .rom-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
-  align-items: start;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
 }
 
@@ -995,6 +993,47 @@ html:has(.overlay.library) #root {
 /* Wraps on a narrow screen, since the end of the line is as useful as its start. */
 .rom .specs {
   white-space: normal;
+}
+
+/* The specs as pills need a wide row: on a phone they would cut the names short,
+   so there the specs are a line under the name. */
+.rom-pills {
+  display: none;
+}
+
+@media (min-width: 640px) {
+  .rom .specs {
+    display: none;
+  }
+
+  /* One pill each, stacked, all the same width. */
+  .rom-pills {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+}
+
+.rom-pill {
+  width: 84px;
+  height: 16px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A spec the cartridge does not have, such as no RAM: dimmed, not removed. */
+.rom-pill.off {
+  color: var(--line);
 }
 
 /* A ROM's automatic save picture, at the start of its row. */
