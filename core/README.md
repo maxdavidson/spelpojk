@@ -52,8 +52,8 @@ Debugging hooks: `cpu_regs`, `read` (side-effect free), `write`,
 | `engine.rs`, `engine/` | Public `Engine`, the per-M-cycle scheduler (`tick.rs`), save states (`save.rs`). |
 | `cpu.rs`, `cpu/` | Registers and the micro-op executor (`step.rs`), the micro-op tables (`micro.rs`), ALU. `exec.rs`/`flow.rs` are the legacy executor, compiled for tests only as an oracle. |
 | `instr.rs` | Opcode decoding (mnemonics, operands). |
-| `bus.rs` | CPU-visible address map: device routing, PPU locks, OAM DMA bus conflicts, VRAM DMA. |
-| `memory.rs` | WRAM, VRAM, OAM, HRAM, I/O registers, CGB banking and palettes, DMA state, the OAM corruption bug. |
+| `bus.rs` | CPU-visible address map: device routing and PPU locks. `bus/dma.rs`: the DMA copies and OAM DMA bus conflicts. |
+| `memory.rs` | WRAM, VRAM, OAM, HRAM, I/O registers, CGB banking and palettes, the OAM corruption bug. `memory/dma.rs`: DMA state. |
 | `ppu.rs`, `ppu/fifo.rs` | Line and mode timing, STAT and interrupts; the per-dot pixel pipeline. |
 | `apu.rs`, `apu/` | Registers, frame sequencer, channels, mixer and 44.1 kHz resampler. |
 | `timer.rs`, `serial.rs`, `joypad.rs`, `interrupts.rs` | The small devices. |

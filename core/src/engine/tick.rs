@@ -39,7 +39,7 @@ impl Engine {
   /// SRAM, which only the bus reaches.
   fn step(&mut self) -> (u32, u32) {
     let ran = run_instruction(&mut self.cpu, &mut self.ppu, &mut self.dev);
-    drain_hdma_block(&mut self.dev);
+    self.dev.bus().drain_hdma_block();
     ran
   }
 
@@ -206,29 +206,6 @@ impl Engine {
     }
     run
   }
-}
-
-/// Copy one `HBlank` DMA block when the PPU has entered `HBlank`. The copy runs
-/// through the bus so the source may be ROM or SRAM, which `Memory` alone
-/// cannot reach. Advancing by one block per drain lets a multi-block run copy
-/// contiguous regions rather than overwriting the same sixteen bytes. Overflow
-/// past VRAM stops the transfer early (Pan Docs).
-fn drain_hdma_block(dev: &mut Devices) {
-  if !dev.mem.hdma_hblank_pending() {
-    return;
-  }
-  dev.mem.clear_hdma_hblank_pending();
-  let (src, dst) = dev.mem.hdma_block();
-  if dst.wrapping_add(16) > 0xA000 {
-    dev.mem.finish_gdma(0);
-    return;
-  }
-  for j in 0..16u16 {
-    let byte = dev.bus().read(src.wrapping_add(j));
-    dev.mem.write(dst.wrapping_add(j), byte);
-  }
-  dev.mem.add_dma_stall(1);
-  dev.mem.advance_hdma_block();
 }
 
 #[cfg(test)]

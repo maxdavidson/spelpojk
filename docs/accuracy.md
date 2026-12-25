@@ -57,10 +57,10 @@ the tests that pin it.
 | DMG boot counter | `timer.rs` | `$ABCF` | Mooneye `boot_div-dmgABCmgb` (M-cycle) and `boot_sclk_align-dmgABCmgb` (T-cycle) |
 | Serial edge offset | `serial.rs` | counter + 2 | Gambatte `serial/*`, Mooneye `boot_sclk_align` |
 | TAC enable glitch | `timer.rs` | DMG only | Mooneye `rapid_toggle`; Gambatte `tima/tc0x_1stopstart_offset2` (CGB) |
-| VRAM DMA overhead | `memory.rs` (`add_dma_stall`) | 2 M-cycles a transfer | Gambatte `dma/gdma_cycles_*` |
+| VRAM DMA overhead | `memory/dma.rs` (`add_dma_stall`) | 2 M-cycles a transfer | Gambatte `dma/gdma_cycles_*` |
 | Speed-switch halt | `cpu/step.rs` | 0x20008 / 4 - 1 M-cycles | Gambatte `speedchange/*` |
 | Square channel start delay | `apu/channel.rs` | 8 T-cycles | Gambatte `sound/ch1_duty*` |
-| CGB WRAM bank swap during OAM DMA | `bus.rs` (`dma_wram_address`) | reads `$D000`→bank 0, writes `$C000`→switchable | Gambatte `oamdma/*busypop*`, `*busypush*` |
+| CGB WRAM bank swap during OAM DMA | `bus/dma.rs` (`dma_wram_address`) | reads `$D000`→bank 0, writes `$C000`→switchable | Gambatte `oamdma/*busypop*`, `*busypush*` |
 
 ## Known gaps
 
