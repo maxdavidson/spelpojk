@@ -399,10 +399,37 @@ export async function loadProgress(
   );
 }
 
-export async function deleteProgress(id: string): Promise<void> {
+async function deleteProgress(id: string): Promise<void> {
   await transact(STORE_STATE, "readwrite", (tx) =>
     tx.objectStore(STORE_STATE).delete(id),
   );
+}
+
+/**
+ * The saved progress for a ROM, or undefined if it has none.
+ *
+ * Progress is keyed by the ROM's content hash. Battery saves from before that
+ * were filed under the file name, so the first open moves one across. Errors
+ * propagate on purpose: progress that cannot be read must stop the game from
+ * starting, or the first save would write a fresh one over the real one.
+ */
+export async function loadGameProgress(
+  key: string,
+  name: string,
+): Promise<StoredProgress | undefined> {
+  const stored = await loadProgress(key);
+  if (stored) {
+    return stored;
+  }
+  const legacy = await loadProgress(name);
+  if (!legacy) {
+    return undefined;
+  }
+  await saveProgress(key, new Uint8Array(legacy.battery));
+  // The copy under the hash is in place. A legacy row that cannot be deleted is
+  // only clutter, so its failure does not block the game.
+  await deleteProgress(name).catch(() => undefined);
+  return loadProgress(key);
 }
 
 /** The picture of each ROM's automatic save, keyed by ROM. */

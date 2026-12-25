@@ -178,13 +178,7 @@ function useControlsVisible(input: InputManager): {
  * finger can slide onto any button. Fingers that start on the picture press
  * nothing.
  */
-export function TouchControls({
-  onPress,
-  input,
-}: {
-  onPress: (button: Button, pressed: boolean) => void;
-  input: InputManager;
-}) {
+export function TouchControls({ input }: { input: InputManager }) {
   const { visible, faded } = useControlsVisible(input);
   const controlsRef = useRef<HTMLDivElement>(null);
   const dpadRef = useRef<HTMLDivElement>(null);
@@ -203,10 +197,10 @@ export function TouchControls({
       if (count === 0) {
         tick();
         setHeldMask((mask) => mask | (1 << button));
-        onPress(button, true);
+        input.setTouch(button, true);
       }
     },
-    [onPress],
+    [input],
   );
 
   const release = useCallback(
@@ -218,9 +212,9 @@ export function TouchControls({
       }
       holders.current.delete(button);
       setHeldMask((mask) => mask & ~(1 << button));
-      onPress(button, false);
+      input.setTouch(button, false);
     },
-    [onPress],
+    [input],
   );
 
   /** Make a finger hold exactly the buttons under it at this point. */
@@ -293,12 +287,12 @@ export function TouchControls({
   useEffect(
     () => () => {
       for (const button of holders.current.keys()) {
-        onPress(button, false);
+        input.setTouch(button, false);
       }
       holders.current.clear();
       fingers.current.clear();
     },
-    [onPress],
+    [input],
   );
 
   // Hiding the controls lets go of whatever they still hold.
@@ -308,11 +302,11 @@ export function TouchControls({
     }
     fingers.current.clear();
     for (const button of holders.current.keys()) {
-      onPress(button, false);
+      input.setTouch(button, false);
     }
     holders.current.clear();
     setHeldMask(0);
-  }, [visible, onPress]);
+  }, [visible, input]);
 
   const isHeld = (button: Button) => (heldMask & (1 << button)) !== 0;
 
