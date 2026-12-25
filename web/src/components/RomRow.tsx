@@ -90,11 +90,11 @@ function Feature({
  * One ROM's row: its picture, then its name, its last save and its cartridge, and
  * the cartridge's features down the right side.
  */
-export function RomRow({ rom, picture }: Pick<Entry, "rom" | "picture">) {
+export function RomRow({ rom, savedAt, picture }: Omit<Entry, "lastUsed">) {
   return (
     <div className="rom">
       {picture ? (
-        <img className="rom-thumb" src={picture.url} alt="" />
+        <img className="rom-thumb" src={picture} alt="" />
       ) : (
         <span className="rom-thumb empty" aria-hidden="true" />
       )}
@@ -103,7 +103,7 @@ export function RomRow({ rom, picture }: Pick<Entry, "rom" | "picture">) {
           {gameName(rom.name)}
         </span>
         <span className="meta">
-          {picture ? `Saved ${formatSavedAt(picture.savedAt)}` : "No save yet"}
+          {savedAt === null ? "No save yet" : `Saved ${formatSavedAt(savedAt)}`}
         </span>
         <span className="meta specs">{specs(rom)}</span>
       </span>

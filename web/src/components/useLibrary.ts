@@ -16,8 +16,10 @@ import {
 /** A ROM as the library shows it. */
 export interface Entry {
   readonly rom: StoredRom;
-  /** The automatic save's picture, as an object URL, or null without a save. */
-  readonly picture: { readonly url: string; readonly savedAt: number } | null;
+  /** When its save was made, or null without one. */
+  readonly savedAt: number | null;
+  /** The save's picture, as an object URL, or null if it has none. */
+  readonly picture: string | null;
   /** When the ROM was last used: the later of its import and its last save. */
   readonly lastUsed: number;
 }
@@ -25,6 +27,8 @@ export interface Entry {
 export function useLibrary(report: (cause: unknown) => void): {
   /** Null until the first read is done, so a full library never shows as empty. */
   entries: readonly Entry[] | null;
+  /** Read the list again, after a game's save has changed. */
+  refresh: () => void;
   /** Delete a game and its save. */
   remove: (id: string) => void;
 } {
@@ -41,11 +45,9 @@ export function useLibrary(report: (cause: unknown) => void): {
               const picture = pictures.get(rom.id);
               return {
                 rom,
-                picture: picture
-                  ? {
-                      url: URL.createObjectURL(picture.thumb),
-                      savedAt: picture.savedAt,
-                    }
+                savedAt: picture?.savedAt ?? null,
+                picture: picture?.thumb
+                  ? URL.createObjectURL(picture.thumb)
                   : null,
                 lastUsed: Math.max(rom.addedAt, picture?.savedAt ?? 0),
               };
@@ -86,7 +88,7 @@ export function useLibrary(report: (cause: unknown) => void): {
     () => () => {
       for (const entry of entries ?? []) {
         if (entry.picture) {
-          URL.revokeObjectURL(entry.picture.url);
+          URL.revokeObjectURL(entry.picture);
         }
       }
     },
@@ -100,5 +102,5 @@ export function useLibrary(report: (cause: unknown) => void): {
     [refresh, report],
   );
 
-  return { entries, remove };
+  return { entries, refresh, remove };
 }

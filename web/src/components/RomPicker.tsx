@@ -2,8 +2,9 @@
  * The library: the page shown when no game is running. It lists the ROMs stored
  * in this browser, each with its cartridge details and the picture of its
  * automatic save, and starts them. Tapping a row plays it; swiping a row to the
- * left reveals Delete, which still asks before it removes anything. Files are
- * added with the Add button, or by dropping them anywhere on the page.
+ * left reveals Delete, which still asks before it removes anything. The button at
+ * a row's end opens the game's menu: its save, and Delete again. Files are added
+ * with the Add button, or by dropping them anywhere on the page.
  *
  * Archives are unpacked on import (see `zip.ts`), and the library holds the bare
  * ROM. Its battery save is keyed by a hash of those bytes, so the same save is
@@ -16,7 +17,8 @@ import { loadRom, saveRom } from "../emulator/storage";
 import { readRomFromFile } from "../emulator/zip";
 import { AboutSheet } from "./AboutSheet";
 import { gameName } from "./format";
-import { InfoIcon } from "./icons";
+import { GameSheet } from "./GameSheet";
+import { InfoIcon, MoreIcon } from "./icons";
 import { RomRow } from "./RomRow";
 import { SwipeRow } from "./SwipeRow";
 import { useLibrary } from "./useLibrary";
@@ -38,6 +40,8 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
   const [revealed, setRevealed] = useState<string | null>(null);
   // The ROM whose Delete is waiting for confirmation, if any.
   const [confirming, setConfirming] = useState<string | null>(null);
+  // The ROM whose menu is open, if any.
+  const [menu, setMenu] = useState<string | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -48,7 +52,8 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
     [onError],
   );
 
-  const { entries, remove } = useLibrary(report);
+  const { entries, refresh, remove } = useLibrary(report);
+  const menuRom = entries?.find(({ rom }) => rom.id === menu)?.rom;
 
   // One import or library load at a time. A second drop can arrive while the
   // first is still reading, and it must not start a second game.
@@ -180,7 +185,7 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
         )}
         {entries !== null && entries.length > 0 && (
           <ul className="rom-list">
-            {entries.map(({ rom, picture }) => (
+            {entries.map(({ rom, savedAt, picture }) => (
               <li key={rom.id}>
                 <SwipeRow
                   label={`Play ${gameName(rom.name)}`}
@@ -196,6 +201,20 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
                     void play(rom.id);
                   }}
                   onDeleteKey={() => setConfirming(rom.id)}
+                  aside={
+                    <button
+                      className="rom-more"
+                      aria-label={`More for ${gameName(rom.name)}`}
+                      disabled={busy}
+                      onClick={() => {
+                        setRevealed(null);
+                        setConfirming(null);
+                        setMenu(rom.id);
+                      }}
+                    >
+                      <MoreIcon />
+                    </button>
+                  }
                   action={
                     <button
                       className="swipe-delete"
@@ -207,7 +226,7 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
                     </button>
                   }
                 >
-                  <RomRow rom={rom} picture={picture} />
+                  <RomRow rom={rom} savedAt={savedAt} picture={picture} />
                 </SwipeRow>
                 {confirming === rom.id && (
                   <div className="confirm">
@@ -244,6 +263,18 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
         )}
       </div>
 
+      {menuRom && (
+        <GameSheet
+          rom={menuRom}
+          onClose={() => setMenu(null)}
+          onImported={refresh}
+          onDelete={() => {
+            setMenu(null);
+            remove(menuRom.id);
+          }}
+          onError={report}
+        />
+      )}
       {showInfo && <AboutSheet onClose={() => setShowInfo(false)} />}
     </div>
   );

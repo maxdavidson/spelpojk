@@ -54,10 +54,13 @@ export interface StoredProgress {
   };
 }
 
-/** The picture of a ROM's automatic save, as PNG. */
+/**
+ * What the library shows of a ROM's save: when it was made, and its picture as
+ * PNG. An imported save has no picture until the game is next saved.
+ */
 export interface StoredPicture {
   romId: string;
-  thumb: Blob;
+  thumb: Blob | null;
   savedAt: number;
 }
 
@@ -391,6 +394,30 @@ export async function saveProgress(
   }
 }
 
+/**
+ * Replace a ROM's progress with a battery save from a file. The automatic save
+ * state goes, since it holds the old battery: a start resumes the state, and the
+ * imported save would never be seen.
+ */
+export async function importBattery(
+  id: string,
+  battery: Uint8Array,
+): Promise<void> {
+  const savedAt = Date.now();
+  await transact([STORE_STATE, STORE_THUMBS], "readwrite", (tx) => {
+    tx.objectStore(STORE_THUMBS).put({
+      romId: id,
+      thumb: null,
+      savedAt,
+    } satisfies StoredPicture);
+    return tx.objectStore(STORE_STATE).put({
+      romId: id,
+      battery: battery.slice().buffer,
+      savedAt,
+    } satisfies StoredProgress);
+  });
+}
+
 export async function loadProgress(
   id: string,
 ): Promise<StoredProgress | undefined> {
@@ -432,7 +459,7 @@ export async function loadGameProgress(
   return loadProgress(key);
 }
 
-/** The picture of each ROM's automatic save, keyed by ROM. */
+/** The time and picture of each ROM's save, keyed by ROM. */
 export async function listPictures(): Promise<Map<string, StoredPicture>> {
   const all = await transact<StoredPicture[]>(STORE_THUMBS, "readonly", (tx) =>
     tx.objectStore(STORE_THUMBS).getAll(),

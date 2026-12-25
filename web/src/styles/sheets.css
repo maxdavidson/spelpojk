@@ -70,6 +70,10 @@ dialog.overlay::backdrop {
   font-size: 13px;
 }
 
+.sheet .sheet-foot {
+  margin: 16px 0 0;
+}
+
 /* One full-width row per action, each a large target. */
 .menu-list {
   display: flex;

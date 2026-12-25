@@ -41,6 +41,9 @@ In a game, V changes the speed, B the frame blend and G the pixel grid. Escape
 resumes from the pause menu. In the library, Enter or Space plays the focused
 game and Delete removes it, after asking.
 
+The "…" button on a game's row exports its battery save as a `.sav`, imports one
+from another emulator, or deletes the game.
+
 Gamepads and on-screen touch controls work too. Every source sets its own
 bits of the button mask, so two sources can be held at once.
 
@@ -98,4 +101,6 @@ a ScriptProcessorNode on the main thread. That route stutters under load.
 
 **Saves.** Battery RAM is written to IndexedDB, beside the ROM it belongs
 to, every 30 seconds while the game runs, and when the page is hidden or
-closed.
+closed. An exported `.sav` is that RAM, followed by the clock's 48-byte footer on
+a cartridge with one. It does not hold the save state, and an import deletes the
+state, since a start would resume it over the imported save.

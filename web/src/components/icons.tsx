@@ -28,6 +28,15 @@ export function MenuIcon() {
   );
 }
 
+/** Three dots: more actions for a game. */
+export function MoreIcon() {
+  return (
+    <Icon>
+      <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth="3" />
+    </Icon>
+  );
+}
+
 /** A speaker with sound waves when the sound is on, and with a cross when muted. */
 export function SpeakerIcon({ muted }: { muted: boolean }) {
   return (

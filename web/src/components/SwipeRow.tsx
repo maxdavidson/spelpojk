@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type PointerEvent,
   type ReactNode,
 } from "react";
@@ -27,6 +28,8 @@ interface SwipeRowProps {
   onTap: () => void;
   /** Delete or Backspace on the row: the way to the action without a swipe. */
   onDeleteKey: () => void;
+  /** A button at the row's end, which slides with it but is not part of its tap. */
+  aside: ReactNode;
   /** The action behind the row. */
   action: ReactNode;
   children: ReactNode;
@@ -39,6 +42,7 @@ export function SwipeRow({
   onOpenChange,
   onTap,
   onDeleteKey,
+  aside,
   action,
   children,
   label,
@@ -47,7 +51,8 @@ export function SwipeRow({
   // puts it.
   const [drag, setDrag] = useState<number | null>(null);
   const press = useRef<{ x: number; base: number; id: number } | null>(null);
-  // Set by a drag, so the click that may follow it is not taken as a tap.
+  // Set by a drag, so the click that may follow it is not taken as a tap, on the
+  // row or on the button at its end.
   const moved = useRef(false);
 
   const rest = open ? -REVEAL_PX : 0;
@@ -89,11 +94,14 @@ export function SwipeRow({
     setDrag(null);
   };
 
-  const onClick = () => {
+  const onClickCapture = (event: MouseEvent<HTMLDivElement>) => {
     if (moved.current) {
       moved.current = false;
-      return;
+      event.stopPropagation();
     }
+  };
+
+  const activate = () => {
     if (open) {
       onOpenChange(false);
     } else {
@@ -105,7 +113,7 @@ export function SwipeRow({
     if (event.key === "Enter" || event.key === " ") {
       // Space would scroll the page as well.
       event.preventDefault();
-      onClick();
+      activate();
     } else if (event.key === "Delete" || event.key === "Backspace") {
       onDeleteKey();
     }
@@ -116,20 +124,26 @@ export function SwipeRow({
       <div className="swipe-action">{action}</div>
       <div
         className="swipe-front"
-        role="button"
-        tabIndex={0}
-        aria-label={label}
-        aria-expanded={open}
         data-dragging={drag !== null}
         style={{ transform: `translateX(${offset}px)` }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={endPress}
         onPointerCancel={endPress}
-        onClick={onClick}
-        onKeyDown={onKeyDown}
+        onClickCapture={onClickCapture}
       >
-        {children}
+        <div
+          className="swipe-tap"
+          role="button"
+          tabIndex={0}
+          aria-label={label}
+          aria-expanded={open}
+          onClick={activate}
+          onKeyDown={onKeyDown}
+        >
+          {children}
+        </div>
+        {aside}
       </div>
     </div>
   );

@@ -17,11 +17,11 @@ export function AboutSheet({ onClose }: { onClose: () => void }) {
       <p>
         Your game is saved every 30 seconds, and when you leave it. Nothing
         leaves your device: ROMs and saves are kept in this browser&apos;s
-        IndexedDB.
+        IndexedDB. Clearing the browser&apos;s data deletes them.
       </p>
       <p>
-        To delete a game, swipe it to the left, or press Delete while it is
-        focused.
+        The button at the end of a game&apos;s row exports its save to a file,
+        imports one, or deletes the game.
       </p>
       <p>Icons on a game show what its cartridge has:</p>
       <ul className="legend">
