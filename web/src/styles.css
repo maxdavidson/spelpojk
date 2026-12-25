@@ -971,6 +971,11 @@ html:has(.overlay.library) #root {
   white-space: nowrap;
 }
 
+/* Wraps on a narrow screen, since the end of the line is as useful as its start. */
+.rom .specs {
+  white-space: normal;
+}
+
 /* A ROM's automatic save picture, at the start of its row. */
 .rom-thumb {
   flex: none;

@@ -132,7 +132,7 @@ function RomRow({
         <span className="meta">
           {picture ? `Saved ${formatSavedAt(picture.savedAt)}` : "No save yet"}
         </span>
-        <span className="meta">{specs(rom)}</span>
+        <span className="meta specs">{specs(rom)}</span>
       </span>
       <span className="rom-features">
         <Feature
