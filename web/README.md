@@ -18,6 +18,7 @@ npm install
 npm run dev        # debug wasm build, then the Vite dev server
 npm run dev:https  # the same over HTTPS with a self-signed certificate, on the LAN
 npm run build      # release wasm build, typecheck, production bundle in dist/
+npm run logo       # redraw the icons and the wordmark, after editing scripts/logo.mjs
 ```
 
 The glue for `spelpojk-wasm` is generated into `../wasm/dist/debug/` and

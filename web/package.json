@@ -14,6 +14,7 @@
     "typecheck": "tsc -b --noEmit",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
+    "logo": "node scripts/logo.mjs",
     "timer-suite": "node scripts/timer-suite.mjs",
     "test": "node --test scripts/*.test.mjs"
   },

@@ -77,8 +77,21 @@ html:has(.overlay.library) #root {
 
 .brand {
   margin: 0;
-  font-size: 22px;
-  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-mark {
+  width: 40px;
+  height: 40px;
+}
+
+/* 3px for each of its pixels. The letters without a tail are what lines up with
+   the mark's middle, so the tails hang below. */
+.brand-word {
+  height: 27px;
+  margin-top: 6px;
 }
 
 .library-actions {

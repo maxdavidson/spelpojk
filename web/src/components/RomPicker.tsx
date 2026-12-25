@@ -129,7 +129,10 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
     >
       <div className="library-page" data-over={dragging}>
         <header className="library-head">
-          <h1 className="brand">spelpojk</h1>
+          <h1 className="brand">
+            <img className="brand-mark" src="./favicon.svg" alt="" />
+            <img className="brand-word" src="./wordmark.svg" alt="spelpojk" />
+          </h1>
           <div className="library-actions">
             <button
               className="icon-button"
