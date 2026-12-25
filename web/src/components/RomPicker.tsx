@@ -24,6 +24,7 @@ import {
 import { canInflateZips, readRomFromFile } from "../emulator/zip";
 import { formatSavedAt, formatSize, gameName } from "./format";
 import { BatteryIcon, ClockIcon, InfoIcon, VibrateIcon } from "./icons";
+import { Sheet } from "./Sheet";
 import { SwipeRow } from "./SwipeRow";
 
 interface RomPickerProps {
@@ -411,47 +412,44 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
       </div>
 
       {showInfo && (
-        <div className="overlay">
-          <div className="sheet">
-            <h2>About spelpojk</h2>
-            <p>
-              Add a <code>.gb</code> or <code>.gbc</code> ROM, or a{" "}
-              <code>.zip</code> containing one.
+        <Sheet title="About spelpojk" onClose={() => setShowInfo(false)}>
+          <p>
+            Add a <code>.gb</code> or <code>.gbc</code> ROM, or a{" "}
+            <code>.zip</code> containing one.
+          </p>
+          <p>
+            Your game is saved every 30 seconds, and when you leave it. Nothing
+            leaves your device: ROMs and saves are kept in this browser&apos;s
+            IndexedDB.
+          </p>
+          <p>
+            To delete a game, swipe it to the left, or press Delete while it is
+            focused.
+          </p>
+          <p>Icons on a game show what its cartridge has:</p>
+          <ul className="legend">
+            <li>
+              <BatteryIcon /> Battery save
+            </li>
+            <li>
+              <ClockIcon /> Real-time clock
+            </li>
+            <li>
+              <VibrateIcon /> Rumble
+            </li>
+          </ul>
+          {!canInflate && (
+            <p className="note">
+              This browser cannot unzip <code>.zip</code> files: the Compression
+              Streams API is missing. Extract the ROM first.
             </p>
-            <p>
-              Your game is saved every 30 seconds, and when you leave it.
-              Nothing leaves your device: ROMs and saves are kept in this
-              browser&apos;s IndexedDB.
-            </p>
-            <p>
-              To delete a game, swipe it to the left, or press Delete while it
-              is focused.
-            </p>
-            <p>Icons on a game show what its cartridge has:</p>
-            <ul className="legend">
-              <li>
-                <BatteryIcon /> Battery save
-              </li>
-              <li>
-                <ClockIcon /> Real-time clock
-              </li>
-              <li>
-                <VibrateIcon /> Rumble
-              </li>
-            </ul>
-            {!canInflate && (
-              <p className="note">
-                This browser cannot unzip <code>.zip</code> files: the
-                Compression Streams API is missing. Extract the ROM first.
-              </p>
-            )}
-            <div className="menu-list">
-              <button className="btn-row" onClick={() => setShowInfo(false)}>
-                Close
-              </button>
-            </div>
+          )}
+          <div className="menu-list">
+            <button className="btn-row" onClick={() => setShowInfo(false)}>
+              Close
+            </button>
           </div>
-        </div>
+        </Sheet>
       )}
     </div>
   );

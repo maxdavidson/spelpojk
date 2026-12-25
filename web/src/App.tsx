@@ -32,7 +32,6 @@ import {
 import type { Button, ButtonMask } from "./emulator/buttons";
 import { Emulator, type EmulatorStatus } from "./emulator/Emulator";
 import { BLEND_MODES } from "./emulator/blend";
-import { GRID_MODES } from "./emulator/grid";
 import { getHistory, getStats, publishStats } from "./emulator/debugStore";
 import type { LabApi } from "./emulator/lab";
 import { InputManager } from "./emulator/input";
@@ -52,14 +51,21 @@ import {
   type StoredProgress,
 } from "./emulator/storage";
 import { frameThumbnail } from "./emulator/thumbnail";
-import { formatSavedAt } from "./components/format";
+import { PauseSheet } from "./components/PauseSheet";
 import { RomPicker } from "./components/RomPicker";
 import { Screen } from "./components/Screen";
+import { Sheet } from "./components/Sheet";
 import { DebugIcon, MenuIcon, SpeakerIcon } from "./components/icons";
 import { DebugPanel } from "./components/DebugPanel";
 import { LabSheet } from "./components/LabSheet";
 import { TouchControls } from "./components/TouchControls";
 import { useFullscreen } from "./components/useFullscreen";
+import {
+  applyPictureSettings,
+  loadPictureSettings,
+  savePictureSettings,
+  type PictureSettings,
+} from "./settings";
 
 /** Save the game this often while it runs, in milliseconds. */
 const AUTOSAVE_MS = 30 * 1000;
@@ -157,12 +163,34 @@ export function App() {
   const [rumble] = useState(() => new Rumble());
   // The debug view, shown from a tap on the frame rate.
   const [debugOn, setDebugOn] = useState(false);
-  // The frame blend mode, for the pause sheet. A ref too, since a new emulator
-  // reads it.
-  // The index of 50/50 in BLEND_MODES: the default, since it removes the flicker
-  // of sprites that blink every other frame.
-  const [blendMode, setBlendMode] = useState(1);
-  const blendRef = useRef(1);
+  // The picture's settings, for the pause sheet. A ref too, since a new emulator
+  // reads them.
+  const [picture, setPicture] = useState(loadPictureSettings);
+  const pictureRef = useRef(picture);
+  const changePicture = useCallback((change: Partial<PictureSettings>) => {
+    const next = { ...pictureRef.current, ...change };
+    pictureRef.current = next;
+    setPicture(next);
+    savePictureSettings(next);
+    if (hostRef.current) {
+      applyPictureSettings(hostRef.current, next);
+    }
+  }, []);
+  const cycleBlend = useCallback(
+    () =>
+      changePicture({
+        blend: (pictureRef.current.blend + 1) % BLEND_MODES.length,
+      }),
+    [changePicture],
+  );
+  const toggleGrid = useCallback(
+    () => changePicture({ grid: !pictureRef.current.grid }),
+    [changePicture],
+  );
+  const toggleColor = useCallback(
+    () => changePicture({ color: !pictureRef.current.color }),
+    [changePicture],
+  );
   // The game's speed, picked in the debug view. A ref too, since a new emulator
   // reads it.
   const [speed, setSpeed] = useState<Speed>(1);
@@ -180,33 +208,6 @@ export function App() {
       ),
     );
     hostRef.current?.setClock(!mutedRef.current, speedFactor(next));
-  }, []);
-  const cycleBlend = useCallback(() => {
-    const next = (blendRef.current + 1) % BLEND_MODES.length;
-    blendRef.current = next;
-    setBlendMode(next);
-    hostRef.current?.setBlend(BLEND_MODES[next]?.weights ?? [1]);
-  }, []);
-  // The pixel grid, as the pause sheet's row sets it. A ref too, since a new
-  // emulator reads it. On by default: the index of "on" in GRID_MODES.
-  const [gridMode, setGridMode] = useState(1);
-  const gridRef = useRef(1);
-  const cycleGrid = useCallback(() => {
-    const next = (gridRef.current + 1) % GRID_MODES.length;
-    gridRef.current = next;
-    setGridMode(next);
-    const grid = GRID_MODES[next];
-    hostRef.current?.setGrid(grid?.gap ?? 0, grid?.level ?? 1);
-  }, []);
-  // Color correction, as the pause sheet's row sets it: on by default. A ref
-  // too, since a new emulator reads it.
-  const [colorOn, setColorOn] = useState(true);
-  const colorRef = useRef(true);
-  const toggleColor = useCallback(() => {
-    const next = !colorRef.current;
-    colorRef.current = next;
-    setColorOn(next);
-    hostRef.current?.setColorCorrection(next);
   }, []);
   // V cycles the speed, B the frame blend and G the pixel grid. The chip shows
   // only while the game runs, so V waits for that; the blend and grid rows are in
@@ -241,13 +242,13 @@ export function App() {
         if (key === "b") {
           cycleBlend();
         } else {
-          cycleGrid();
+          toggleGrid();
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [cycleSpeed, cycleBlend, cycleGrid, status, title]);
+  }, [cycleSpeed, cycleBlend, toggleGrid, status, title]);
 
   // ---- persistence ---------------------------------------------------------
 
@@ -385,10 +386,7 @@ export function App() {
             onStats: (stats) => publishStats(stats),
           });
           hostRef.current = host;
-          host.setBlend(BLEND_MODES[blendRef.current]?.weights ?? [1]);
-          const grid = GRID_MODES[gridRef.current];
-          host.setGrid(grid?.gap ?? 0, grid?.level ?? 1);
-          host.setColorCorrection(colorRef.current);
+          applyPictureSettings(host, pictureRef.current);
           host.setClock(!mutedRef.current, speedFactor(speedRef.current));
           host.setOutputRate(audio.sampleRate);
           setAudioRing(endpoint.kind === "sab");
@@ -825,62 +823,35 @@ export function App() {
           onError={setError}
         />
       )}
-      {title && (paused || menuOpen) && (
-        <div className="overlay">
-          <div className="sheet">
-            <h2>{title}</h2>
-            <p className="status">
-              Paused
-              {pads > 0 ? " · controller connected" : null}
-            </p>
-            <div className="menu-list">
-              <button className="btn-primary" onClick={resumeGame}>
-                Resume
-              </button>
-              {autoSavedAt !== null && (
-                <button className="btn-row" onClick={() => void loadSlot()}>
-                  Load auto save · {formatSavedAt(autoSavedAt)}
-                </button>
-              )}
-              <button className="btn-row" onClick={() => void resetGame()}>
-                Reset
-              </button>
-              <button className="btn-row" onClick={cycleBlend}>
-                Frame blend: {BLEND_MODES[blendMode]?.label}
-              </button>
-              <button className="btn-row" onClick={cycleGrid}>
-                Pixel grid: {GRID_MODES[gridMode]?.label}
-              </button>
-              <button className="btn-row" onClick={toggleColor}>
-                Color correction: {colorOn ? "on" : "off"}
-              </button>
-              {fullscreen.supported && (
-                <button className="btn-row" onClick={fullscreen.toggle}>
-                  {fullscreen.state === "on" ? "Exit fullscreen" : "Fullscreen"}
-                </button>
-              )}
-              <button
-                className="btn-row btn-danger"
-                onClick={() => void quitToLibrary()}
-              >
-                Quit to library
-              </button>
-            </div>
-          </div>
-        </div>
+      {title && sheetOpen && (
+        <PauseSheet
+          fileName={title}
+          controllerConnected={pads > 0}
+          autoSavedAt={autoSavedAt}
+          picture={picture}
+          fullscreen={
+            fullscreen.supported
+              ? { active: fullscreen.active, toggle: fullscreen.toggle }
+              : null
+          }
+          onResume={resumeGame}
+          onLoad={() => void loadSlot()}
+          onReset={() => void resetGame()}
+          onQuit={() => void quitToLibrary()}
+          onCycleBlend={cycleBlend}
+          onToggleGrid={toggleGrid}
+          onToggleColor={toggleColor}
+        />
       )}
       {error && (
-        <div className="overlay">
-          <div className="sheet">
-            <h2>Something went wrong</h2>
-            <p className="error">{error}</p>
-            <div className="menu-list">
-              <button className="btn-row" onClick={() => setError(null)}>
-                Dismiss
-              </button>
-            </div>
+        <Sheet title="Something went wrong" onClose={() => setError(null)}>
+          <p className="error">{error}</p>
+          <div className="menu-list">
+            <button className="btn-row" onClick={() => setError(null)}>
+              Dismiss
+            </button>
           </div>
-        </div>
+        </Sheet>
       )}
     </main>
   );

@@ -1,22 +1,10 @@
 /**
- * Fullscreen control.
+ * Fullscreen control: the picture uses the whole screen without the page being
+ * installed to the home screen.
  *
- * A mobile player wants the picture to use the whole screen, and the Fullscreen
- * API is the only way to get it — hiding the URL bar needs the page to have been
- * launched from the home screen, which nobody does.
- *
- * The API is a mess of prefixes and optional methods, which is why this wraps
- * it rather than calling `element.requestFullscreen()` directly: Safari has its
- * own spelling on `Element` (`webkitRequestFullscreen`) and on `Document`
- * (`webkitFullscreenElement`), and `exitFullscreen` is missing on the
- * document in some versions. Guarding each one keeps a browser that supports
- * none of them from throwing on mount.
- *
- * The one platform where this does not work is the iPhone: iOS Safari does not
- * implement the Fullscreen API for elements at all (only video, and only
- * video that is playing). An iPad works. That is a platform limitation, not a
- * gap here — hence the explicit "fullscreen is unavailable" state the UI can
- * read, so it can say so instead of offering a button that does nothing.
+ * Safari has its own spelling of the API on `Element` and on `Document`, and
+ * some versions miss parts of it, so each call is guarded. The iPhone has no
+ * element fullscreen at all; `supported` is false there, and no button shows.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -83,8 +71,6 @@ function exitFullscreen(): void {
   void Promise.resolve(leave.call(doc)).catch(() => {});
 }
 
-export type FullscreenState = "off" | "on" | "unsupported";
-
 /**
  * Track whether fullscreen is active, and expose a toggle.
  *
@@ -94,8 +80,8 @@ export type FullscreenState = "off" | "on" | "unsupported";
  * would then be wrong and the button would offer "exit" while already out.
  */
 export function useFullscreen(): {
-  state: FullscreenState;
   supported: boolean;
+  active: boolean;
   toggle: () => void;
 } {
   const [supported] = useState(fullscreenSupported);
@@ -129,9 +115,5 @@ export function useFullscreen(): {
     }
   }, [supported]);
 
-  return {
-    state: supported ? (active ? "on" : "off") : "unsupported",
-    supported,
-    toggle,
-  };
+  return { supported, active, toggle };
 }

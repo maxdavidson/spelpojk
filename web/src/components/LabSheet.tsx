@@ -12,6 +12,7 @@ import {
   type LabApi,
   type TrialResult,
 } from "../emulator/lab";
+import { Sheet } from "./Sheet";
 import { speedFactor, type Speed } from "../emulator/pacingModes";
 
 /** How long each trial measures, in seconds. */
@@ -124,76 +125,73 @@ export function LabSheet({
   }
 
   return (
-    <div className="overlay">
-      <div className="sheet lab">
-        <h2>Audio lab</h2>
-        <p className="note">
-          Route: {route}. Each trial waits 3 s, then measures for {seconds} s.
-          Keep the game running and the screen on.
-        </p>
-        <div className="menu-list">
-          <button className="btn-row" onClick={() => setLowPower((on) => !on)}>
-            Low Power Mode: {lowPower ? "on" : "off"}
-          </button>
-          <button className="btn-row" onClick={() => setUnlocked((on) => !on)}>
-            Unlocked rAF (Safari experimental): {unlocked ? "on" : "off"}
-          </button>
-          <div className="lab-durations">
-            {DURATIONS.map((d) => (
-              <button
-                key={d}
-                className={d === seconds ? "btn-primary" : "btn-row"}
-                onClick={() => setSeconds(d)}
-              >
-                {d} s
-              </button>
-            ))}
-          </div>
-          <button
-            className="btn-primary"
-            onClick={() => void run(LAB_TRIALS.map((_, i) => i))}
-          >
-            Run all {LAB_TRIALS.length} trials
-          </button>
-          {LAB_TRIALS.map((trial, i) => (
+    <Sheet title="Audio lab" className="lab" onClose={onClose}>
+      <p className="note">
+        Route: {route}. Each trial waits 3 s, then measures for {seconds} s.
+        Keep the game running and the screen on.
+      </p>
+      <div className="menu-list">
+        <button className="btn-row" onClick={() => setLowPower((on) => !on)}>
+          Low Power Mode: {lowPower ? "on" : "off"}
+        </button>
+        <button className="btn-row" onClick={() => setUnlocked((on) => !on)}>
+          Unlocked rAF (Safari experimental): {unlocked ? "on" : "off"}
+        </button>
+        <div className="lab-durations">
+          {DURATIONS.map((d) => (
             <button
-              key={trial.name}
-              className="btn-row"
-              onClick={() => void run([i])}
+              key={d}
+              className={d === seconds ? "btn-primary" : "btn-row"}
+              onClick={() => setSeconds(d)}
             >
-              {trial.name}
+              {d} s
             </button>
           ))}
-          <button
-            className="btn-row"
-            onClick={() => {
-              results.current = [];
-              setReport("");
-              setStatus("Cleared.");
-            }}
-          >
-            Clear results
-          </button>
-          <button className="btn-row" onClick={onClose}>
-            Close
-          </button>
         </div>
-        <p className="status">{status}</p>
-        {report !== "" && (
-          <>
-            <textarea
-              ref={reportText}
-              className="lab-report"
-              readOnly
-              value={report}
-              onFocus={(event) => event.currentTarget.select()}
-            />
-            <button className="btn-primary" onClick={() => void copy()}>
-              Copy report
-            </button>
-          </>
-        )}
+        <button
+          className="btn-primary"
+          onClick={() => void run(LAB_TRIALS.map((_, i) => i))}
+        >
+          Run all {LAB_TRIALS.length} trials
+        </button>
+        {LAB_TRIALS.map((trial, i) => (
+          <button
+            key={trial.name}
+            className="btn-row"
+            onClick={() => void run([i])}
+          >
+            {trial.name}
+          </button>
+        ))}
+        <button
+          className="btn-row"
+          onClick={() => {
+            results.current = [];
+            setReport("");
+            setStatus("Cleared.");
+          }}
+        >
+          Clear results
+        </button>
+        <button className="btn-row" onClick={onClose}>
+          Close
+        </button>
       </div>
-    </div>
+      <p className="status">{status}</p>
+      {report !== "" && (
+        <>
+          <textarea
+            ref={reportText}
+            className="lab-report"
+            readOnly
+            value={report}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          <button className="btn-primary" onClick={() => void copy()}>
+            Copy report
+          </button>
+        </>
+      )}
+    </Sheet>
   );
 }
