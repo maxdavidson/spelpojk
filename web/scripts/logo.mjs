@@ -2,18 +2,23 @@
  * Draws the logo and writes every file made from it: the tab icon, the home-screen
  * icons and the library's wordmark. Run `npm run logo` after changing it.
  *
- * "Spelpojk" is Swedish for "game boy", so the mark is a smiling face with a
- * D-pad and an A button for eyes. It has no hair on purpose: a dark
- * fringe makes it look like a real person, and not a nice one. It is drawn on a 32 by 32 grid, so 512
- * and 192 pixels are whole multiples and every pixel stays square. The face is
- * inside the middle circle that Android keeps of a maskable icon.
+ * "Spelpojk" is Swedish for "game boy", so the mark is a smiling face made of a
+ * Game Boy Color's controls: the D-pad is one eye, the B and A buttons are the
+ * other. The shell is Atomic Purple, the see-through one, so the circuit board
+ * shows faintly behind the face.
+ *
+ * It is drawn on a 32 by 32 grid, so 512 and 192 pixels are whole multiples and
+ * every pixel stays square.
  */
 import { writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 
-const SKIN = "#7cc4ff";
-const INK = "#04121f";
-const BUTTON = "#ffd23f";
+const SHELL = "#8f7fd0";
+const TRACE = "#7c6bbd";
+const SOLDER = "#a598dd";
+const INK = "#17131f";
+/** The same as `--accent` in src/styles/base.css. */
+const ACCENT = "#b3a4f5";
 const TEXT = "#e6e9ee";
 
 const GRID = 32;
@@ -21,16 +26,37 @@ const out = (path) => new URL(`../public/${path}`, import.meta.url);
 
 /** The mark, as [color, x, y, width, height], painted in order. */
 const mark = [
-  [SKIN, 0, 0, 32, 32],
+  [SHELL, 0, 0, 32, 32],
+  // The circuit board inside: its traces and a chip, then the solder points.
+  [TRACE, 0, 3, 12, 1],
+  [TRACE, 12, 3, 1, 3],
+  [TRACE, 12, 5, 8, 1],
+  [TRACE, 20, 2, 9, 1],
+  [TRACE, 28, 2, 1, 4],
+  [TRACE, 28, 5, 4, 1],
+  [TRACE, 2, 18, 1, 11],
+  [TRACE, 2, 28, 9, 1],
+  [TRACE, 0, 22, 3, 1],
+  [TRACE, 29, 17, 1, 8],
+  [TRACE, 24, 27, 8, 1],
+  [TRACE, 24, 27, 1, 5],
+  [TRACE, 14, 29, 5, 3],
+  [SOLDER, 1, 3, 1, 1],
+  [SOLDER, 12, 5, 1, 1],
+  [SOLDER, 28, 5, 1, 1],
+  [SOLDER, 2, 22, 1, 1],
+  [SOLDER, 10, 28, 1, 1],
+  [SOLDER, 24, 27, 1, 1],
+  [SOLDER, 29, 17, 1, 1],
   // The left eye: the D-pad.
   [INK, 8, 8, 3, 9],
   [INK, 5, 11, 9, 3],
-  // The right eye: the A button, lit.
-  [INK, 20, 8, 5, 9],
-  [INK, 19, 9, 7, 7],
-  [INK, 18, 10, 9, 5],
-  [BUTTON, 21, 10, 3, 5],
-  [BUTTON, 20, 11, 5, 3],
+  // The right eye: B, then A above it, on the console's slope. The point midway
+  // between them is level with the D-pad's center, and as far from the middle.
+  [INK, 17, 11, 4, 6],
+  [INK, 16, 12, 6, 4],
+  [INK, 24, 8, 4, 6],
+  [INK, 23, 9, 6, 4],
   // The smile.
   [INK, 8, 20, 2, 2],
   [INK, 10, 22, 2, 2],
@@ -39,7 +65,7 @@ const mark = [
   [INK, 22, 20, 2, 2],
 ];
 
-/** The letters of the wordmark. `o` is a pixel in the button's color. */
+/** The letters of the wordmark. `o` is a pixel in the accent color. */
 const letters = {
   s: ["", "", ".###", "#...", ".##.", "...#", "###."],
   p: ["", "", "###.", "#..#", "#..#", "#..#", "###.", "#...", "#..."],
@@ -86,17 +112,28 @@ function chunk(type, data) {
   return Buffer.concat([length, body, check]);
 }
 
-/** The mark as an RGB PNG, `size` pixels square: a multiple of the grid. */
-function png(size) {
-  const scale = size / GRID;
+/** The mark's color at each cell of the grid, as RGB bytes. */
+const cells = Array.from({ length: GRID }, () => Array(GRID));
+for (const [color, x, y, width, height] of mark) {
+  for (let row = y; row < y + height; row += 1) {
+    cells[row].fill(Buffer.from(color.slice(1), "hex"), x, x + width);
+  }
+}
+
+/**
+ * The mark as an RGB PNG, `size` pixels square, with `scale` pixels to a cell. A
+ * mark smaller than the image is centered, and its edge cells run on outward, so
+ * the shell and its traces still reach the sides.
+ */
+function png(size, scale = size / GRID) {
+  const margin = (size - GRID * scale) / 2;
+  const cell = (pixel) =>
+    Math.min(GRID - 1, Math.max(0, Math.floor((pixel - margin) / scale)));
   const stride = 1 + size * 3;
   const pixels = Buffer.alloc(stride * size);
-  for (const [color, x, y, width, height] of mark) {
-    const rgb = Buffer.from(color.slice(1), "hex");
-    for (let row = y * scale; row < (y + height) * scale; row += 1) {
-      for (let column = x * scale; column < (x + width) * scale; column += 1) {
-        rgb.copy(pixels, row * stride + 1 + column * 3);
-      }
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      cells[cell(y)][cell(x)].copy(pixels, y * stride + 1 + x * 3);
     }
   }
   const header = Buffer.alloc(13);
@@ -119,7 +156,7 @@ function wordmark(word) {
     const rows = letters[letter];
     rows.forEach((row, y) => {
       for (const { 0: run, index } of row.matchAll(/#+|o/g)) {
-        const color = run === "o" ? BUTTON : TEXT;
+        const color = run === "o" ? ACCENT : TEXT;
         rects.push(rect([color, left + index, y, run.length, 1]));
       }
     });
@@ -144,7 +181,9 @@ writeFileSync(
 );
 writeFileSync(out("wordmark.svg"), wordmark("spelpojk"));
 writeFileSync(out("icons/icon-512.png"), png(512));
-writeFileSync(out("icons/icon-maskable-512.png"), png(512));
+// Android may cut a maskable icon down to a circle four fifths as wide, so the
+// face is drawn smaller to stay inside it.
+writeFileSync(out("icons/icon-maskable-512.png"), png(512, 12));
 writeFileSync(out("icons/icon-192.png"), png(192));
 // iOS asks for 180 and scales what it gets: 192 keeps the pixels whole.
 writeFileSync(out("icons/apple-touch-icon.png"), png(192));

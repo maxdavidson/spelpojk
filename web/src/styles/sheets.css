@@ -96,7 +96,7 @@ dialog.overlay::backdrop {
 
 .btn-primary {
   background: var(--accent);
-  color: #04121f;
+  color: #17131f;
   border: 0;
   font-weight: 600;
 }
