@@ -447,6 +447,11 @@ export function App() {
         current.start();
         setStatus("running");
         setPaused(false);
+        // The page may have been hidden while the game loaded, and only the change
+        // to hidden pauses a game.
+        if (document.hidden) {
+          pauseGame();
+        }
       } catch (cause) {
         if (!isCurrent()) {
           return;
@@ -454,7 +459,7 @@ export function App() {
         reportFailure(cause);
       }
     },
-    [audio, input, rumble, saveGame, retireGame],
+    [audio, input, rumble, saveGame, retireGame, pauseGame],
   );
 
   // ---- effects -------------------------------------------------------------
@@ -651,7 +656,8 @@ export function App() {
   const resetGame = useCallback(async () => {
     const host = hostRef.current;
     const rom = romBytesRef.current;
-    if (!host || !rom || !romKeyRef.current) {
+    const key = romKeyRef.current;
+    if (!host || !rom || !key) {
       return;
     }
     // A tap, so the context may be restarted here, before the awaits below.
@@ -661,6 +667,10 @@ export function App() {
       await host.load(rom, battery);
     } catch (cause) {
       setError(`Could not restart the game: ${errorText(cause)}`);
+      return;
+    }
+    // The game may have been left while it loaded.
+    if (romKeyRef.current !== key) {
       return;
     }
     host.start();
@@ -684,6 +694,10 @@ export function App() {
     let restored = false;
     try {
       const stored = await loadProgress(key);
+      // The game may have been left while the state was read.
+      if (romKeyRef.current !== key) {
+        return;
+      }
       if (stored?.slot0) {
         await host.restore(new Uint8Array(stored.slot0.state));
         restored = true;

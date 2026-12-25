@@ -134,7 +134,6 @@ export interface TrialResult {
   readonly hist: {
     readonly present: readonly number[];
     readonly raf: readonly number[];
-    readonly timer: readonly number[];
     readonly audioTimer: readonly number[];
     readonly fill: readonly number[];
   };
@@ -211,7 +210,6 @@ export async function runTrial(
     series: {
       present: recentBuckets(api.history("present"), seconds),
       raf: recentBuckets(api.history("raf"), seconds),
-      timer: recentBuckets(api.history("timer"), seconds),
       audioTimer: recentBuckets(api.history("audioTimer"), seconds),
       fill: recentBuckets(api.history("fill"), seconds),
       shown: recentBuckets(api.history("shown"), seconds),
@@ -226,7 +224,6 @@ export async function runTrial(
     hist: {
       present: histogramDelta(a.hist.present, b.hist.present),
       raf: histogramDelta(a.hist.raf, b.hist.raf),
-      timer: histogramDelta(a.hist.timer, b.hist.timer),
       audioTimer: histogramDelta(a.hist.audioTimer, b.hist.audioTimer),
       fill: histogramDelta(a.hist.fill, b.hist.fill),
     },

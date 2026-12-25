@@ -24,7 +24,6 @@ const empty: StoreSnapshot = {
     audioTimer: [],
     fill: [],
     raf: [],
-    timer: [],
     shown: [],
     step: [],
     speed: [],

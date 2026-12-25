@@ -14,13 +14,13 @@ import type { ButtonMask } from "./buttons";
 import type { DebugStats } from "./debugStats";
 import { canvasSize } from "./grid";
 import { MS_EDGES, addToBin, emptyBins } from "./histogram";
+import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
 import type { Sample } from "./timeseries";
 
 /** How many recent frames judge the frame gaps. */
 const FRAME_SAMPLES = 30;
 /** The frame rate is measured over this many milliseconds of frames. */
 const FRAME_RATE_WINDOW_MS = 2_000;
-import type { AudioEndpoint, HostMessage, WorkerMessage } from "./protocol";
 
 export type EmulatorStatus = "idle" | "running" | "paused" | "error";
 
@@ -480,12 +480,10 @@ export class Emulator {
           hist: {
             ...message.stats.hist,
             raf: [...this.#rafBins],
-            timer: [],
           },
           points: {
             ...message.stats.points,
             raf: this.#rafPending.splice(0),
-            timer: [],
             shown: this.#shownPending.splice(0),
           },
         });

@@ -4,11 +4,11 @@
  */
 import type { Sample } from "./timeseries";
 
-/** How many recent ticks the view's graphs show. */
-export const SERIES_LENGTH = 120;
+/** How many recent ticks the medians are taken over. */
+const SERIES_LENGTH = 120;
 
 export interface DebugStats {
-  /** What drives the ticks: the page's frames, or its timer when they run slow. */
+  /** Who presents the frames: the page's ticks, or the worker's own frames. */
   readonly presenter: "page" | "worker";
   /** The measured display refresh rate, in Hz; 0 until it is measured. */
   readonly refreshHz: number;
@@ -33,13 +33,12 @@ export interface DebugStats {
   readonly stalled: boolean;
   /** The fill the ring is held at, in frames. */
   readonly target: number;
-  /** The points since the last report. The page adds `raf` and `timer`. */
+  /** The points since the last report. The page adds `raf` and `shown`. */
   readonly points: {
     readonly present: readonly Sample[];
     readonly audioTimer: readonly Sample[];
     readonly fill: readonly Sample[];
     readonly raf: readonly Sample[];
-    readonly timer: readonly Sample[];
     readonly shown: readonly Sample[];
     /** Game frames each picture advanced: 1 or 2 when the steps are even. */
     readonly step: readonly Sample[];
@@ -48,21 +47,16 @@ export interface DebugStats {
   };
   /** How many times the device stopped reading the ring. */
   readonly stallEvents: number;
-  /** Counts of each timing since the worker started. The page adds `raf` and `timer`. */
+  /** Counts of each timing since the worker started. The page adds `raf`. */
   readonly hist: {
     readonly present: readonly number[];
     readonly audioTimer: readonly number[];
     readonly fill: readonly number[];
     readonly raf: readonly number[];
-    readonly timer: readonly number[];
   };
   /** How long the ticks' messages took to arrive, median and worst, over the recent ticks. */
   readonly deliveryMs: number;
   readonly deliveryMaxMs: number;
-  /** The recent series, oldest first, for the graphs. */
-  readonly series: {
-    fill: readonly number[];
-  };
 }
 
 export interface TickSample {
@@ -71,9 +65,6 @@ export interface TickSample {
   /** Ms the tick's message took to arrive from the page. */
   delivery: number;
   fill: number;
-  presented: boolean;
-  owed: number;
-  advanced: number;
   clockHz: number;
 }
 
@@ -92,7 +83,6 @@ function push(series: number[], value: number): void {
 /** Collects the tick samples, and summarises them for each report. */
 export class StatsCollector {
   readonly #ticks: number[] = [];
-  readonly #fill: number[] = [];
   readonly #delivery: number[] = [];
   #fillMin = Number.POSITIVE_INFINITY;
   #fillMax = Number.NEGATIVE_INFINITY;
@@ -103,15 +93,14 @@ export class StatsCollector {
       push(this.#ticks, sample.interval);
     }
     push(this.#delivery, sample.delivery);
-    push(this.#fill, sample.fill);
     this.#fillMin = Math.min(this.#fillMin, sample.fill);
     this.#fillMax = Math.max(this.#fillMax, sample.fill);
     this.#last = sample;
   }
 
   /**
-   * The summary since the last call. `now` is the tick time that closes the
-   * window; the audio counters and the pacing values come from the caller.
+   * The summary since the last call. The audio counters, the pacing values, the
+   * histograms and the points come from the caller.
    */
   report(
     pacing: {
@@ -152,11 +141,8 @@ export class StatsCollector {
         0,
       ),
       ...audio,
-      hist: { ...histograms, raf: [], timer: [] },
-      points: { ...points, raf: [], timer: [], shown: [] },
-      series: {
-        fill: [...this.#fill],
-      },
+      hist: { ...histograms, raf: [] },
+      points: { ...points, raf: [], shown: [] },
     };
     this.#fillMin = Number.POSITIVE_INFINITY;
     this.#fillMax = Number.NEGATIVE_INFINITY;

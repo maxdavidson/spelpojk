@@ -10,13 +10,16 @@ export interface Sample {
   readonly v: number;
 }
 
-/** The series kept: frame gaps, audio timer gaps, and the ring's fill. */
+/**
+ * The series kept: the gaps between presented frames, audio timer runs and the
+ * page's animation frames; the ring's fill; how long each picture stayed up; the
+ * game frames each picture advanced; and the actual speed.
+ */
 export type SeriesKey =
   | "present"
   | "audioTimer"
   | "fill"
   | "raf"
-  | "timer"
   | "shown"
   | "step"
   | "speed";
@@ -26,7 +29,6 @@ export const SERIES_KEYS: readonly SeriesKey[] = [
   "audioTimer",
   "fill",
   "raf",
-  "timer",
   "shown",
   "step",
   "speed",

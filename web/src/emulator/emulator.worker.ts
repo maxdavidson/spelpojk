@@ -528,8 +528,6 @@ function tick(time: number, delivery: number): void {
     setStalled(ring !== null && audioStopped(performance.now(), fill));
   }
   applyOutputRate();
-  let owed = 0;
-  let advanced = 0;
   // Above 1x, and below max, the owed cycles run in chunks between messages, as max does.
   const chunked = speedFactor > 1 && speedFactor !== Infinity;
   if (chunked) {
@@ -547,40 +545,33 @@ function tick(time: number, delivery: number): void {
     const ran = runLockedFrames();
     if (ran !== null) {
       handled = true;
-      owed = wallOwed;
-      advanced = ran;
       pacer.ran(wallOwed, ran);
     }
   }
   if (!handled && !timerMakesAudio() && wallOwed > 0) {
-    owed = wallOwed;
     clockHz = pacer.cyclesPerSecond;
     applyAudioClock();
-    advanced = engine.tickCycles(wallOwed);
+    const advanced = engine.tickCycles(wallOwed);
     pacer.ran(wallOwed, advanced);
     pumpAudio();
   }
   captureFrame();
   // The page presents on its own ticks. Locked and audio-paced, the picture moves by
   // the lock's step; otherwise it shows the oldest frame past the reserve.
-  let presented = false;
   if (timerMakesAudio() && pacer.ticksPerFrame > 0) {
     if (!presentFromWorker) {
-      presented = presentLocked(interval);
+      presentLocked(interval);
     }
   } else {
     lockedPicture.reset();
     if (!presentFromWorker) {
-      presented = presentFrame();
+      presentFrame();
     }
   }
   statsCollector.record({
     interval,
     delivery,
     fill,
-    presented,
-    owed,
-    advanced,
     clockHz,
   });
   if (time >= nextReportAt) {
@@ -828,11 +819,15 @@ function pause(): void {
   syncAudioTimer();
 }
 
+/**
+ * The buttons held now. Kept here, since a new core starts with none held and a
+ * save state brings back the ones held when it was made.
+ */
+let heldMask: ButtonMask = 0;
+
 function setMask(mask: ButtonMask): void {
-  if (!engine) {
-    return;
-  }
-  engine.setButtonMask(mask);
+  heldMask = mask;
+  engine?.setButtonMask(mask);
 }
 
 /**
@@ -842,20 +837,26 @@ function setMask(mask: ButtonMask): void {
 function load(id: number, rom: Uint8Array, battery: Uint8Array | null): void {
   pause();
   const next = new Engine(rom);
+  if (battery) {
+    try {
+      next.loadBattery(battery);
+    } catch (cause) {
+      next.free();
+      throw cause;
+    }
+  }
   // SameBoy corrects only Game Boy Color palettes; the original's greys stay plain.
   const info = inspectRom(rom);
   colorGame = info.color !== "dmg";
   info.free();
   syncColors();
-  if (battery) {
-    next.loadBattery(battery);
-  }
   engine?.free();
   engine = next;
   // A new core starts at the default rate and clock, so both are given again.
   appliedOutputRate = -1;
   appliedClockHz = -1;
   next.setAudioEnabled(audioOn());
+  next.setButtonMask(heldMask);
   syncMaxLoop();
   capturedFrames = next.framesCompleted();
   clearFrameQueue();
@@ -877,6 +878,7 @@ function restore(id: number, state: Uint8Array): void {
     throw new Error("no game is loaded");
   }
   engine.loadState(state);
+  engine.setButtonMask(heldMask);
   capturedFrames = engine.framesCompleted();
   clearFrameQueue();
   lastShownIndex = -1;

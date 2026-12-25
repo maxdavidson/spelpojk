@@ -345,6 +345,8 @@ export class FrameRenderer {
 
   readonly #onRestored = (): void => {
     this.#build();
+    // The new texture holds no frames yet, so there is nothing to mix with.
+    this.#frames = 0;
   };
 
   #build(): void {

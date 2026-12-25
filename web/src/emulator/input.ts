@@ -157,6 +157,16 @@ export class InputManager {
       if (this.#listeners.size === 0) {
         return;
       }
+      // While Cmd is down, macOS never sends the keyup of a letter key, so the
+      // keys held as it goes down are let go now, or they would stick.
+      if (event.key === "Meta") {
+        this.#releaseKeyboard();
+        return;
+      }
+      // A shortcut (Cmd+S, Ctrl+W) belongs to the browser, not to the game.
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
       const button = buttonForKey(event);
       // Button.Right is 0, so test for "no mapping", not for falsy.
       if (button === undefined) {
@@ -184,10 +194,7 @@ export class InputManager {
     // A window that loses focus mid-keypress never sees the keyup, so clear
     // the keyboard mask wholesale on blur. Otherwise the game thinks a button
     // is held forever.
-    const onBlur = () => {
-      this.#masks.keyboard = 0;
-      this.#emit();
-    };
+    const onBlur = () => this.#releaseKeyboard();
 
     window.addEventListener("keydown", onKeyDown, { passive: false });
     window.addEventListener("keyup", onKeyUp, { passive: false });
@@ -322,6 +329,14 @@ export class InputManager {
   /** Called by the touch layer when a pointer goes down or up. */
   setTouch(button: Button, pressed: boolean): void {
     this.#set("touch", button, pressed);
+  }
+
+  /** Let go of every key at once. */
+  #releaseKeyboard(): void {
+    if (this.#masks.keyboard !== 0) {
+      this.#masks.keyboard = 0;
+      this.#emit();
+    }
   }
 
   #set(source: Source, button: Button, pressed: boolean): void {
