@@ -47,3 +47,27 @@ fn a_pending_dma_stall_is_not_traced_as_an_instruction() {
     "{out}"
   );
 }
+
+#[test]
+fn tracing_runs_an_hblank_dma_as_ticking_does() {
+  let start = || {
+    let mut emu = engine(&[0x00; 3]);
+    emu.write(0xFF51, 0x01); // source $0100, the program
+    emu.write(0xFF52, 0x00);
+    emu.write(0xFF53, 0x88); // destination $8800
+    emu.write(0xFF54, 0x00);
+    emu.write(0xFF55, 0x83); // HBlank DMA, 4 blocks
+    emu
+  };
+  let mut traced = start();
+  traced.trace_instructions(1_000);
+  let mut ticked = start();
+  while ticked.cpu_regs().pc() != traced.cpu_regs().pc() {
+    ticked.tick_cycles(1);
+  }
+  assert_eq!(ticked.read(0xFF55), 0xFF, "the transfer finished");
+  let (mut a, mut b) = (Vec::new(), Vec::new());
+  traced.save_state().save_into(&mut a).expect("encode");
+  ticked.save_state().save_into(&mut b).expect("encode");
+  assert!(a == b, "tracing left the machine in another state");
+}

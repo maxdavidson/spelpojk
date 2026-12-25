@@ -75,7 +75,6 @@ impl Engine {
     // without matching the just-executed instruction's natural fallthrough
     // means an interrupt was serviced.
     const VECTORS: [u16; 5] = [0x0040, 0x0048, 0x0050, 0x0058, 0x0060];
-    let Self { cpu, ppu, dev, .. } = self;
 
     let mut out = String::new();
 
@@ -85,27 +84,27 @@ impl Engine {
     for _ in 0..count {
       // A pending DMA stall runs no instruction: burn it first so the line
       // below is the instruction that follows.
-      if dev.mem.dma_stall_pending() {
-        run_instruction(cpu, ppu, dev);
+      while self.dev.mem.dma_stall_pending() {
+        self.step();
       }
-      let pc_start = cpu.regs().pc();
+      let pc_start = self.cpu.regs().pc();
 
       // Decode the instruction we are about to run so we can label it.
       // Read the opcode and operands through a read-only bus borrow, then
       // drop it before the mutable tick below.
-      let op = dev.bus().read(pc_start);
-      let o1 = dev.bus().read(pc_start.wrapping_add(1));
-      let o2 = dev.bus().read(pc_start.wrapping_add(2));
+      let op = self.dev.bus().read(pc_start);
+      let o1 = self.dev.bus().read(pc_start.wrapping_add(1));
+      let o2 = self.dev.bus().read(pc_start.wrapping_add(2));
       let instr = crate::instr::Instruction::decode(op, [o1, o2]);
 
-      let iflag = dev.bus().read(0xFF0F);
-      let ie = dev.bus().read(0xFFFF);
+      let iflag = self.dev.bus().read(0xFF0F);
+      let ie = self.dev.bus().read(0xFFFF);
       let pending = iflag & ie & 0x1F;
 
       // HALT stall: with no pending interrupt the CPU burns one M-cycle per
       // tick without moving PC -- an infinite hang. Report and stop rather
       // than printing the same line forever.
-      if cpu.regs().halt() && pending == 0 {
+      if self.cpu.regs().halt() && pending == 0 {
         let _ = writeln!(
           out,
           "{pc_start:04X}: HALT (stalled, no pending interrupt) IF={iflag:02X} IE={ie:02X}"
@@ -113,10 +112,10 @@ impl Engine {
         break;
       }
 
-      let ime_before = cpu.regs().ime();
-      let (m, _) = run_instruction(cpu, ppu, dev);
+      let ime_before = self.cpu.regs().ime();
+      let (m, _) = self.step();
 
-      let after = cpu.regs();
+      let after = self.cpu.regs();
       let pc_end = after.pc();
       let sp_end = after.sp();
       let fallthrough = pc_start.wrapping_add(u16::from(instr.size()));
