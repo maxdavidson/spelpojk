@@ -41,8 +41,9 @@ In a game, V changes the speed, B the frame blend and G the pixel grid. Escape
 resumes from the pause menu. In the library, Enter or Space plays the focused
 game and Delete removes it, after asking.
 
-The "…" button on a game's row exports its battery save as a `.sav`, imports one
-from another emulator, or deletes the game.
+A long press or a right-click on a game opens its menu, as does Shift+F10. It
+exports the battery save as a `.sav`, imports one from another emulator, or
+deletes the game.
 
 Gamepads and on-screen touch controls work too. Every source sets its own
 bits of the button mask, so two sources can be held at once.

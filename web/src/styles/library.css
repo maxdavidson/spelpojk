@@ -225,7 +225,8 @@ html:has(.overlay.library) #root {
 
 .swipe-front {
   position: relative;
-  display: flex;
+  padding: 10px 12px;
+  cursor: pointer;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -237,33 +238,7 @@ html:has(.overlay.library) #root {
   transition: none;
 }
 
-/* The part that plays the game: all of the row but the button at its end. */
-.swipe-tap {
-  flex: 1;
-  min-width: 0;
-  padding: 10px 0 10px 12px;
-  border-radius: 13px;
-  cursor: pointer;
-}
-
-/* The game's menu: the full height of the row, so it is hard to miss. */
-.rom-more {
-  flex: none;
-  width: var(--row);
-  padding: 0;
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-  background: none;
-  border: 0;
-  border-radius: 13px;
-}
-
-.rom-more:hover {
-  color: var(--text);
-}
-
-:is(.swipe-tap, .rom-more):focus-visible {
+.swipe-front:focus-visible {
   outline-offset: -2px;
 }
 

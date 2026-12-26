@@ -2,8 +2,8 @@
  * The library: the page shown when no game is running. It lists the ROMs stored
  * in this browser, each with its cartridge details and the picture of its
  * automatic save, and starts them. Tapping a row plays it; swiping a row to the
- * left reveals Delete, which still asks before it removes anything. The button at
- * a row's end opens the game's menu: its save, and Delete again. Files are added
+ * left reveals Delete, which still asks before it removes anything. A long press
+ * or a right-click opens the game's menu: its save, and Delete again. Files are added
  * with the Add button, or by dropping them anywhere on the page.
  *
  * Archives are unpacked on import (see `zip.ts`), and the library holds the bare
@@ -18,7 +18,7 @@ import { readRomFromFile } from "../emulator/zip";
 import { AboutSheet } from "./AboutSheet";
 import { gameName } from "./format";
 import { GameSheet } from "./GameSheet";
-import { InfoIcon, MoreIcon } from "./icons";
+import { InfoIcon } from "./icons";
 import { RomRow } from "./RomRow";
 import { SwipeRow } from "./SwipeRow";
 import { useLibrary } from "./useLibrary";
@@ -201,20 +201,14 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
                     void play(rom.id);
                   }}
                   onDeleteKey={() => setConfirming(rom.id)}
-                  aside={
-                    <button
-                      className="rom-more"
-                      aria-label={`More for ${gameName(rom.name)}`}
-                      disabled={busy}
-                      onClick={() => {
-                        setRevealed(null);
-                        setConfirming(null);
-                        setMenu(rom.id);
-                      }}
-                    >
-                      <MoreIcon />
-                    </button>
-                  }
+                  onMenu={() => {
+                    if (busy) {
+                      return;
+                    }
+                    setRevealed(null);
+                    setConfirming(null);
+                    setMenu(rom.id);
+                  }}
                   action={
                     <button
                       className="swipe-delete"

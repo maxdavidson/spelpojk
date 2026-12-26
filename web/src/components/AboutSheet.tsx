@@ -20,8 +20,8 @@ export function AboutSheet({ onClose }: { onClose: () => void }) {
         IndexedDB. Clearing the browser&apos;s data deletes them.
       </p>
       <p>
-        The button at the end of a game&apos;s row exports its save to a file,
-        imports one, or deletes the game.
+        Press and hold a game, or right-click it, to export its save to a file,
+        import one, or delete the game.
       </p>
       <p>Icons on a game show what its cartridge has:</p>
       <ul className="legend">
