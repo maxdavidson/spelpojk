@@ -62,7 +62,13 @@ export function App() {
         </>
       )}
       {phase === "paused" && title !== null && (
-        <PauseSheet session={session} state={state} fileName={title} />
+        <PauseSheet
+          session={session}
+          state={state}
+          fileName={title}
+          debugOpen={debugOpen}
+          onToggleDebug={() => setDebugOpen((open) => !open)}
+        />
       )}
       {error !== null && (
         <Sheet title="Something went wrong" onClose={session.dismissError}>

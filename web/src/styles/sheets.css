@@ -110,13 +110,41 @@ dialog.overlay::backdrop {
   color: var(--danger);
 }
 
-/* The pause menu's settings: one block of rows, apart from the actions above it. */
+/* The pause menu: a small heading over each group. */
+.pause h3 {
+  margin: 16px 0 6px 18px;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  color: var(--muted);
+}
+
+/* A group of settings: one block of rows. */
 .settings {
-  margin-top: 16px;
   overflow: hidden;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
+}
+
+/* The actions that lose progress, side by side. */
+.pause-back-row {
+  display: flex;
+  gap: 8px;
+}
+
+.pause-back-row .btn-row {
+  flex: 1;
+  min-width: 0;
+  padding: 8px;
+  font-size: 16px;
+  line-height: 1.25;
+}
+
+.btn-detail {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .setting {
@@ -130,6 +158,7 @@ dialog.overlay::backdrop {
   background: none;
   border: 0;
   font-size: 16px;
+  cursor: pointer;
 }
 
 .setting + .setting {
@@ -138,6 +167,44 @@ dialog.overlay::backdrop {
 
 .setting:focus-visible {
   outline-offset: -2px;
+}
+
+/* Safari's own switch, tinted. */
+.setting-switch {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* The same switch where the browser has none. */
+.setting-switch.drawn {
+  appearance: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 999px;
+  background: #3a424d;
+  transition: background 120ms ease;
+}
+
+.setting-switch.drawn::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 120ms ease;
+}
+
+.setting-switch.drawn:checked {
+  background: var(--accent);
+}
+
+.setting-switch.drawn:checked::before {
+  transform: translateX(18px);
 }
 
 .setting-value {
@@ -152,6 +219,7 @@ dialog.overlay::backdrop {
     max-width: 760px;
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto 1fr;
     column-gap: 16px;
     align-items: start;
   }
@@ -160,8 +228,25 @@ dialog.overlay::backdrop {
     grid-column: 1 / -1;
   }
 
-  .sheet.pause .settings {
+  .sheet.pause .status {
+    margin-bottom: 8px;
+  }
+
+  .pause-settings {
+    grid-column: 2;
+    grid-row: 3 / span 2;
+  }
+
+  .pause h3 {
+    margin-top: 10px;
+  }
+
+  .pause-settings h3:first-child {
     margin-top: 0;
+  }
+
+  .pause .setting {
+    min-height: 44px;
   }
 }
 

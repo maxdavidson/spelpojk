@@ -11,7 +11,7 @@
 
 /** Movement before a press counts as a drag, which clears the highlight. */
 const DRAG_SLOP_PX = 10;
-const PRESSABLE = "button, [role='button']";
+const PRESSABLE = "button, [role='button'], label";
 
 /** The element lit now, if any. */
 let lit: HTMLElement | null = null;

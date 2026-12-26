@@ -3,6 +3,7 @@ import { Button } from "../emulator/buttons";
 import type { InputManager } from "../emulator/input";
 import { tick } from "../haptics";
 import { ArrowIcon } from "./icons";
+import { markSwitch } from "./Switch";
 
 /**
  * The D-pad's dead zone: within this distance of its centre, as a share of its
@@ -16,11 +17,6 @@ const DPAD_DEADZONE = 0.12;
  * diagonal, both directions at once.
  */
 const DPAD_DIAGONAL = Math.tan(Math.PI / 6);
-
-/** Marks a checkbox as a `switch`, the control iOS gives haptic feedback for. */
-function markSwitch(input: HTMLInputElement | null): void {
-  input?.setAttribute("switch", "");
-}
 
 /**
  * One virtual button: the visible pad, with a switch over it.

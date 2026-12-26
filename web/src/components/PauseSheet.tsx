@@ -1,40 +1,27 @@
 /**
- * The menu over a paused game: what to do with the game, and how the picture is
- * drawn.
+ * The menu over a paused game: leaving it either way, then the settings, and last
+ * the two actions that lose progress, away from the ones used every time.
  */
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { BLEND_MODES } from "../emulator/blend";
 import type { GameSession, SessionState } from "../GameSession";
 import { formatSavedAt, gameName } from "./format";
 import { Sheet } from "./Sheet";
+import { SwitchSetting } from "./Switch";
 import { useFullscreen } from "./useFullscreen";
-
-/** One setting: its name on the left, its value on the right. */
-function Setting({
-  label,
-  onClick,
-  children,
-}: {
-  label: string;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button className="setting" onClick={onClick}>
-      <span>{label}</span>
-      <span className="setting-value">{children}</span>
-    </button>
-  );
-}
 
 export function PauseSheet({
   session,
   state,
   fileName,
+  debugOpen,
+  onToggleDebug,
 }: {
   session: GameSession;
   state: SessionState;
   fileName: string;
+  debugOpen: boolean;
+  onToggleDebug: () => void;
 }) {
   const { autoSavedAt, picture, pads } = state;
   const fullscreen = useFullscreen();
@@ -51,41 +38,70 @@ export function PauseSheet({
         <button className="btn-primary" onClick={session.resume}>
           Resume
         </button>
-        {autoSavedAt !== null && (
-          <button
-            className="btn-row"
-            onClick={() => void session.loadAutoSave()}
-          >
-            Load auto save · {formatSavedAt(autoSavedAt)}
-          </button>
-        )}
-        <button
-          className={confirmReset ? "btn-row btn-danger" : "btn-row"}
-          onClick={() =>
-            confirmReset ? void session.reset() : setConfirmReset(true)
-          }
-        >
-          {confirmReset ? "Reset and lose the auto save?" : "Reset"}
-        </button>
         <button className="btn-row" onClick={() => void session.quit()}>
           Save and quit
         </button>
       </div>
-      <div className="settings">
-        <Setting label="Frame blend" onClick={session.cycleBlend}>
-          {BLEND_MODES[picture.blend]?.label}
-        </Setting>
-        <Setting label="Pixel grid" onClick={session.toggleGrid}>
-          {picture.grid ? "on" : "off"}
-        </Setting>
-        <Setting label="Color correction" onClick={session.toggleColor}>
-          {picture.color ? "on" : "off"}
-        </Setting>
-        {fullscreen.supported && (
-          <Setting label="Fullscreen" onClick={fullscreen.toggle}>
-            {fullscreen.active ? "on" : "off"}
-          </Setting>
-        )}
+      <div className="pause-settings">
+        <h3>Picture</h3>
+        <div className="settings">
+          <button className="setting" onClick={session.cycleBlend}>
+            <span>Frame blend</span>
+            <span className="setting-value">
+              {BLEND_MODES[picture.blend]?.label}
+            </span>
+          </button>
+          <SwitchSetting
+            label="Pixel grid"
+            on={picture.grid}
+            onToggle={session.toggleGrid}
+          />
+          <SwitchSetting
+            label="Color correction"
+            on={picture.color}
+            onToggle={session.toggleColor}
+          />
+        </div>
+        <h3>View</h3>
+        <div className="settings">
+          {fullscreen.supported && (
+            <SwitchSetting
+              label="Fullscreen"
+              on={fullscreen.active}
+              onToggle={fullscreen.toggle}
+            />
+          )}
+          <SwitchSetting
+            label="Debug view"
+            on={debugOpen}
+            onToggle={onToggleDebug}
+          />
+        </div>
+      </div>
+      <div className="pause-back">
+        <h3>Go back</h3>
+        <div className="pause-back-row">
+          {autoSavedAt !== null && (
+            <button
+              className="btn-row"
+              onClick={() => void session.loadAutoSave()}
+            >
+              Load auto save
+              <span className="btn-detail">{formatSavedAt(autoSavedAt)}</span>
+            </button>
+          )}
+          <button
+            className="btn-row btn-danger"
+            onClick={() =>
+              confirmReset ? void session.reset() : setConfirmReset(true)
+            }
+          >
+            {confirmReset ? "Really reset?" : "Reset"}
+            <span className="btn-detail">
+              {confirmReset ? "Loses the auto save" : "Restart the game"}
+            </span>
+          </button>
+        </div>
       </div>
     </Sheet>
   );

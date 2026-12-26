@@ -14,7 +14,8 @@ export function useShortcuts(session: GameSession): void {
       const { target } = event;
       const typing =
         target instanceof HTMLElement &&
-        (target.isContentEditable || target.matches("input, select, textarea"));
+        (target.isContentEditable ||
+          target.matches("input:not([type=checkbox]), select, textarea"));
       if (
         typing ||
         event.repeat ||
