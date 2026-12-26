@@ -110,8 +110,9 @@ const FADE_AFTER_MS = 6000;
  * Whether the on-screen controls show, and whether they have faded. They hide
  * while a keyboard or a gamepad is in use, and while a gamepad is connected at
  * all. A touch on the screen shows them again, so a keyboard on an iPad still
- * leaves the pad to a finger. With no touch for a while they fade, and a finger
- * held down keeps them up.
+ * leaves the pad to a finger. With no press for a while they fade, and one held
+ * down keeps them up. A mouse brings them back from the fade, but not from
+ * hiding, so a click on the bar does not put them over a keyboard player's game.
  */
 function useControlsVisible(input: InputManager): {
   visible: boolean;
@@ -128,18 +129,14 @@ function useControlsVisible(input: InputManager): {
       timer = window.setTimeout(() => setFaded(true), FADE_AFTER_MS);
     };
     const onDown = (event: PointerEvent) => {
-      if (event.pointerType !== "touch") {
-        return;
-      }
       touching += 1;
       window.clearTimeout(timer);
       setFaded(false);
-      setVisible(true);
-    };
-    const onUp = (event: PointerEvent) => {
-      if (event.pointerType !== "touch") {
-        return;
+      if (event.pointerType === "touch") {
+        setVisible(true);
       }
+    };
+    const onUp = () => {
       touching = Math.max(0, touching - 1);
       if (touching === 0) {
         armFade();

@@ -120,6 +120,14 @@ const STICK_DOWN = 1 << Button.Down;
 /** How often to look for a pad while none is connected. */
 const IDLE_PAD_POLL_MS = 500;
 
+/**
+ * The shortest press the game is given: three frames. A game reads the buttons
+ * once a frame or every other, so it would miss a press that is over sooner. A
+ * remote browser sends a tap that way, its press and release together, and so
+ * does assistive software.
+ */
+const MIN_PRESS_MS = 50;
+
 type Source = "keyboard" | "gamepad" | "touch";
 
 export class InputManager {
@@ -128,6 +136,10 @@ export class InputManager {
     gamepad: 0,
     touch: 0,
   };
+  /** When each button last went down, by source and button. */
+  #pressedAt = new Map<string, number>();
+  /** Timers of the releases held back to MIN_PRESS_MS, by the same key. */
+  #lateReleases = new Map<string, number>();
   #listeners = new Set<(mask: ButtonMask) => void>();
   #padListeners = new Set<(pads: number) => void>();
   #physicalListeners = new Set<() => void>();
@@ -339,7 +351,31 @@ export class InputManager {
     }
   }
 
+  /** Press or release a button. A release that comes too soon is held back. */
   #set(source: Source, button: Button, pressed: boolean): void {
+    const key = `${source}:${button}`;
+    window.clearTimeout(this.#lateReleases.get(key));
+    this.#lateReleases.delete(key);
+    if (pressed) {
+      this.#pressedAt.set(key, performance.now());
+    } else {
+      const early =
+        (this.#pressedAt.get(key) ?? 0) + MIN_PRESS_MS - performance.now();
+      if (early > 0) {
+        this.#lateReleases.set(
+          key,
+          window.setTimeout(() => {
+            this.#lateReleases.delete(key);
+            this.#apply(source, button, false);
+          }, early),
+        );
+        return;
+      }
+    }
+    this.#apply(source, button, pressed);
+  }
+
+  #apply(source: Source, button: Button, pressed: boolean): void {
     const bit = 1 << button;
     const current = this.#masks[source];
     const next = pressed ? current | bit : current & ~bit;
