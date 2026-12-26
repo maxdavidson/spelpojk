@@ -49,14 +49,16 @@ const mark = [
   [SOLDER, 24, 27, 1, 1],
   [SOLDER, 29, 17, 1, 1],
   // The left eye: the D-pad.
-  [INK, 8, 8, 3, 9],
-  [INK, 5, 11, 9, 3],
+  [INK, 7, 8, 3, 9],
+  [INK, 4, 11, 9, 3],
   // The right eye: B, then A above it, on the console's slope. The point midway
-  // between them is level with the D-pad's center, and as far from the middle.
-  [INK, 17, 11, 4, 6],
-  [INK, 16, 12, 6, 4],
-  [INK, 24, 8, 4, 6],
-  [INK, 23, 9, 6, 4],
+  // between them is level with the D-pad's center. The buttons are wider and
+  // heavier than the D-pad, so it's the eyes together that are centered: the
+  // margins match, and so does the weight on each side.
+  [INK, 16, 11, 4, 6],
+  [INK, 15, 12, 6, 4],
+  [INK, 23, 8, 4, 6],
+  [INK, 22, 9, 6, 4],
   // The smile.
   [INK, 8, 20, 2, 2],
   [INK, 10, 22, 2, 2],
