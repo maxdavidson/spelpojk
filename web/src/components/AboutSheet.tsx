@@ -2,8 +2,8 @@ import { useState } from "react";
 import { canInflateZips } from "../emulator/zip";
 import { BatteryIcon, ClockIcon, VibrateIcon } from "./icons";
 import { Sheet } from "./Sheet";
-import { applyUpdate, checkForUpdate, type UpdateStatus } from "../update";
-import { useUpdateStatus } from "./useUpdate";
+import { checkForUpdate, type UpdateStatus } from "../update";
+import { updateNow, useUpdateStatus } from "./useUpdate";
 
 /** What the update button says. */
 const UPDATE_LABELS: Record<Exclude<UpdateStatus, "off">, string> = {
@@ -14,6 +14,7 @@ const UPDATE_LABELS: Record<Exclude<UpdateStatus, "off">, string> = {
   failed: "Could not update. Try again",
   downloading: "Downloading the update…",
   ready: "Update now",
+  updating: "Updating…",
 };
 
 /** What the player does with a file and a save, and what the library's icons mean. */
@@ -59,9 +60,9 @@ export function AboutSheet({ onClose }: { onClose: () => void }) {
         {update !== "off" && (
           <button
             className={update === "ready" ? "btn-primary" : "btn-row"}
-            disabled={update === "checking" || update === "downloading"}
+            disabled={["checking", "downloading", "updating"].includes(update)}
             onClick={() =>
-              update === "ready" ? applyUpdate() : void checkForUpdate()
+              update === "ready" ? updateNow() : void checkForUpdate()
             }
           >
             {UPDATE_LABELS[update]}

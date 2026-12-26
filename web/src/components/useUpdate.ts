@@ -11,6 +11,14 @@ export function useUpdateStatus(): UpdateStatus {
   return useSyncExternalStore(subscribeUpdate, getUpdateStatus);
 }
 
+/** Whether the library shows, and so no game would be lost to a reload. */
+const inLibrary = () => document.querySelector(".library") !== null;
+
+/** Update because the player asked. */
+export function updateNow(): void {
+  applyUpdate(inLibrary);
+}
+
 /**
  * Keep the app up to date from the library: look for a new version when the
  * library opens, and when the player comes back to it. One that is ready is
@@ -46,7 +54,7 @@ export function useAutoUpdate(allowed: boolean): UpdateStatus {
 
   useEffect(() => {
     if (status === "ready" && allowed && !touched.current) {
-      applyUpdate();
+      applyUpdate(() => inLibrary() && !touched.current);
     }
   }, [status, allowed]);
 

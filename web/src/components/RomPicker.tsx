@@ -22,8 +22,7 @@ import { InfoIcon } from "./icons";
 import { RomRow } from "./RomRow";
 import { SwipeRow } from "./SwipeRow";
 import { useLibrary } from "./useLibrary";
-import { applyUpdate } from "../update";
-import { useAutoUpdate } from "./useUpdate";
+import { updateNow, useAutoUpdate } from "./useUpdate";
 
 interface RomPickerProps {
   /**
@@ -188,11 +187,12 @@ export function RomPicker({
           {update === "ready" && (
             <div className="update">
               <span>A new version is ready.</span>
-              <button className="chip" disabled={busy} onClick={applyUpdate}>
+              <button className="chip" disabled={busy} onClick={updateNow}>
                 Update
               </button>
             </div>
           )}
+          {update === "updating" && <div className="update">Updating…</div>}
           {update === "updated" && (
             <div className="update">Updated to the latest version.</div>
           )}

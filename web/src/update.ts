@@ -18,7 +18,9 @@ export type UpdateStatus =
   | "failed"
   | "downloading"
   /** A new version is here, and a reload would show it. */
-  | "ready";
+  | "ready"
+  /** Being swapped in, with a reload to follow. */
+  | "updating";
 
 /** How long the page says it was updated. */
 const UPDATED_NOTE_MS = 6000;
@@ -27,7 +29,6 @@ const UPDATED_KEY = "spelpojk.updated";
 
 let status: UpdateStatus = "off";
 let registration: ServiceWorkerRegistration | null = null;
-let reloading = false;
 const listeners = new Set<() => void>();
 
 function set(next: UpdateStatus): void {
@@ -90,9 +91,11 @@ export async function startUpdates(): Promise<void> {
   }
   found.addEventListener("updatefound", () => followInstall(found));
   // Another tab swapped the new version in, so this one is behind.
-  navigator.serviceWorker.addEventListener("controllerchange", () =>
-    set("ready"),
-  );
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (status !== "updating") {
+      set("ready");
+    }
+  });
   if (found.waiting && found.active) {
     set("ready");
   } else {
@@ -108,7 +111,12 @@ export function lookForUpdate(): void {
 
 /** Look for a new version because the player asked, and say what came of it. */
 export async function checkForUpdate(): Promise<void> {
-  if (!registration || status === "downloading" || status === "ready") {
+  if (
+    !registration ||
+    status === "downloading" ||
+    status === "ready" ||
+    status === "updating"
+  ) {
     return;
   }
   set("checking");
@@ -123,25 +131,37 @@ export async function checkForUpdate(): Promise<void> {
   }
 }
 
-/** Swap the new version in and reload the page into it. */
-export function applyUpdate(): void {
-  if (reloading) {
+/**
+ * Swap the new version in and reload the page into it. The swap can take the
+ * browser seconds, and the player may have started a game meanwhile, so `isSafe`
+ * is asked again right before the reload. If it is not, the update stays ready.
+ */
+export function applyUpdate(isSafe: () => boolean): void {
+  if (status === "updating") {
     return;
   }
-  reloading = true;
-  try {
-    sessionStorage.setItem(UPDATED_KEY, "1");
-  } catch {
-    // The update goes on without a note after it.
-  }
-  const waiting = registration?.waiting;
-  if (!waiting) {
+  const finish = () => {
+    if (!isSafe()) {
+      set("ready");
+      return;
+    }
+    try {
+      sessionStorage.setItem(UPDATED_KEY, "1");
+    } catch {
+      // The update goes on without a note after it.
+    }
     location.reload();
+  };
+  const waiting = registration?.waiting;
+  // Swapped in already, by another tab or before a game got in the way.
+  if (!waiting) {
+    finish();
     return;
   }
+  set("updating");
   waiting.addEventListener("statechange", () => {
     if (waiting.state === "activated") {
-      location.reload();
+      finish();
     }
   });
   waiting.postMessage({ type: "SKIP_WAITING" });
