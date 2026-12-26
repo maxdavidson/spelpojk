@@ -107,20 +107,20 @@ html:has(.overlay.library) #root {
   border-radius: 12px;
 }
 
-.empty {
+.library-empty {
   max-width: 300px;
   margin: 22vh auto 0;
   text-align: center;
   color: var(--muted);
 }
 
-.empty h2 {
+.library-empty h2 {
   margin: 0 0 6px;
   font-size: 20px;
   color: var(--text);
 }
 
-.empty p {
+.library-empty p {
   margin: 0;
 }
 

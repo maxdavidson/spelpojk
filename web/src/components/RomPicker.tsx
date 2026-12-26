@@ -175,7 +175,7 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
         </header>
 
         {entries?.length === 0 && (
-          <div className="empty">
+          <div className="library-empty">
             <h2>No games yet</h2>
             <p>
               Add a .gb, .gbc or .zip file, or drop one here. It stays on this
