@@ -2,12 +2,26 @@ import { useState } from "react";
 import { canInflateZips } from "../emulator/zip";
 import { BatteryIcon, ClockIcon, VibrateIcon } from "./icons";
 import { Sheet } from "./Sheet";
+import { applyUpdate, checkForUpdate, type UpdateStatus } from "../update";
+import { useUpdateStatus } from "./useUpdate";
+
+/** What the update button says. */
+const UPDATE_LABELS: Record<Exclude<UpdateStatus, "off">, string> = {
+  idle: "Check for updates",
+  updated: "Check for updates",
+  checking: "Checking…",
+  current: "You have the latest version",
+  failed: "Could not update. Try again",
+  downloading: "Downloading the update…",
+  ready: "Update now",
+};
 
 /** What the player does with a file and a save, and what the library's icons mean. */
 export function AboutSheet({ onClose }: { onClose: () => void }) {
   // Read once on mount: whether this browser can inflate a zip does not change
   // while the page is open.
   const [canInflate] = useState(canInflateZips);
+  const update = useUpdateStatus();
   return (
     <Sheet title="About spelpojk" onClose={onClose}>
       <p>
@@ -42,10 +56,22 @@ export function AboutSheet({ onClose }: { onClose: () => void }) {
         </p>
       )}
       <div className="menu-list">
+        {update !== "off" && (
+          <button
+            className={update === "ready" ? "btn-primary" : "btn-row"}
+            disabled={update === "checking" || update === "downloading"}
+            onClick={() =>
+              update === "ready" ? applyUpdate() : void checkForUpdate()
+            }
+          >
+            {UPDATE_LABELS[update]}
+          </button>
+        )}
         <button className="btn-row" onClick={onClose}>
           Close
         </button>
       </div>
+      <p className="note sheet-foot">Version {__VERSION__}</p>
     </Sheet>
   );
 }

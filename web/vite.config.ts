@@ -1,3 +1,5 @@
+// @ts-expect-error: the project does not install the types of Node.
+import { execFileSync } from "node:child_process";
 import basicSsl from "@vitejs/plugin-basic-ssl";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
@@ -10,6 +12,17 @@ const isolation = {
   "Cross-Origin-Opener-Policy": "same-origin",
   "Cross-Origin-Embedder-Policy": "require-corp",
 };
+
+/** The commit the build is made from, with its date, for the About sheet. */
+function version(): string {
+  try {
+    return execFileSync("git", ["log", "-1", "--format=%h, %cs"], {
+      encoding: "utf8",
+    }).trim();
+  } catch {
+    return "unknown";
+  }
+}
 
 export default defineConfig(({ mode }) => ({
   plugins: [
@@ -44,6 +57,7 @@ export default defineConfig(({ mode }) => ({
       },
     },
   ],
+  define: { __VERSION__: JSON.stringify(version()) },
   // A relative base keeps the built assets loadable from a file:// or subpath
   // deployment too.
   base: "./",

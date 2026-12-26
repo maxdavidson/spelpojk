@@ -94,6 +94,20 @@ html:has(.overlay.library) #root {
   margin-top: 6px;
 }
 
+/* A line over the list: a new version is ready, or was just installed. */
+.update {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  margin-bottom: 8px;
+  padding: 6px 12px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
 .library-actions {
   display: flex;
   align-items: center;

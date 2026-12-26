@@ -31,6 +31,7 @@ export function App() {
           onGesture={session.unlockAudio}
           onRom={(name, bytes) => void session.open(name, bytes)}
           onError={session.showError}
+          hasError={error !== null}
         />
       ) : (
         <>

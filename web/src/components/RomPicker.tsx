@@ -22,6 +22,8 @@ import { InfoIcon } from "./icons";
 import { RomRow } from "./RomRow";
 import { SwipeRow } from "./SwipeRow";
 import { useLibrary } from "./useLibrary";
+import { applyUpdate } from "../update";
+import { useAutoUpdate } from "./useUpdate";
 
 interface RomPickerProps {
   /**
@@ -31,9 +33,17 @@ interface RomPickerProps {
   onGesture: () => void;
   onRom: (name: string, bytes: Uint8Array) => void;
   onError: (message: string) => void;
+  /** An error is showing, which an update must not reload away. */
+  hasError: boolean;
 }
 
-export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
+export function RomPicker({
+  onGesture,
+  onRom,
+  onError,
+  hasError,
+}: RomPickerProps) {
+  const update = useAutoUpdate(!hasError);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   // The row whose Delete action is showing, after a swipe, if any.
@@ -173,6 +183,20 @@ export function RomPicker({ onGesture, onRom, onError }: RomPickerProps) {
             }}
           />
         </header>
+
+        <div role="status">
+          {update === "ready" && (
+            <div className="update">
+              <span>A new version is ready.</span>
+              <button className="chip" disabled={busy} onClick={applyUpdate}>
+                Update
+              </button>
+            </div>
+          )}
+          {update === "updated" && (
+            <div className="update">Updated to the latest version.</div>
+          )}
+        </div>
 
         {entries?.length === 0 && (
           <div className="library-empty">
