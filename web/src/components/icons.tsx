@@ -85,17 +85,6 @@ export function VibrateIcon() {
   );
 }
 
-/** Three sliders: the debug view. */
-export function DebugIcon() {
-  return (
-    <Icon>
-      <path d="M4 7h10M18 7h2M4 17h2M10 17h10" />
-      <circle cx="16" cy="7" r="2" />
-      <circle cx="8" cy="17" r="2" />
-    </Icon>
-  );
-}
-
 /** A triangle pointing up: the D-pad's arrows, turned in src/styles. */
 export function ArrowIcon() {
   return (

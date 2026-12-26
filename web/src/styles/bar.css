@@ -14,15 +14,68 @@
   padding: var(--edge-top) var(--edge-right) var(--edge) var(--edge-left);
 }
 
-/* The mark leads the bar: the top-left corner of the view, left of the menu.
-   As tall as the buttons beside it, so the bar keeps its rhythm. */
-.bar-logo {
-  width: var(--row);
-  height: var(--row);
+/* A group of controls in one outline, cut from the same cloth as the on-screen
+   pads: it reads over the black, and over the picture in landscape. */
+.capsule {
+  display: flex;
   flex: none;
+  height: var(--row);
+  padding: 0;
+  overflow: hidden;
+  color: var(--pad-ink);
+  background: var(--pad-fill);
+  border: 1px solid var(--pad-line);
+  border-radius: 14px;
+  box-shadow: var(--pad-ring);
 }
 
-/* Square buttons with an SVG icon: the menu and the mute toggle. */
+/* The mark at 32px, one for each of its pixels, inset evenly in the corner. */
+.menu-button {
+  align-items: center;
+  gap: 9px;
+  padding: 0 11px 0 5px;
+}
+
+.menu-button img {
+  width: 32px;
+  height: 32px;
+}
+
+.capsule-button {
+  min-width: var(--row);
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 13px;
+}
+
+.capsule-button:focus-visible {
+  outline-offset: -2px;
+}
+
+.speed-button {
+  min-width: 52px;
+  padding: 0 12px;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Away from 1x, since it is easy to forget. */
+.speed-button[data-fast="true"] {
+  color: var(--accent);
+}
+
+/* Sound is off at this speed, whatever the setting. */
+.sound-button:disabled {
+  opacity: 0.45;
+}
+
+/* A square button with an SVG icon, in the library's header. */
 .icon-button {
   width: var(--row);
   height: var(--row);
@@ -46,7 +99,7 @@
   stroke-linejoin: round;
 }
 
-/* Status on the right of the bar: sound prompts, then the frame rate. */
+/* Status on the right of the bar: sound prompts, then the speed and the sound. */
 .bar-status {
   margin-left: auto;
   display: flex;
@@ -68,8 +121,8 @@
 }
 
 @media (orientation: landscape) {
-  /* The bar's two halves go to opposite corners: the menu top-left, the sound
-     and frame rate top-right. Both sit on the app, so the bar itself is not a box. */
+  /* The bar's two halves go to opposite corners: the menu top-left, the speed
+     and the sound top-right. Both sit on the app, so the bar itself is not a box. */
   .bar {
     display: contents;
   }
@@ -81,44 +134,12 @@
     z-index: 3;
   }
 
-  /* The mark keeps the corner; the menu steps right of it, by the same gap
-     the bar keeps between its items in portrait. */
-  .bar-logo {
-    position: absolute;
-    top: var(--edge-top);
-    left: var(--edge-left);
-    z-index: 3;
-  }
-
   .menu-button {
-    left: calc(var(--edge-left) + var(--row) + 8px);
+    left: var(--edge-left);
   }
 
   .bar-status {
     right: var(--edge-right);
     margin-left: 0;
   }
-}
-
-/* The speed on the bar: as tall as the icon buttons beside it, and as easy to tap. */
-.speed-button {
-  height: var(--row);
-  padding: 0 14px;
-  color: var(--text);
-  background: var(--ctrl-bg);
-  border: 1px solid var(--ctrl-line);
-  border-radius: 12px;
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* Sound is off only because the speed is not 1x: the icon is dimmed, not changed. */
-.icon-button.implicit-off {
-  opacity: 0.45;
-}
-
-/* The debug view button, while the view is open. */
-.icon-button.active {
-  color: var(--accent);
 }

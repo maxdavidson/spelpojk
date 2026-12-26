@@ -1,18 +1,17 @@
 import type { GameSession, SessionState } from "../GameSession";
-import { DebugIcon, MenuIcon, SpeakerIcon } from "./icons";
+import { MenuIcon, SpeakerIcon } from "./icons";
 import { SpeedButton } from "./SpeedButton";
 
-/** The bar over the game: the menu, then the messages, the speed and the sound. */
+/**
+ * The bar over the game: two capsules, one in each corner. The mark opens the menu
+ * on the left; the speed and the sound share the right, after any message.
+ */
 export function GameBar({
   session,
   state,
-  debugOpen,
-  onToggleDebug,
 }: {
   session: GameSession;
   state: SessionState;
-  debugOpen: boolean;
-  onToggleDebug: () => void;
 }) {
   const { muted, speed, notice, audioState } = state;
   const running = state.phase === "running";
@@ -22,13 +21,13 @@ export function GameBar({
   const offForSpeed = soundPaused && !muted;
   return (
     <header className="bar">
-      <img className="bar-logo" src="./favicon.svg" alt="" aria-hidden="true" />
       <button
-        className="icon-button menu-button"
+        className="capsule menu-button"
         aria-label="Menu"
         aria-haspopup="dialog"
         onClick={session.pause}
       >
+        <img src="./favicon.svg" alt="" />
         <MenuIcon />
       </button>
       <div className="bar-status">
@@ -42,34 +41,24 @@ export function GameBar({
             Tap for sound
           </button>
         )}
-        {running && (
-          <SpeedButton
-            speed={speed}
-            framesPerSecond={session.framesPerSecond}
-            onCycle={session.cycleSpeed}
-          />
-        )}
-        <button
-          className={offForSpeed ? "icon-button implicit-off" : "icon-button"}
-          disabled={soundPaused}
-          aria-label={muted ? "Unmute" : "Mute"}
-          title={offForSpeed ? "Sound is off at this speed" : undefined}
-          onClick={session.toggleMute}
-        >
-          <SpeakerIcon muted={muted || soundPaused} />
-        </button>
-        {running && (
+        <div className="capsule">
+          {running && (
+            <SpeedButton
+              speed={speed}
+              framesPerSecond={session.framesPerSecond}
+              onCycle={session.cycleSpeed}
+            />
+          )}
           <button
-            className={debugOpen ? "icon-button active" : "icon-button"}
-            aria-label={
-              debugOpen ? "Close the debug view" : "Open the debug view"
-            }
-            aria-pressed={debugOpen}
-            onClick={onToggleDebug}
+            className="capsule-button sound-button"
+            disabled={soundPaused}
+            aria-label={muted ? "Unmute" : "Mute"}
+            title={offForSpeed ? "Sound is off at this speed" : undefined}
+            onClick={session.toggleMute}
           >
-            <DebugIcon />
+            <SpeakerIcon muted={muted || soundPaused} />
           </button>
-        )}
+        </div>
       </div>
     </header>
   );

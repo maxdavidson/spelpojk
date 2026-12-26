@@ -50,17 +50,9 @@ export function lockLabel(
 }
 
 /**
- * The speed chip in the header: the speed, with the lock at 1x and the actual speed
- * when a fixed speed falls behind or at max.
+ * The speed as the bar shows it: the actual speed too when a fixed speed falls
+ * behind, or at max. The lock at 1x is left to the debug view.
  */
-export function speedChip(
-  ticksPerFrame: number,
-  speed: Speed,
-  framesPerSecond: number,
-): string {
-  if (speed !== 1) {
-    return lockLabel(ticksPerFrame, speed, framesPerSecond);
-  }
-  const lock = lockLabel(ticksPerFrame, speed, framesPerSecond);
-  return lock === "free" ? "1×" : `1× · ${lock}`;
+export function speedChip(speed: Speed, framesPerSecond: number): string {
+  return speed === 1 ? speedLabel(speed) : lockLabel(0, speed, framesPerSecond);
 }

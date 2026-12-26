@@ -98,7 +98,11 @@ export function PauseSheet({
           >
             {confirmReset ? "Really reset?" : "Reset"}
             <span className="btn-detail">
-              {confirmReset ? "Loses the auto save" : "Restart the game"}
+              {confirmReset
+                ? autoSavedAt === null
+                  ? "Tap again to restart"
+                  : "Loses the auto save"
+                : "Restart the game"}
             </span>
           </button>
         </div>

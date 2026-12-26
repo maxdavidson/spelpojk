@@ -34,12 +34,7 @@ export function App() {
         />
       ) : (
         <>
-          <GameBar
-            session={session}
-            state={state}
-            debugOpen={debugOpen}
-            onToggleDebug={() => setDebugOpen((open) => !open)}
-          />
+          <GameBar session={session} state={state} />
           <TouchControls input={session.input} />
           {debugOpen && (
             <DebugPanel
